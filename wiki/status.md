@@ -14,7 +14,7 @@ What is live, what is in progress and what is open. Finished work leaves this pa
   2026-11-28; no keychain prompt appeared.
 
 ## In progress
-- Port to nightly 0.1.14-nightly.20261128.5385 (`0eeb7d10c8f3`): PR open, waits for review; `patches-tt/0013` beside upstream's Machine load needs a decision (keep, shrink to the core breakdown, or drop).
+- Port to nightly 0.1.14-nightly.20261128.5385 (`0eeb7d10c8f3`): PR open, waits for review; `patches-tt/0013` shrunk to the core breakdown under Machine load (PR open).
 
 ## Open
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream

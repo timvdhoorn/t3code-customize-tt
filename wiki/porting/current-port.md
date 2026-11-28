@@ -20,8 +20,9 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5385: `scopedThread` takes the environment's connection phase as 4th argument; thread-shell test harnesses need a `connectionPhaseAtom`.
 - 5385: sidebar folder groups carry `memberProjects` (fallback icons); folder-header and folder-row fixtures pass `memberProjects: []`.
 - 5385: upstream's folder preview (6 threads, #43598) counts child threads in the slice, so a child can take a preview slot or lose its opener to the tail.
-- 5385: upstream added Machine load (#44714) and disk pressure (#44713) beside `patches-tt/0013`'s Host load; both sections show, both read `statfs`. A read with a hung mount now waits out two 1 s timeouts.
-- 5385: `HostResources.test.ts` mocks `statfs` once for both; a failing `statfs` rejects (as `fs/promises` does), a synchronous throw breaks upstream's disk read.
+- 5385: `patches-tt/0013` is only the per-core breakdown inside upstream's Machine load (#44714); no own storage read.
+- 5385: its core rows live in `ThreadDetailsCoreLoad.tsx`; upstream's `ThreadDetailsMachineLoad.tsx` gets three small hooks.
+- 5385: `patches-ios/0010` reads upstream's `diskFreeBytes`/`diskTotalBytes` (#44713).
 - 5385: the server environment descriptor is a cached read with a timeout (`agentActivityPublishing`); `patches-tt/0003` ORs direct push into that read.
 - 5332: upstream's shared tooltip (#42671) replaced `Tooltip`/`TooltipProvider` with `SharedTooltipTrigger` (`label`) and `ThreadHoverCardTrigger`.
 - 5332: the sidebar's `delay={150}` providers are gone; re-indent conflicts apply with `git apply --ignore-whitespace --reject`, then `vp fmt` the patch's files.
