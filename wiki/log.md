@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-11-28 change | `patches-tt/0013` shrunk to per-core CPU under Machine load; iOS 0010 reads upstream's disk (PR open) | porting/current-port.md | docs/fork-changes.md
 - 2026-11-28 change | Patches ported to nightly 0.1.14-nightly.20261128.5385 (Machine load beside 0013); docked model picker as wide as its footer (PR open) | porting/current-port.md | docs/fork-changes.md
 - 2026-11-27 change | Own signed macOS app for nightlies without the inspector fuse; MacBook Pro runs signed 5332 (PR open, issue #152) | machines/macs.md | docs/fork-changes.md
 - 2026-11-27 change | Cmd+L cites the assistant selection: new own patch `patches-tt/0017`, command `chat.citeSelection` (PR open) | - | docs/fork-changes.md, checks-tt.json

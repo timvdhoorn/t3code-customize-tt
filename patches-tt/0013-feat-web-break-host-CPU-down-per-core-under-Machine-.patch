@@ -1,0 +1,657 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sun, 15 Nov 2026 21:31:33 +0100
+Subject: [PATCH 13/18] feat(web): break host CPU down per core under Machine
+ load
+
+Adds cpuCoreUtilization (busy share per physical core, one entry per
+hardware thread) to server.getHostResources and shows it in upstream's
+Machine load: a CPU tooltip listing every core and a Show core breakdown
+toggle (client setting threadDetailsHostCores) that adds one row per core.
+Memory and disk stay upstream's. Drop when pingdotgg/t3code#36693 merges.
+---
+ .../settings/DesktopClientSettings.test.ts    |   1 +
+ .../resourceTelemetry/HostResources.test.ts   | 102 ++++++++++++-
+ .../src/resourceTelemetry/HostResources.ts    |  76 ++++++++-
+ .../components/chat/ThreadDetailsCoreLoad.tsx |  76 +++++++++
+ .../chat/ThreadDetailsItemsMenu.tsx           |   8 +
+ ...dDetailsMachineLoad.cores.browser.test.tsx | 144 ++++++++++++++++++
+ .../chat/ThreadDetailsMachineLoad.tsx         |  14 +-
+ .../components/chat/ThreadDetailsUsage.tsx    |   2 +-
+ packages/contracts/src/resourceTelemetry.ts   |   2 +
+ packages/contracts/src/settings.ts            |   2 +
+ 10 files changed, 418 insertions(+), 9 deletions(-)
+ create mode 100644 apps/web/src/components/chat/ThreadDetailsCoreLoad.tsx
+ create mode 100644 apps/web/src/components/chat/ThreadDetailsMachineLoad.cores.browser.test.tsx
+
+diff --git a/apps/desktop/src/settings/DesktopClientSettings.test.ts b/apps/desktop/src/settings/DesktopClientSettings.test.ts
+index d66ca346aa..52d80d7a53 100644
+--- a/apps/desktop/src/settings/DesktopClientSettings.test.ts
++++ b/apps/desktop/src/settings/DesktopClientSettings.test.ts
+@@ -66,6 +66,7 @@ const clientSettings: ClientSettings = {
+   boringSidebarMultilineRows: false,
+   threadDetailsUsageEnabled: false,
+   threadDetailsItems: {},
++  threadDetailsHostCores: false,
+   sidebarWorkingShelfEnabled: false,
+   loadBalancingEnabled: false,
+   loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
+diff --git a/apps/server/src/resourceTelemetry/HostResources.test.ts b/apps/server/src/resourceTelemetry/HostResources.test.ts
+index 9a1d07efde..d1e54e1f27 100644
+--- a/apps/server/src/resourceTelemetry/HostResources.test.ts
++++ b/apps/server/src/resourceTelemetry/HostResources.test.ts
+@@ -8,8 +8,9 @@ import * as Fiber from "effect/Fiber";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Layer from "effect/Layer";
+ import * as PlatformError from "effect/PlatformError";
++import * as Sink from "effect/Sink";
+ import * as Stream from "effect/Stream";
+-import { ChildProcessSpawner } from "effect/process";
++import { ChildProcess, ChildProcessSpawner } from "effect/process";
+ import * as TestClock from "effect/testing/TestClock";
+ import { vi } from "vite-plus/test";
+ 
+@@ -123,10 +124,47 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
+   );
+ };
+ 
++// A macOS host whose sysctl answers `counts` (stdout) and counts how often it is asked.
++const darwinHost = (counts: string, asked = { sysctl: 0 }) =>
++  HostResources.layer.pipe(
++    Layer.provide(
++      Layer.mergeAll(
++        FileSystem.layerNoop({}),
++        Layer.succeed(HostProcess.Platform, "darwin"),
++        NativeTelemetryClient.layerTest(),
++        layerConfig,
++        Layer.succeed(
++          ChildProcessSpawner.ChildProcessSpawner,
++          ChildProcessSpawner.make((command) => {
++            const standard = command as ChildProcess.StandardCommand;
++            const sysctl = standard.command.endsWith("sysctl");
++            if (sysctl) asked.sysctl++;
++            return Effect.succeed(
++              ChildProcessSpawner.makeHandle({
++                pid: ChildProcessSpawner.ProcessId(1),
++                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(sysctl && counts ? 0 : 1)),
++                isRunning: Effect.succeed(false),
++                kill: () => Effect.void,
++                unref: Effect.succeed(Effect.void),
++                stdin: Sink.drain,
++                stdout: Stream.make(new TextEncoder().encode(sysctl ? counts : "")),
++                stderr: Stream.empty,
++                all: Stream.empty,
++                getInputFd: () => Sink.drain,
++                getOutputFd: () => Stream.empty,
++              }),
++            );
++          }),
++        ),
++      ),
++    ),
++  );
++
+ const read = Effect.gen(function* () {
+   const host = yield* HostResources.HostResources;
+   const fiber = yield* Effect.forkChild(host.read);
+-  yield* TestClock.adjust("200 millis");
++  // In steps, so the spawned process answers before the 1 s timeout on it fires.
++  for (let step = 0; step < 12; step++) yield* TestClock.adjust("100 millis");
+   return yield* Fiber.join(fiber);
+ });
+ 
+@@ -217,6 +255,66 @@ describe("HostResources.layer", () => {
+     ),
+   );
+ 
++  it.effect("groups per-CPU load by physical core", () =>
++    Effect.gen(function* () {
++      setup();
++      const snapshot = yield* read;
++
++      // CPUs 0 and 2 are siblings (as on an SMT host where cpuN pairs with cpuN+8, not N+1).
++      assert.deepStrictEqual(snapshot.cpuCoreUtilization, [[1, 0], [0]]);
++    }).pipe(
++      Effect.provide(
++        linuxHost({
++          ...unlimitedCgroup,
++          "/proc/self/status": ["Cpus_allowed_list:\t0-2\n"],
++          "/proc/stat": [0, 100].map((elapsed) =>
++            [0, 1, 2]
++              .map((id) =>
++                id === 0
++                  ? `cpu${id} ${elapsed} 0 0 0 0 0 0 0`
++                  : `cpu${id} 0 0 0 ${elapsed} 0 0 0 0`,
++              )
++              .join("\n"),
++          ),
++          "/sys/devices/system/cpu/cpu0/topology/thread_siblings_list": ["0,2\n"],
++          "/sys/devices/system/cpu/cpu2/topology/thread_siblings_list": ["0,2\n"],
++          "/sys/devices/system/cpu/cpu1/topology/thread_siblings_list": ["1\n"],
++        }),
++      ),
++    ),
++  );
++
++  it.effect("reports no cores without sibling data, so SMT hosts never read as 16C/16T", () =>
++    Effect.gen(function* () {
++      setup();
++      const snapshot = yield* read;
++
++      assert.strictEqual(snapshot.cpuCoreUtilization, undefined);
++      assert.strictEqual(snapshot.cpuCount, 8);
++    }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
++  );
++
++  it.effect("reports one single-thread core per CPU on a macOS host without SMT", () =>
++    Effect.gen(function* () {
++      setup(0.5);
++      const snapshot = yield* read;
++
++      assert.deepStrictEqual(snapshot.cpuCoreUtilization, Array.from({ length: 8 }, () => [0.5]));
++    }).pipe(Effect.provide(darwinHost("8\n8\n"))),
++  );
++
++  it.effect("keeps omitting cores on macOS with Hyper-Threading or unreadable sysctl", () =>
++    Effect.gen(function* () {
++      setup();
++      for (const counts of ["4\n8\n", ""]) {
++        host.reads = 0;
++        const snapshot = yield* read.pipe(Effect.provide(darwinHost(counts)));
++        assert.strictEqual(snapshot.cpuCoreUtilization, undefined);
++        assert.strictEqual(snapshot.cpuCount, 8);
++      }
++    }),
++  );
++
+   it.effect("keeps host memory when the cgroup's memory.current is unreadable", () =>
+     Effect.gen(function* () {
+       setup();
+diff --git a/apps/server/src/resourceTelemetry/HostResources.ts b/apps/server/src/resourceTelemetry/HostResources.ts
+index 700b2e56c0..2e35da614e 100644
+--- a/apps/server/src/resourceTelemetry/HostResources.ts
++++ b/apps/server/src/resourceTelemetry/HostResources.ts
+@@ -49,16 +49,23 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
+ 
+ // os.cpus() compacts online CPUs, so its indices are not CPU ids; /proc/stat lines are keyed.
+ function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
+-  const cpu = { idle: 0, total: 0, count: 0 };
++  const cpu = {
++    idle: 0,
++    total: 0,
++    count: 0,
++    perCpu: new Map<number, { idle: number; total: number }>(),
++  };
+   for (const [, id, fields] of stat.matchAll(/^cpu(\d+) (.+)$/gm)) {
+     if (!allowed.has(Number(id))) continue;
+     const counters = (fields ?? "").trim().split(/\s+/).map(Number);
+     const at = (index: number) => counters[index] ?? 0;
+     // user nice system idle iowait irq softirq steal
+     const idle = at(3) + at(4);
++    const total = idle + at(0) + at(1) + at(2) + at(5) + at(6) + at(7);
+     cpu.idle += idle;
+-    cpu.total += idle + at(0) + at(1) + at(2) + at(5) + at(6) + at(7);
++    cpu.total += total;
+     cpu.count++;
++    cpu.perCpu.set(Number(id), { idle, total });
+   }
+   return cpu.count > 0 ? cpu : null;
+ }
+@@ -72,7 +79,36 @@ function readCpu() {
+     }),
+     { idle: 0, total: 0 },
+   );
+-  return { ...cpu, count: cpus.length };
++  const perCpu = new Map(
++    cpus.map(({ times }, id) => [
++      id,
++      { idle: times.idle, total: times.user + times.nice + times.sys + times.idle + times.irq },
++    ]),
++  );
++  return { ...cpu, count: cpus.length, perCpu };
++}
++
++// Hardware threads that share a physical core, by `thread_siblings_list` (not by adjacent ids).
++function coreUtilization(
++  previous: ReadonlyMap<number, { idle: number; total: number }>,
++  current: ReadonlyMap<number, { idle: number; total: number }>,
++  siblings: ReadonlyMap<number, ReadonlySet<number> | null>,
++  noSmt: boolean,
++) {
++  const cores = new Map<number, number[]>();
++  for (const [id, now] of current) {
++    const before = previous.get(id);
++    if (!before) return undefined;
++    const total = now.total - before.total;
++    const busy = total > 0 ? Math.min(1, Math.max(0, 1 - (now.idle - before.idle) / total)) : 0;
++    // Without sibling data a core count would be a guess (SMT hosts would read 16C/16T), unless
++    // the host is known to have no SMT: then every logical CPU is its own core.
++    const group = siblings.get(id) ?? (noSmt ? new Set([id]) : null);
++    if (!group) return undefined;
++    const core = Math.min(id, ...group);
++    cores.set(core, [...(cores.get(core) ?? []), busy]);
++  }
++  return [...cores.values()];
+ }
+ 
+ function darwinAvailableMemory(output: string): number | null {
+@@ -227,6 +263,12 @@ export function heaviestAgents(
+     }));
+ }
+ 
++// `sysctl -n hw.physicalcpu hw.logicalcpu` prints one number per line; equal means no SMT.
++function darwinHasNoSmt(output: string): boolean {
++  const [physical, logical] = output.trim().split(/\s+/).map(Number);
++  return Number.isInteger(physical) && physical! > 0 && physical === logical;
++}
++
+ function cgroupNumber(text: string, pattern: RegExp): number | null {
+   const value = pattern.exec(text)?.[1];
+   return value === undefined ? null : Number(value);
+@@ -246,6 +288,9 @@ const make = Effect.fn("makeHostResources")(function* () {
+     readonly usage: ReadonlyMap<string, number>;
+   } | null>(null);
+ 
++  const siblings = new Map<number, ReadonlySet<number> | null>();
++  // macOS only, read once: physical and logical CPU counts do not change while the server runs.
++  let darwinNoSmt: boolean | undefined;
+   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
+ 
+   // libuv cannot cancel a started `statfs`, so a hung mount gets at most one in flight.
+@@ -439,6 +484,30 @@ const make = Effect.fn("makeHostResources")(function* () {
+         : Effect.sync(readCpu);
+ 
+     const previousCpu = yield* sampleCpu();
++    if (platform === "linux") {
++      // Topology does not change while the server runs: read each CPU's siblings once.
++      for (const id of previousCpu.perCpu.keys()) {
++        if (siblings.has(id)) continue;
++        const list = yield* readFile(
++          `/sys/devices/system/cpu/cpu${id}/topology/thread_siblings_list`,
++        );
++        siblings.set(id, parseCpuList(list.trim()));
++      }
++    }
++    if (platform === "darwin" && darwinNoSmt === undefined) {
++      const output = yield* spawner
++        .string(
++          ChildProcess.make("/usr/sbin/sysctl", ["-n", "hw.physicalcpu", "hw.logicalcpu"], {
++            stdin: "ignore",
++            stderr: "ignore",
++          }),
++        )
++        .pipe(
++          Effect.timeout("1 second"),
++          Effect.orElseSucceed(() => ""),
++        );
++      darwinNoSmt = darwinHasNoSmt(output);
++    }
+     const previousUsage = yield* readCpuUsage();
+     const startedAt = yield* Clock.currentTimeMillis;
+     yield* Effect.sleep("200 millis");
+@@ -512,6 +581,7 @@ const make = Effect.fn("makeHostResources")(function* () {
+       totalMemoryBytes,
+       diskFreeBytes: disk?.free ?? null,
+       diskTotalBytes: disk?.total ?? null,
++      cpuCoreUtilization: coreUtilization(previousCpu.perCpu, cpu.perCpu, siblings, darwinNoSmt === true),
+     };
+   });
+ 
+diff --git a/apps/web/src/components/chat/ThreadDetailsCoreLoad.tsx b/apps/web/src/components/chat/ThreadDetailsCoreLoad.tsx
+new file mode 100644
+index 0000000000..5993856b28
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadDetailsCoreLoad.tsx
+@@ -0,0 +1,76 @@
++import { T, useGT } from "gt-react";
++
++import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
++
++type Cores = ReadonlyArray<ReadonlyArray<number>>;
++
++const percent = (share: number) => Math.round(share * 100);
++// One core's thread loads, shared by the inline rows and the CPU tooltip.
++const coreLoad = (core: ReadonlyArray<number>) => {
++  const busy = core.map(percent);
++  return { busy, text: `${busy.join(" · ")}%` };
++};
++const toneOf = (used: number): UsageTone => (used >= 90 ? "error" : used >= 80 ? "warning" : null);
++
++/** Per-core loads, grouped by physical core with one entry per hardware thread on it. */
++export function CoreSummary({ cores }: { readonly cores: Cores }) {
++  const gt = useGT();
++  const threads = cores.reduce((sum, core) => sum + core.length, 0);
++  return (
++    <span className="block">
++      <span className="block">
++        {gt("{cores} cores · {threads} threads", { cores: cores.length, threads })}
++      </span>
++      {cores.map((core, index) => (
++        // Index is the core's position in the server's order, which does not change.
++        // oxlint-disable-next-line react/no-array-index-key
++        <span key={index} className="flex justify-between gap-3 font-mono tabular-nums">
++          <span>{gt("Core {number}", { number: index + 1 })}</span>
++          <span>{coreLoad(core).text}</span>
++        </span>
++      ))}
++    </span>
++  );
++}
++
++/** The CPU row's tooltip lines when the host sent core data. */
++export function CoreTooltip({ cores }: { readonly cores: Cores }) {
++  return (
++    <span className="mt-1 block first:mt-0">
++      <CoreSummary cores={cores} />
++    </span>
++  );
++}
++
++/** One dimmed row per physical core, under the CPU row; a note when the host sends no cores. */
++export function CoreRows({ cores }: { readonly cores: Cores | undefined }) {
++  const gt = useGT();
++  if (!cores) {
++    return (
++      <p className="col-span-3 text-muted-foreground">
++        <T>Per-core load not available on this host</T>
++      </p>
++    );
++  }
++  return cores.map((core, index) => {
++    const { busy, text } = coreLoad(core);
++    const label = gt("Core {number}", { number: index + 1 });
++    return (
++      <UsageRow
++        key={label}
++        label={label}
++        fill={Math.max(...busy)}
++        tone={toneOf(Math.max(...busy))}
++        muted
++        value={text}
++        tooltip={
++          <span className="text-foreground">
++            {core.length > 1
++              ? gt("Threads: {loads}%", { loads: busy.join("%, ") })
++              : gt("{load}% busy", { load: busy[0] })}
++          </span>
++        }
++      />
++    );
++  });
++}
+diff --git a/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx b/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
+index 691e15fdc0..7a2205f752 100644
+--- a/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
+@@ -17,6 +17,7 @@ import {
+ export function ThreadDetailsItemsMenuItems() {
+   const visibility = useClientSettings(resolveThreadDetailsVisibility);
+   const m = useMessages();
++  const hostCores = useClientSettings((settings) => settings.threadDetailsHostCores);
+   return (
+     <>
+       <MenuGroup>
+@@ -38,6 +39,13 @@ export function ThreadDetailsItemsMenuItems() {
+         ))}
+       </MenuGroup>
+       <MenuSeparator />
++      <MenuCheckboxItem
++        checked={hostCores}
++        disabled={!visibility.machineLoad}
++        onCheckedChange={(checked) => updateClientSettings({ threadDetailsHostCores: checked })}
++      >
++        <T>Show core breakdown</T>
++      </MenuCheckboxItem>
+       <MenuItem
+         disabled={isDefaultThreadDetailsVisibility(visibility)}
+         onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
+diff --git a/apps/web/src/components/chat/ThreadDetailsMachineLoad.cores.browser.test.tsx b/apps/web/src/components/chat/ThreadDetailsMachineLoad.cores.browser.test.tsx
+new file mode 100644
+index 0000000000..442417c2bd
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadDetailsMachineLoad.cores.browser.test.tsx
+@@ -0,0 +1,144 @@
++import { EnvironmentId, type HostResourcesSnapshot } from "@t3tools/contracts";
++import { describe, expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import { render } from "../../../test/render";
++import { updateClientSettings } from "../../hooks/useSettings";
++import { Menu, MenuPopup } from "../ui/menu";
++import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
++import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
++
++const environmentId = EnvironmentId.make("studio");
++const state = vi.hoisted(() => ({
++  phase: "connected",
++  sample: null as unknown,
++  presentationsAtom: Symbol("presentationsAtom"),
++  resourcesAtom: Symbol("resourcesAtom"),
++}));
++vi.mock("../../state/presentation", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("../../state/presentation")>();
++  return {
++    ...actual,
++    environmentPresentations: {
++      ...actual.environmentPresentations,
++      presentationsAtom: state.presentationsAtom,
++    },
++  };
++});
++vi.mock("../../state/server", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("../../state/server")>();
++  return {
++    ...actual,
++    serverEnvironment: {
++      ...actual.serverEnvironment,
++      liveHostResources: () => state.resourcesAtom,
++    },
++  };
++});
++vi.mock("../../state/entities", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("../../state/entities")>()),
++  useServerConfigs: () => new Map(),
++}));
++vi.mock("@effect/atom-react", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("@effect/atom-react")>();
++  return {
++    ...actual,
++    useAtomValue: (atom: unknown, select?: (value: unknown) => unknown) => {
++      if (atom === state.resourcesAtom) {
++        return state.sample === null
++          ? { _tag: "Initial", waiting: true }
++          : { _tag: "Success", value: state.sample, waiting: false };
++      }
++      if (atom === state.presentationsAtom) {
++        const presentations = new Map([[environmentId, { connection: { phase: state.phase } }]]);
++        return select ? select(presentations) : presentations;
++      }
++      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, select);
++    },
++  };
++});
++
++const GiB = 1024 ** 3;
++// 2 cores with 2 threads each (one thread of the first is hot), plus a core without SMT.
++const sample = (cores: HostResourcesSnapshot["cpuCoreUtilization"]) =>
++  ({
++    sampledAt: 1,
++    cpuUtilization: 0.37,
++    cpuCount: 5,
++    totalMemoryBytes: 16 * GiB,
++    availableMemoryBytes: 12 * GiB,
++    cpuCoreUtilization: cores,
++  }) as HostResourcesSnapshot;
++const cores = [[0.92, 0.14], [0.1, 0.2], [0.05]];
++
++describe("ThreadDetailsMachineLoad core breakdown", () => {
++  it("lists every core's threads in the CPU tooltip even with the breakdown off", async () => {
++    state.phase = "connected";
++    state.sample = sample(cores);
++    await updateClientSettings({ threadDetailsHostCores: false });
++    await using _screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
++    await expect.element(page.getByText("Core 1")).not.toBeInTheDocument();
++    await page.getByLabelText("CPU: 37%").hover();
++    await expect.element(page.getByText("3 cores · 5 threads")).toBeVisible();
++    await expect.element(page.getByText("92 · 14%")).toBeVisible();
++  });
++
++  it("counts no cores in the tooltip when the host sends no core data", async () => {
++    state.phase = "connected";
++    state.sample = sample(undefined);
++    await updateClientSettings({ threadDetailsHostCores: true });
++    await using _screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
++    await page.getByLabelText("CPU: 37%").hover();
++    await expect.element(page.getByText("cores ·", { exact: false })).not.toBeInTheDocument();
++    await expect.element(page.getByText("Core 1")).not.toBeInTheDocument();
++    await expect.element(page.getByText("Per-core load not available on this host")).toBeVisible();
++  });
++
++  it("shows no unavailable note when cores exist", async () => {
++    state.phase = "connected";
++    state.sample = sample(cores);
++    await updateClientSettings({ threadDetailsHostCores: true });
++    await using _screen = await render(<ThreadDetailsMachineLoad environmentId={environmentId} />);
++    await expect
++      .element(page.getByText("Per-core load not available on this host"))
++      .not.toBeInTheDocument();
++  });
++
++  it("disables the core breakdown toggle while Machine load is hidden", async () => {
++    await updateClientSettings({ threadDetailsItems: {} });
++    await using _screen = await render(
++      <Menu open>
++        <MenuPopup>
++          <ThreadDetailsItemsMenuItems />
++        </MenuPopup>
++      </Menu>,
++    );
++    await expect
++      .element(page.getByRole("menuitemcheckbox", { name: "Show core breakdown" }))
++      .toHaveAttribute("aria-disabled", "true");
++  });
++
++  it("toggles the core rows under the CPU row from the menu and keeps the choice", async () => {
++    state.phase = "connected";
++    state.sample = sample(cores);
++    await updateClientSettings({
++      threadDetailsItems: { machineLoad: true },
++      threadDetailsHostCores: false,
++    });
++    await using _screen = await render(
++      <>
++        <ThreadDetailsMachineLoad environmentId={environmentId} />
++        <Menu open>
++          <MenuPopup>
++            <ThreadDetailsItemsMenuItems />
++          </MenuPopup>
++        </Menu>
++      </>,
++    );
++    await page.getByRole("menuitemcheckbox", { name: "Show core breakdown" }).click();
++    await expect.element(page.getByLabelText("Core 1: 92 · 14%")).toBeVisible();
++    await expect.element(page.getByLabelText("Core 3: 5%")).toBeVisible();
++    await page.getByRole("menuitemcheckbox", { name: "Show core breakdown" }).click();
++    await expect.element(page.getByText("Core 1")).not.toBeInTheDocument();
++  });
++});
+diff --git a/apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx b/apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx
+index 8732ccd19c..ec27c7dc1b 100644
+--- a/apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx
+@@ -7,10 +7,12 @@ import {
+ import { useGT } from "gt-react";
+ import { useState } from "react";
+ 
++import { useClientSettings } from "../../hooks/useSettings";
+ import { formatBytes } from "../../lib/formatBytes";
+ import { useServerConfigs } from "../../state/entities";
+ import { environmentPresentations } from "../../state/presentation";
+ import { serverEnvironment } from "../../state/server";
++import { CoreRows, CoreTooltip } from "./ThreadDetailsCoreLoad";
+ import { ThreadDetailsSection } from "./ThreadDetailsSection";
+ import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
+ 
+@@ -26,6 +28,7 @@ export function ThreadDetailsMachineLoad({
+   readonly environmentId: EnvironmentId;
+ }) {
+   const gt = useGT();
++  const breakdown = useClientSettings((settings) => settings.threadDetailsHostCores);
+   const result = useAtomValue(serverEnvironment.liveHostResources({ environmentId, input: {} }));
+   const pressure = useServerConfigs().get(environmentId)?.hostPressure;
+   const connected = useAtomValue(
+@@ -39,6 +42,7 @@ export function ThreadDetailsMachineLoad({
+   if (!connected && sample !== null && sample !== staleSample) setStaleSample(sample);
+   if (!connected || sample === null || sample === staleSample) return null;
+   const snapshot = sample;
++  const cores = snapshot.cpuCoreUtilization;
+   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
+   const diskFree = snapshot.diskFreeBytes ?? null;
+   const diskTotal = snapshot.diskTotalBytes ?? null;
+@@ -67,13 +71,17 @@ export function ThreadDetailsMachineLoad({
+           tooltip={
+             <span className="text-foreground">
+               {cpuTone === null
+-                ? gt("{count, plural, one {{count} CPU} other {{count} CPUs}}", {
+-                    count: snapshot.cpuCount,
+-                  })
++                ? cores
++                  ? null
++                  : gt("{count, plural, one {{count} CPU} other {{count} CPUs}}", {
++                      count: snapshot.cpuCount,
++                    })
+                 : gt("Work waits for a free CPU or for the disk, so agents run slowly.")}
++              {cores ? <CoreTooltip cores={cores} /> : null}
+             </span>
+           }
+         />
++        {breakdown ? <CoreRows cores={cores} /> : null}
+         <UsageRow
+           label={gt("Memory", { $context: "machine load row label" })}
+           fill={
+diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+index 81e3d415a1..db5c11396e 100644
+--- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+@@ -428,7 +428,7 @@ export function UsageRow({
+         <span
+           className={cn(
+             // Text-only rows span the bar column so they never widen the shared value column.
+-            "text-end font-medium tabular-nums",
++            "text-end font-medium whitespace-nowrap tabular-nums",
+             fill === null && "col-span-2",
+             tone === "error"
+               ? "text-error-foreground"
+diff --git a/packages/contracts/src/resourceTelemetry.ts b/packages/contracts/src/resourceTelemetry.ts
+index f2f2d3d6c9..77c3d997fd 100644
+--- a/packages/contracts/src/resourceTelemetry.ts
++++ b/packages/contracts/src/resourceTelemetry.ts
+@@ -85,6 +85,8 @@ export const HostResourcesSnapshot = Schema.Struct({
+   /** Absent from older servers. */
+   diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
++  // Busy share per physical core, one entry per hardware thread on it (SMT siblings).
++  cpuCoreUtilization: Schema.optional(Schema.Array(Schema.Array(Schema.Number))),
+ });
+ export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
+ 
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index 50d608f6fe..ccc94330c9 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -580,6 +580,7 @@ export const ClientSettingsSchema = Schema.Struct({
+   threadDetailsItems: Schema.Record(Schema.String, Schema.Boolean).pipe(
+     Schema.withDecodingDefault(Effect.succeed({})),
+   ),
++  threadDetailsHostCores: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+   sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+   sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(
+     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE)),
+@@ -2204,6 +2205,7 @@ export const ClientSettingsPatch = Schema.Struct({
+   screenReaderWindowTitle: Schema.optionalKey(Schema.Boolean),
+   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
+   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
++  threadDetailsHostCores: Schema.optionalKey(Schema.Boolean),
+   sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),
+   sidebarProjectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),
+   sidebarProjectGroupingOverrides: Schema.optionalKey(
