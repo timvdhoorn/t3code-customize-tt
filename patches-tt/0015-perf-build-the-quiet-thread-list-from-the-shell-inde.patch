@@ -1,24 +1,24 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: timvdhoorn <timvdhoorn@gmail.com>
 Date: Sun, 22 Nov 2026 13:25:37 +0100
-Subject: [PATCH 15/17] perf: build the quiet thread list from the shell index
+Subject: [PATCH 15/18] perf: build the quiet thread list from the shell index
 
 A list over one point atom per thread rebuilt once per thread a snapshot
 changed. With idle subagents kept in the shell (nest agent-opened child
 threads) that is ~3800 rebuilds and blocked the mobile app for 30 s
 after a cold start.
 ---
- .../src/state/threadShell.quiet.test.ts       | 122 ++++++++++++++++++
- .../client-runtime/src/state/threadShell.ts   |  49 +++++--
- 2 files changed, 158 insertions(+), 13 deletions(-)
+ .../src/state/threadShell.quiet.test.ts       | 126 ++++++++++++++++++
+ .../client-runtime/src/state/threadShell.ts   |  58 ++++++--
+ 2 files changed, 171 insertions(+), 13 deletions(-)
  create mode 100644 packages/client-runtime/src/state/threadShell.quiet.test.ts
 
 diff --git a/packages/client-runtime/src/state/threadShell.quiet.test.ts b/packages/client-runtime/src/state/threadShell.quiet.test.ts
 new file mode 100644
-index 0000000000..8442516b3d
+index 0000000000..ed59b4028c
 --- /dev/null
 +++ b/packages/client-runtime/src/state/threadShell.quiet.test.ts
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,126 @@
 +import {
 +  EnvironmentId,
 +  RunId,
@@ -32,6 +32,7 @@ index 0000000000..8442516b3d
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import { PrimaryConnectionTarget } from "../connection/model.ts";
++import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 +import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 +import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
 +
@@ -64,6 +65,9 @@ index 0000000000..8442516b3d
 +    snapshotAtom,
 +    threads: createEnvironmentThreadShellAtoms({
 +      catalogValueAtom,
++      connectionPhaseAtom: Atom.family((_environmentId: EnvironmentId) =>
++        Atom.make<EnvironmentConnectionPhase | undefined>("connected"),
++      ),
 +      snapshotAtom,
 +      hiddenThreadTagsAtom: () => Atom.make(null),
 +    }),
@@ -142,10 +146,10 @@ index 0000000000..8442516b3d
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index e704ae298f..aa97eee522 100644
+index 96ddc78738..4fb5b88a46 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
-@@ -509,17 +509,23 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -516,17 +516,23 @@ export function createEnvironmentThreadShellAtoms(input: {
    // Keeps the previous shell while only streaming ticks changed. During a run,
    // its timestamps, item counts and latest message are as of the last kept
    // change; anything that needs them current reads threadShellAtom.
@@ -180,7 +184,7 @@ index e704ae298f..aa97eee522 100644
  
    const hasChildThreadInputsAtom = Atom.make((get) => {
      for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-@@ -754,9 +760,26 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -773,9 +779,35 @@ export function createEnvironmentThreadShellAtoms(input: {
    const quietThreadShellsAtom = Atom.make((get) => {
      const next: EnvironmentThreadShell[] = [];
      const hidden = get(hiddenThreadKeysAtom);
@@ -188,6 +192,7 @@ index e704ae298f..aa97eee522 100644
 +    // atoms rebuilds once per thread a snapshot changes, quadratic in the thread count.
 +    const indexes = new Map<EnvironmentId, ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>();
 +    const requests = new Map<EnvironmentId, ReadonlyMap<ThreadId, PendingSubagentRequest>>();
++    const phases = new Map<EnvironmentId, EnvironmentConnectionPhase | undefined>();
      for (const ref of get(threadRefsAtom)) {
 -      if (hidden.has(threadKey(ref))) continue;
 -      const shell = get(quietThreadShellAtomFamily(threadKey(ref)));
@@ -200,11 +205,19 @@ index e704ae298f..aa97eee522 100644
 +        subagentRequests = get(pendingSubagentRequestsAtom(ref.environmentId));
 +        indexes.set(ref.environmentId, index);
 +        requests.set(ref.environmentId, subagentRequests);
++        phases.set(ref.environmentId, get(input.connectionPhaseAtom(ref.environmentId)));
 +      }
 +      const source = index.get(ref.threadId);
 +      const shell = quietShell(
 +        key,
-+        source === undefined ? null : scopedThread(ref.environmentId, source, subagentRequests),
++        source === undefined
++          ? null
++          : scopedThread(
++              ref.environmentId,
++              source,
++              subagentRequests,
++              phases.get(ref.environmentId),
++            ),
 +      );
        if (shell !== null) next.push(shell);
      }

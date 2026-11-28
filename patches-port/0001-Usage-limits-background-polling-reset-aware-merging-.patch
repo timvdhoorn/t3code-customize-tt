@@ -6,7 +6,7 @@ Subject: [PATCH 1/2] Usage limits: background polling, reset-aware merging and
 
 ---
  apps/server/src/provider/CodexProvider.ts     |  26 +-
- .../src/provider/Drivers/ClaudeDriver.ts      |  13 +-
+ .../src/provider/Drivers/ClaudeDriver.ts      |  17 +-
  .../src/provider/Drivers/CodexDriver.ts       |  22 +-
  .../src/provider/ProviderRegistry.test.ts     |   6 +-
  .../src/provider/claudeResetCredits.test.ts   | 536 ++++++++++++++++++
@@ -17,17 +17,17 @@ Subject: [PATCH 1/2] Usage limits: background polling, reset-aware merging and
  apps/server/src/provider/codexUsageLimits.ts  |  16 +-
  apps/server/src/usage/cliproxyApi.ts          |   1 +
  packages/contracts/src/providerUsageLimits.ts |  10 +
- .../src/server/managedProvider.test.ts        | 268 ++++++++-
+ .../src/server/managedProvider.test.ts        | 277 ++++++++-
  .../src/server/managedProvider.ts             |  79 ++-
  .../src/server/usageLimits.test.ts            | 221 +++++++-
  .../provider-core/src/server/usageLimits.ts   | 245 ++++++--
  .../provider-cursor/src/server/usageLimits.ts |   1 +
  .../provider-grok/src/server/usageLimits.ts   |   1 +
  .../src/server/usageLimits.ts                 |   3 +
- 19 files changed, 1841 insertions(+), 102 deletions(-)
+ 19 files changed, 1854 insertions(+), 102 deletions(-)
 
 diff --git a/apps/server/src/provider/CodexProvider.ts b/apps/server/src/provider/CodexProvider.ts
-index 83d8a7649e..7e943c48db 100644
+index c094f5c840..8c0469e57e 100644
 --- a/apps/server/src/provider/CodexProvider.ts
 +++ b/apps/server/src/provider/CodexProvider.ts
 @@ -67,6 +67,7 @@ const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnErro
@@ -68,7 +68,7 @@ index 83d8a7649e..7e943c48db 100644
      ),
      Effect.catch((error) =>
        Effect.logDebug("Codex rate-limit read failed.", { cause: error }).pipe(
-@@ -1162,7 +1168,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
+@@ -1296,7 +1302,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
              snapshot: snapshot.rateLimits.snapshot,
              rateLimitsByLimitId: snapshot.rateLimits.rateLimitsByLimitId,
              resetCredits: snapshot.rateLimits.resetCredits,
@@ -78,10 +78,10 @@ index 83d8a7649e..7e943c48db 100644
  
    return buildServerProvider({
 diff --git a/apps/server/src/provider/Drivers/ClaudeDriver.ts b/apps/server/src/provider/Drivers/ClaudeDriver.ts
-index e97a99881c..95a2a278d5 100644
+index f822627ef0..efc178544a 100644
 --- a/apps/server/src/provider/Drivers/ClaudeDriver.ts
 +++ b/apps/server/src/provider/Drivers/ClaudeDriver.ts
-@@ -160,6 +160,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
+@@ -167,6 +167,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
      });
  
      const scopedLimitNames = yield* makeClaudeScopedLimitNames;
@@ -93,30 +93,36 @@ index e97a99881c..95a2a278d5 100644
      // The SDK's user source is the host's home, not a custom one; same rule as the adapter.
      const customHome =
        effectiveConfig.homePath.trim().length > 0 ||
-@@ -289,11 +294,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
-               catalog,
-               scopedLimitNames,
-               (version) =>
--                ClaudeResetCredits.readClaudeResetCredits(configDir, version).pipe(
+@@ -310,12 +315,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
+                 usageAccess.pipe(
+                   Effect.flatMap((allowed) =>
+                     allowed
+-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
++                      ? readUsageLimits(version).pipe(Effect.map((limits) => limits?.resetCredits))
+                       : Effect.undefined,
+                   ),
 -                  Effect.provideService(HttpClient.HttpClient, httpClient),
 -                  Effect.provideService(FileSystem.FileSystem, fileSystem),
 -                  Effect.provideService(Path.Path, path),
--                ),
-+                readUsageLimits(version).pipe(Effect.map((limits) => limits?.resetCredits)),
+                 ),
              ),
            ),
-           Effect.tap((provider) =>
-@@ -324,6 +325,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
-         ),
+@@ -412,6 +414,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
        checkProvider,
+       checkUsageLimits,
        invalidateUsageCache: Cache.invalidateAll(capabilitiesProbeCache),
-+      pollUsageLimits: (snapshot) =>
-+        snapshot.version ? readUsageLimits(snapshot.version) : Effect.undefined,
++      // The poll reads Claude's sign-in token too, so it shares the usage-access gate.
++      pollUsageLimits: ({ version }) =>
++        version
++          ? usageAccess.pipe(
++              Effect.flatMap((allowed) => (allowed ? readUsageLimits(version) : Effect.undefined)),
++            )
++          : Effect.undefined,
        enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
          resolveMaintenance().pipe(
            Effect.flatMap((maintenanceCapabilities) =>
 diff --git a/apps/server/src/provider/Drivers/CodexDriver.ts b/apps/server/src/provider/Drivers/CodexDriver.ts
-index 2b2842c080..34462787b0 100644
+index 123fd7c738..8dbc1d81e5 100644
 --- a/apps/server/src/provider/Drivers/CodexDriver.ts
 +++ b/apps/server/src/provider/Drivers/CodexDriver.ts
 @@ -1,5 +1,9 @@
@@ -130,7 +136,7 @@ index 2b2842c080..34462787b0 100644
  import * as Digest from "effect/crypto/Digest";
  import * as SecureRandom from "effect/crypto/SecureRandom";
  import type * as Signature from "effect/crypto/Signature";
-@@ -242,6 +246,7 @@ export const CodexDriver: ProviderDriver<
+@@ -244,6 +248,7 @@ export const CodexDriver: ProviderDriver<
          Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
        );
  
@@ -138,7 +144,7 @@ index 2b2842c080..34462787b0 100644
      const orchestrationAdapter = yield* createCodexAdapterV2(
        {
          instanceId,
-@@ -257,6 +262,14 @@ export const CodexDriver: ProviderDriver<
+@@ -259,6 +264,14 @@ export const CodexDriver: ProviderDriver<
            Effect.map((value) => value.models),
          ),
          compatibility: installation.compatibility,
@@ -153,10 +159,10 @@ index 2b2842c080..34462787b0 100644
        },
      ).pipe(
        Effect.mapError(
-@@ -298,6 +311,13 @@ export const CodexDriver: ProviderDriver<
-           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
+@@ -309,6 +322,13 @@ export const CodexDriver: ProviderDriver<
          ),
        checkProvider,
+       checkUsageLimits,
 +      pollUsageLimits: Effect.fn("CodexDriver.pollUsageLimits")(function* () {
 +        for (const reader of usageLimitsReaders) {
 +          const limits = yield* reader;
@@ -168,7 +174,7 @@ index 2b2842c080..34462787b0 100644
          resolveMaintenance().pipe(
            Effect.flatMap((maintenanceCapabilities) =>
 diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src/provider/ProviderRegistry.test.ts
-index e6b47bcf72..f2ce09ceea 100644
+index dc9d12efa3..071c24a28d 100644
 --- a/apps/server/src/provider/ProviderRegistry.test.ts
 +++ b/apps/server/src/provider/ProviderRegistry.test.ts
 @@ -670,7 +670,11 @@ it.layer(
@@ -1545,10 +1551,10 @@ index 5268523320..3dee33a461 100644
    return windows.reduce<string | null>(
      (latest, window) =>
 diff --git a/apps/server/src/usage/cliproxyApi.ts b/apps/server/src/usage/cliproxyApi.ts
-index 3d5cc0ea0f..6ad29e5431 100644
+index 8a6c9221af..197b375b97 100644
 --- a/apps/server/src/usage/cliproxyApi.ts
 +++ b/apps/server/src/usage/cliproxyApi.ts
-@@ -322,6 +322,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
+@@ -332,6 +332,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
            plan: "Claude Subscription",
            usageLimits: claudeUsageResponseToLimits({
              checkedAt,
@@ -1557,7 +1563,7 @@ index 3d5cc0ea0f..6ad29e5431 100644
            }).limits,
          };
 diff --git a/packages/contracts/src/providerUsageLimits.ts b/packages/contracts/src/providerUsageLimits.ts
-index d8c7d6feeb..da9d2a582e 100644
+index bf31e218d0..eb50e6cfbd 100644
 --- a/packages/contracts/src/providerUsageLimits.ts
 +++ b/packages/contracts/src/providerUsageLimits.ts
 @@ -17,8 +17,18 @@ export const ServerProviderUsageWindow = Schema.Struct({
@@ -1580,7 +1586,7 @@ index d8c7d6feeb..da9d2a582e 100644
  });
  export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 diff --git a/packages/provider-core/src/server/managedProvider.test.ts b/packages/provider-core/src/server/managedProvider.test.ts
-index 953548303f..dad3a5d1b3 100644
+index 7e14e97b1f..ee8bdca663 100644
 --- a/packages/provider-core/src/server/managedProvider.test.ts
 +++ b/packages/provider-core/src/server/managedProvider.test.ts
 @@ -129,6 +129,7 @@ function layerProviderHost(input: {
@@ -1591,7 +1597,7 @@ index 953548303f..dad3a5d1b3 100644
  
  const enrichedSnapshotSecond: ServerProvider = {
    ...refreshedSnapshotSecond,
-@@ -827,12 +828,19 @@ describe("makeManagedServerProvider", () => {
+@@ -863,12 +864,19 @@ describe("makeManagedServerProvider", () => {
          assert.deepStrictEqual(update?.usageLimits, {
            checkedAt: "2026-04-10T00:05:00.000Z",
            windows: [
@@ -1612,7 +1618,7 @@ index 953548303f..dad3a5d1b3 100644
                resetsAt: "2026-04-17T00:00:00.000Z",
              },
            ],
-@@ -921,12 +929,16 @@ describe("makeManagedServerProvider", () => {
+@@ -957,12 +965,16 @@ describe("makeManagedServerProvider", () => {
            Effect.map((chunk) => Array.from(chunk)[0]!),
          );
          assert.deepStrictEqual(enriched.models, enrichedSnapshot.models);
@@ -1631,7 +1637,7 @@ index 953548303f..dad3a5d1b3 100644
          assert.strictEqual(refreshed.auth.workspaceId, "ws-a");
          assert.strictEqual(refreshed.auth.label, clearPlan ? undefined : "tier-2");
  
-@@ -1017,7 +1029,13 @@ describe("makeManagedServerProvider", () => {
+@@ -1053,7 +1065,13 @@ describe("makeManagedServerProvider", () => {
          assert.strictEqual((yield* provider.getSnapshot).auth.label, undefined);
          const refreshed = yield* provider.refresh;
          assert.strictEqual(refreshed.auth.label, undefined);
@@ -1646,7 +1652,7 @@ index 953548303f..dad3a5d1b3 100644
        }),
      ).pipe(Effect.provide(layerAlwaysRunTest)),
    );
-@@ -1058,15 +1076,21 @@ describe("makeManagedServerProvider", () => {
+@@ -1094,15 +1112,21 @@ describe("makeManagedServerProvider", () => {
          const partial = yield* provider.getSnapshot;
          assert.deepStrictEqual(partial.usageLimits, {
            checkedAt: "2026-04-10T00:00:02.000Z",
@@ -1671,7 +1677,7 @@ index 953548303f..dad3a5d1b3 100644
  
          const completeLimits = {
            checkedAt: "2026-04-10T00:00:04.000Z",
-@@ -1076,8 +1100,236 @@ describe("makeManagedServerProvider", () => {
+@@ -1112,7 +1136,13 @@ describe("makeManagedServerProvider", () => {
            ],
          } as const;
          yield* Ref.set(probeSnapshot, { ...refreshedSnapshot, usageLimits: completeLimits });
@@ -1685,6 +1691,25 @@ index 953548303f..dad3a5d1b3 100644
 +        });
        }),
      ).pipe(Effect.provide(layerAlwaysRunTest)),
+   );
+@@ -1172,7 +1202,14 @@ describe("makeManagedServerProvider", () => {
+           assert.strictEqual(yield* Ref.get(providerChecks), 1);
+           assert.strictEqual(yield* Ref.get(usageChecks), 1);
+           const sameAccount = yield* provider.getSnapshot;
+-          assert.deepStrictEqual(sameAccount.usageLimits, updatedLimits);
++          // The merge stamps each window with the read that delivered it.
++          assert.deepStrictEqual(sameAccount.usageLimits, {
++            ...updatedLimits,
++            windows: updatedLimits.windows.map((window) => ({
++              ...window,
++              checkedAt: updatedLimits.checkedAt,
++            })),
++          });
+           assert.strictEqual(sameAccount.auth.label, "Pro");
+           yield* provider.refreshUsage!;
+           const switched = yield* provider.getSnapshot;
+@@ -1184,3 +1221,225 @@ describe("makeManagedServerProvider", () => {
+       ).pipe(Effect.provide(layerAlwaysRunTest)),
    );
  });
 +
@@ -1910,7 +1935,7 @@ index 953548303f..dad3a5d1b3 100644
 +  ).pipe(Effect.provide(layerAlwaysRunTest)),
 +);
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index 852f7773d2..c74a329a4f 100644
+index b94b046c0b..5ee023c4e2 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
 @@ -4,8 +4,10 @@ import {
@@ -1940,9 +1965,9 @@ index 852f7773d2..c74a329a4f 100644
  }
  
  function withUsageLimits(
-@@ -78,6 +82,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
-   readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
-   readonly checkUsageLimits?: Effect.Effect<ServerProvider["usageLimits"]>;
+@@ -98,6 +102,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
+   readonly recoverUsageOnInterval?: boolean;
    readonly invalidateUsageCache?: Effect.Effect<void>;
 +  readonly pollUsageLimits?: (
 +    snapshot: ServerProvider,
@@ -1950,7 +1975,7 @@ index 852f7773d2..c74a329a4f 100644
    readonly enrichSnapshot?: (input: {
      readonly settings: Settings;
      readonly snapshot: ServerProvider;
-@@ -281,7 +288,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -302,7 +309,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
        const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
          const complete = update.complete && update.windows.length > 0;
          const usageLimits = complete
@@ -1965,7 +1990,7 @@ index 852f7773d2..c74a329a4f 100644
            : applyUsageLimitsUpdate({
                previous: state.snapshot.usageLimits,
                update,
-@@ -292,6 +305,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -313,6 +326,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
          const relabel =
            (label !== undefined || (complete && state.usageAuthLabel !== undefined)) &&
            label !== auth.label;
@@ -1973,7 +1998,7 @@ index 852f7773d2..c74a329a4f 100644
          if (usageLimits === state.snapshot.usageLimits && !relabel) {
            return [null, state] as const;
          }
-@@ -299,12 +313,36 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -320,12 +334,36 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
            relabel ? { ...state.snapshot, auth: { ...auth, label } } : state.snapshot,
            usageLimits,
          );
@@ -2011,7 +2036,7 @@ index 852f7773d2..c74a329a4f 100644
            },
          ] as const;
        });
-@@ -403,6 +441,43 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -501,6 +539,43 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
      return genericDemand || instanceDemand;
    });
  
@@ -2333,10 +2358,10 @@ index 2acdb0ba15..c259ae78d0 100644
 +  ).toBe(observed);
  });
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index 7d1f6e6a91..a35c029af6 100644
+index ef2bdf4fe7..0564ca8e3a 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
-@@ -11,6 +11,8 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
+@@ -13,6 +13,8 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
    other: 3,
  };
  
@@ -2345,7 +2370,7 @@ index 7d1f6e6a91..a35c029af6 100644
  export function clampPercent(value: number): number {
    return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
  }
-@@ -25,11 +27,88 @@ function sortWindows(
+@@ -27,11 +29,88 @@ function sortWindows(
    );
  }
  
@@ -2435,7 +2460,7 @@ index 7d1f6e6a91..a35c029af6 100644
  }
  
  export function makeUnavailableUsageLimits(input: {
-@@ -53,47 +132,96 @@ export function applyUsageLimitsUpdate(input: {
+@@ -55,47 +134,96 @@ export function applyUsageLimitsUpdate(input: {
    readonly checkedAt: string;
  }): ServerProviderUsageLimits | undefined {
    const { previous, update } = input;
@@ -2554,7 +2579,7 @@ index 7d1f6e6a91..a35c029af6 100644
      a.usedPercent === b.usedPercent &&
      (a.modelIds === b.modelIds ||
        (a.modelIds !== undefined &&
-@@ -106,26 +234,73 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
+@@ -108,28 +236,75 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
          a.providerIds.length === b.providerIds.length &&
          a.providerIds.every((id, index) => id === b.providerIds?.[index]))) &&
      a.resetsAt === b.resetsAt &&
@@ -2640,6 +2665,8 @@ index 7d1f6e6a91..a35c029af6 100644
 +    }),
 +  };
  }
+ 
+ /** What a provider reports when its limits need the user's usage access first. */
 diff --git a/packages/provider-cursor/src/server/usageLimits.ts b/packages/provider-cursor/src/server/usageLimits.ts
 index 48ab708554..932cbf0285 100644
 --- a/packages/provider-cursor/src/server/usageLimits.ts

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Sun, 15 Nov 2026 21:31:33 +0100
-Subject: [PATCH 13/17] feat(web): show host CPU, memory and storage in thread
+Subject: [PATCH 13/18] feat(web): show host CPU, memory and storage in thread
  details
 
 CPU groups hardware threads under their physical core; the core breakdown
@@ -9,17 +9,17 @@ is a client setting toggled from the card's context menu. Extends
 server.getHostResources with optional fields; drop when pingdotgg/t3code#36693 merges.
 ---
  .../settings/DesktopClientSettings.test.ts    |   1 +
- .../resourceTelemetry/HostResources.test.ts   | 145 +++++++++++++++++-
- .../src/resourceTelemetry/HostResources.ts    |  91 ++++++++++-
+ .../resourceTelemetry/HostResources.test.ts   | 137 ++++++++++++++++-
+ .../src/resourceTelemetry/HostResources.ts    |  88 ++++++++++-
  .../chat/ThreadDetailsHost.browser.test.tsx   | 113 ++++++++++++++
- .../src/components/chat/ThreadDetailsHost.tsx | 141 +++++++++++++++++
+ .../src/components/chat/ThreadDetailsHost.tsx | 141 ++++++++++++++++++
  .../chat/ThreadDetailsItemsMenu.tsx           |   8 +
  .../components/chat/ThreadDetailsPanel.tsx    |   3 +
- .../components/chat/ThreadDetailsUsage.tsx    |   4 +-
+ .../components/chat/ThreadDetailsUsage.tsx    |   2 +-
  .../src/components/chat/threadDetailsItems.ts |   1 +
  packages/contracts/src/resourceTelemetry.ts   |   6 +
  packages/contracts/src/settings.ts            |   2 +
- 11 files changed, 507 insertions(+), 8 deletions(-)
+ 11 files changed, 496 insertions(+), 6 deletions(-)
  create mode 100644 apps/web/src/components/chat/ThreadDetailsHost.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadDetailsHost.tsx
 
@@ -36,60 +36,51 @@ index d66ca346aa..52d80d7a53 100644
    loadBalancingEnabled: false,
    loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
 diff --git a/apps/server/src/resourceTelemetry/HostResources.test.ts b/apps/server/src/resourceTelemetry/HostResources.test.ts
-index 3e5c636c5d..a0f81808a2 100644
+index 9a1d07efde..6061e4a4a3 100644
 --- a/apps/server/src/resourceTelemetry/HostResources.test.ts
 +++ b/apps/server/src/resourceTelemetry/HostResources.test.ts
-@@ -1,4 +1,6 @@
-+// @effect-diagnostics nodeBuiltinImport:off
- import { assert, describe, it } from "@effect/vitest";
-+import type * as NodeFSP from "node:fs/promises";
- import type * as NodeOS from "node:os";
- import * as HostProcess from "@t3tools/shared/HostProcess";
- import * as Effect from "effect/Effect";
-@@ -6,14 +8,20 @@ import * as Fiber from "effect/Fiber";
+@@ -8,8 +8,9 @@ import * as Fiber from "effect/Fiber";
  import * as FileSystem from "effect/FileSystem";
  import * as Layer from "effect/Layer";
  import * as PlatformError from "effect/PlatformError";
++import * as Sink from "effect/Sink";
+ import * as Stream from "effect/Stream";
 -import { ChildProcessSpawner } from "effect/process";
 +import { ChildProcess, ChildProcessSpawner } from "effect/process";
-+import * as Sink from "effect/Sink";
-+import * as Stream from "effect/Stream";
  import * as TestClock from "effect/testing/TestClock";
  import { vi } from "vite-plus/test";
  
- import * as HostResources from "./HostResources.ts";
- 
- // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
--const host = vi.hoisted(() => ({ busy: 0, reads: 0 }));
-+const host = vi.hoisted(() => ({
-+  busy: 0,
-+  reads: 0,
-+  statfs: "ok" as "ok" | "throw" | "hang",
-+}));
- vi.mock("node:os", async (importOriginal) => {
-   const actual = await importOriginal<typeof NodeOS>();
-   return {
-@@ -32,9 +40,19 @@ vi.mock("node:os", async (importOriginal) => {
-     },
-   };
- });
-+vi.mock("node:fs/promises", async (importOriginal) => ({
-+  ...(await importOriginal<typeof NodeFSP>()),
-+  statfs: () => {
-+    if (host.statfs === "throw") throw new Error("statfs failed");
-+    return host.statfs === "hang"
-+      ? new Promise<never>(() => {})
-+      : Promise.resolve({ blocks: 1000, bsize: 1024, bavail: 250 });
-+  },
-+}));
- const setup = (busy = 0) => {
-   host.busy = busy;
-   host.reads = 0;
-+  host.statfs = "ok";
+@@ -25,12 +26,15 @@ const host = vi.hoisted(() => ({
+   disk: { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 },
+   worktreesDisk: null as { bavail: number; blocks: number; bsize: number } | null,
+   hangStatfs: false,
++  throwStatfs: false,
+   statfsCalls: 0,
+ }));
+ vi.mock("node:fs/promises", async (importOriginal) => ({
+   ...(await importOriginal<object>()),
+   statfs: (path: string) => {
+     host.statfsCalls++;
++    // fs/promises reports a failed statfs as a rejected promise, never a synchronous throw.
++    if (host.throwStatfs) return Promise.reject(new Error("statfs failed"));
+     if (host.hangStatfs) return new Promise(() => {});
+     const disk = path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk;
+     return Promise.resolve({ ...disk });
+@@ -63,11 +67,13 @@ const setup = (busy = 0) => {
+   host.disk = { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 };
+   host.worktreesDisk = null;
+   host.hangStatfs = false;
++  host.throwStatfs = false;
+   host.statfsCalls = 0;
  };
  
- const GiB = 1024 ** 3;
-@@ -84,10 +102,45 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
+ afterEach(() => {
+   host.hangStatfs = false;
++  host.throwStatfs = false;
+ });
+ 
+ const layerConfig = Config.layerTest(process.cwd(), { prefix: "host-resources-" }).pipe(
+@@ -123,10 +129,47 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
    );
  };
  
@@ -100,6 +91,8 @@ index 3e5c636c5d..a0f81808a2 100644
 +      Layer.mergeAll(
 +        FileSystem.layerNoop({}),
 +        Layer.succeed(HostProcess.Platform, "darwin"),
++        NativeTelemetryClient.layerTest(),
++        layerConfig,
 +        Layer.succeed(
 +          ChildProcessSpawner.ChildProcessSpawner,
 +          ChildProcessSpawner.make((command) => {
@@ -136,7 +129,7 @@ index 3e5c636c5d..a0f81808a2 100644
    return yield* Fiber.join(fiber);
  });
  
-@@ -178,6 +231,92 @@ describe("HostResources.layer", () => {
+@@ -217,6 +260,96 @@ describe("HostResources.layer", () => {
      ),
    );
  
@@ -148,8 +141,8 @@ index 3e5c636c5d..a0f81808a2 100644
 +      // CPUs 0 and 2 are siblings (as on an SMT host where cpuN pairs with cpuN+8, not N+1).
 +      assert.deepStrictEqual(snapshot.cpuCoreUtilization, [[1, 0], [0]]);
 +      assert.deepStrictEqual(snapshot.storage, {
-+        totalBytes: 1000 * 1024,
-+        availableBytes: 250 * 1024,
++        totalBytes: 1024 * 1024 * 1024 * 512,
++        availableBytes: 512 * 1024 * 1024 * 512,
 +      });
 +    }).pipe(
 +      Effect.provide(
@@ -207,7 +200,7 @@ index 3e5c636c5d..a0f81808a2 100644
 +  it.effect("leaves storage out when statfs throws, and the rest of the snapshot intact", () =>
 +    Effect.gen(function* () {
 +      setup();
-+      host.statfs = "throw";
++      host.throwStatfs = true;
 +      const snapshot = yield* read;
 +
 +      assert.strictEqual(snapshot.storage, undefined);
@@ -218,8 +211,12 @@ index 3e5c636c5d..a0f81808a2 100644
 +  it.effect("gives up on a hanging statfs after a second", () =>
 +    Effect.gen(function* () {
 +      setup();
-+      host.statfs = "hang";
-+      const snapshot = yield* read;
++      host.hangStatfs = true;
++      const hostResources = yield* HostResources.HostResources;
++      const fiber = yield* Effect.forkChild(hostResources.read);
++      // Both the home volume read and the disk pressure read wait out their 1 s timeout.
++      for (let step = 0; step < 30; step++) yield* TestClock.adjust("100 millis");
++      const snapshot = yield* Fiber.join(fiber);
 +
 +      assert.strictEqual(snapshot.storage, undefined);
 +      assert.strictEqual(snapshot.cpuCount, 8);
@@ -230,17 +227,10 @@ index 3e5c636c5d..a0f81808a2 100644
      Effect.gen(function* () {
        setup();
 diff --git a/apps/server/src/resourceTelemetry/HostResources.ts b/apps/server/src/resourceTelemetry/HostResources.ts
-index 85c985f5a3..26f5b79530 100644
+index 700b2e56c0..6aa4cb19d7 100644
 --- a/apps/server/src/resourceTelemetry/HostResources.ts
 +++ b/apps/server/src/resourceTelemetry/HostResources.ts
-@@ -1,3 +1,6 @@
-+// @effect-diagnostics nodeBuiltinImport:off
-+// statfs has no Effect FileSystem counterpart.
-+import * as NodeFSP from "node:fs/promises";
- import * as NodeOS from "node:os";
- import type { HostResourcesSnapshot } from "@t3tools/contracts";
- import * as HostProcess from "@t3tools/shared/HostProcess";
-@@ -28,16 +31,23 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
+@@ -49,16 +49,23 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
  
  // os.cpus() compacts online CPUs, so its indices are not CPU ids; /proc/stat lines are keyed.
  function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
@@ -266,7 +256,7 @@ index 85c985f5a3..26f5b79530 100644
    }
    return cpu.count > 0 ? cpu : null;
  }
-@@ -51,7 +61,36 @@ function readCpu() {
+@@ -72,7 +79,36 @@ function readCpu() {
      }),
      { idle: 0, total: 0 },
    );
@@ -304,8 +294,8 @@ index 85c985f5a3..26f5b79530 100644
  }
  
  function darwinAvailableMemory(output: string): number | null {
-@@ -65,6 +104,12 @@ function darwinAvailableMemory(output: string): number | null {
-   return Number.isSafeInteger(available) && Number(pageSize) > 0 ? available : null;
+@@ -227,6 +263,12 @@ export function heaviestAgents(
+     }));
  }
  
 +// `sysctl -n hw.physicalcpu hw.logicalcpu` prints one number per line; equal means no SMT.
@@ -317,17 +307,17 @@ index 85c985f5a3..26f5b79530 100644
  function cgroupNumber(text: string, pattern: RegExp): number | null {
    const value = pattern.exec(text)?.[1];
    return value === undefined ? null : Number(value);
-@@ -75,6 +120,9 @@ const make = Effect.fn("makeHostResources")(function* () {
-   const platform = yield* HostProcess.Platform;
-   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+@@ -246,6 +288,9 @@ const make = Effect.fn("makeHostResources")(function* () {
+     readonly usage: ReadonlyMap<string, number>;
+   } | null>(null);
  
 +  const siblings = new Map<number, ReadonlySet<number> | null>();
 +  // macOS only, read once: physical and logical CPU counts do not change while the server runs.
 +  let darwinNoSmt: boolean | undefined;
    const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
  
-   const sample = Effect.fn("HostResources.sample")(function* () {
-@@ -108,6 +156,30 @@ const make = Effect.fn("makeHostResources")(function* () {
+   // libuv cannot cancel a started `statfs`, so a hung mount gets at most one in flight.
+@@ -439,6 +484,30 @@ const make = Effect.fn("makeHostResources")(function* () {
          : Effect.sync(readCpu);
  
      const previousCpu = yield* sampleCpu();
@@ -358,7 +348,7 @@ index 85c985f5a3..26f5b79530 100644
      const previousUsage = yield* readCpuUsage();
      const startedAt = yield* Clock.currentTimeMillis;
      yield* Effect.sleep("200 millis");
-@@ -138,6 +210,15 @@ const make = Effect.fn("makeHostResources")(function* () {
+@@ -469,6 +538,15 @@ const make = Effect.fn("makeHostResources")(function* () {
        cpuUtilization = idle === null ? null : Math.min(1, Math.max(0, 1 - idle / capacity));
      }
  
@@ -374,10 +364,10 @@ index 85c985f5a3..26f5b79530 100644
      let totalMemoryBytes = NodeOS.totalmem();
      // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
      let availableMemoryBytes = NodeOS.freemem();
-@@ -178,6 +259,10 @@ const make = Effect.fn("makeHostResources")(function* () {
-       cpuCount,
-       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
+@@ -512,6 +590,10 @@ const make = Effect.fn("makeHostResources")(function* () {
        totalMemoryBytes,
+       diskFreeBytes: disk?.free ?? null,
+       diskTotalBytes: disk?.total ?? null,
 +      cpuCoreUtilization: coreUtilization(previousCpu.perCpu, cpu.perCpu, siblings, darwinNoSmt === true),
 +      storage: stats
 +        ? { totalBytes: stats.blocks * stats.bsize, availableBytes: stats.bavail * stats.bsize }
@@ -678,40 +668,31 @@ index 691e15fdc0..e956ff3d47 100644
          disabled={isDefaultThreadDetailsVisibility(visibility)}
          onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-index 32de434760..878699fb1e 100644
+index 180233b889..09d57ceba4 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 @@ -33,6 +33,7 @@ import {
-   ThreadDetailsUsage,
-   type ThreadDetailsUsageInput,
  } from "./ThreadDetailsUsage";
+ import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+ import type { TaskListPlan } from "../../session-logic";
 +import { ThreadDetailsHost } from "./ThreadDetailsHost";
  import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
  import { resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
  import { useClientSettings } from "../../hooks/useSettings";
-@@ -327,6 +328,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-                 />
+@@ -329,6 +330,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+                 <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
                ) : null}
  
 +              {visible.host ? <ThreadDetailsHost environmentId={props.environmentId} /> : null}
 +
-               {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}
- 
-               {visible.context && props.usage.contextWindow ? (
+               {visible.usage ? (
+                 <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
+               ) : null}
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index 8507fc62d1..eeb08c5cf9 100644
+index 81e3d415a1..db5c11396e 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-@@ -294,7 +294,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
- }
- 
- /** One label, hairline, and value row; the whole row opens the details tooltip. With `opensUsage` it links to the usage page. */
--function UsageRow({
-+export function UsageRow({
-   label,
-   fill,
-   tone,
-@@ -366,7 +366,7 @@ function UsageRow({
+@@ -428,7 +428,7 @@ export function UsageRow({
          <span
            className={cn(
              // Text-only rows span the bar column so they never widen the shared value column.
@@ -721,25 +702,25 @@ index 8507fc62d1..eeb08c5cf9 100644
              tone === "error"
                ? "text-error-foreground"
 diff --git a/apps/web/src/components/chat/threadDetailsItems.ts b/apps/web/src/components/chat/threadDetailsItems.ts
-index 9f8f05449c..dd38c602d3 100644
+index c8d954d06b..b51e52434b 100644
 --- a/apps/web/src/components/chat/threadDetailsItems.ts
 +++ b/apps/web/src/components/chat/threadDetailsItems.ts
-@@ -27,6 +27,7 @@ export const THREAD_DETAILS_ITEMS = [
-   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
-   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
-   { id: "context", label: msg("Context window"), defaultVisible: false },
+@@ -33,6 +33,7 @@ export const THREAD_DETAILS_ITEMS = [
+     label: msg("Machine load", { $context: "thread details item: CPU, memory and disk use" }),
+     defaultVisible: false,
+   },
 +  { id: "host", label: msg("Host load"), defaultVisible: false },
  ] as const;
  
  export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
 diff --git a/packages/contracts/src/resourceTelemetry.ts b/packages/contracts/src/resourceTelemetry.ts
-index 325bc71993..356db60f21 100644
+index f2f2d3d6c9..fc5f96f076 100644
 --- a/packages/contracts/src/resourceTelemetry.ts
 +++ b/packages/contracts/src/resourceTelemetry.ts
-@@ -12,6 +12,12 @@ export const HostResourcesSnapshot = Schema.Struct({
-   cpuCount: NonNegativeInt,
-   availableMemoryBytes: NonNegativeInt,
-   totalMemoryBytes: NonNegativeInt,
+@@ -85,6 +85,12 @@ export const HostResourcesSnapshot = Schema.Struct({
+   /** Absent from older servers. */
+   diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 +  // Busy share per physical core, one entry per hardware thread on it (SMT siblings).
 +  cpuCoreUtilization: Schema.optional(Schema.Array(Schema.Array(Schema.Number))),
 +  // The volume the server runs on.
