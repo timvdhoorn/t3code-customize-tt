@@ -1,19 +1,28 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-11-27
+> Updated: 2026-11-28
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261127.5332 (`958c26f0bfc3`).
+- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261128.5385 (`0eeb7d10c8f3`).
 - `patches/` is upstream's and stays untouched.
-- Own patches: `patches-tt/` (16) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 16 + 11 = 29 commits.
-- `covered-nightly.txt`: 0.1.14-nightly.20261127.5332.
+- Own patches: `patches-tt/` (18) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 11 = 31 commits.
+- `covered-nightly.txt`: 0.1.14-nightly.20261128.5385.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 
 ## Gotchas
+- 5385: upstream gates Claude's usage read on `usageAccess` (#43948) and added `checkUsageLimits` (#41726); the shared usage-limits patch keeps both and runs `pollUsageLimits` behind the same gate.
+- 5385: `managedProvider`'s merge stamps each usage window with its read's `checkedAt`; upstream's `refreshUsage uses checkUsageLimits directly` test expects that.
+- 5385: thread status gained `connecting`/`reconnecting`/`offline`; the child-thread kinds keep such a thread in place (settled or working) and show an unplug icon.
+- 5385: `scopedThread` takes the environment's connection phase as 4th argument; thread-shell test harnesses need a `connectionPhaseAtom`.
+- 5385: sidebar folder groups carry `memberProjects` (fallback icons); folder-header and folder-row fixtures pass `memberProjects: []`.
+- 5385: upstream's folder preview (6 threads, #43598) counts child threads in the slice, so a child can take a preview slot or lose its opener to the tail.
+- 5385: upstream added Machine load (#44714) and disk pressure (#44713) beside `patches-tt/0013`'s Host load; both sections show, both read `statfs`. A read with a hung mount now waits out two 1 s timeouts.
+- 5385: `HostResources.test.ts` mocks `statfs` once for both; a failing `statfs` rejects (as `fs/promises` does), a synchronous throw breaks upstream's disk read.
+- 5385: the server environment descriptor is a cached read with a timeout (`agentActivityPublishing`); `patches-tt/0003` ORs direct push into that read.
 - 5332: upstream's shared tooltip (#42671) replaced `Tooltip`/`TooltipProvider` with `SharedTooltipTrigger` (`label`) and `ThreadHoverCardTrigger`.
 - 5332: the sidebar's `delay={150}` providers are gone; re-indent conflicts apply with `git apply --ignore-whitespace --reject`, then `vp fmt` the patch's files.
 - 5332: tests that mock `ui/tooltip` also need a `ui/shared-tooltip` mock (`ThreadRelationshipsControl.kind.browser.test.tsx`).
