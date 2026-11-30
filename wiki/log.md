@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-11-30 dream | status moved to 5465 merged, Macs on 5399, devbox1 marked unsettled mid-fleet; pages replayed, patch counts held, sessions since 11-22 held no new durable facts | index.md | lint
 - 2026-11-30 change | Patches ported to nightly 0.1.14-nightly.20261130.5465; iOS project-name patch dropped for row layout #42576 (PR open) | porting/current-port.md | docs/fork-changes.md, checks-ios.json
 - 2026-11-28 change | `patches-tt/0013` shrunk to per-core CPU under Machine load; iOS 0010 reads upstream's disk (PR open) | porting/current-port.md | docs/fork-changes.md
 - 2026-11-28 change | Patches ported to nightly 0.1.14-nightly.20261128.5385 (Machine load beside 0013); docked model picker as wide as its footer (PR open) | porting/current-port.md | docs/fork-changes.md
