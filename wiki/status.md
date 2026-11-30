@@ -1,7 +1,7 @@
 # Status
 
 > Source: `./t3code-customize status` on each machine; GitHub PRs of `timvdhoorn/t3code-customize-tt`
-> Updated: 2026-11-28
+> Updated: 2026-11-30
 
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
@@ -14,7 +14,7 @@ What is live, what is in progress and what is open. Finished work leaves this pa
   2026-11-28; no keychain prompt appeared.
 
 ## In progress
-- Port to nightly 0.1.14-nightly.20261128.5385 (`0eeb7d10c8f3`): PR open, waits for review; `patches-tt/0013` shrunk to the core breakdown under Machine load (PR open).
+- Port to nightly 0.1.14-nightly.20261130.5465 (`4d01919e679c`): PR open; drops the iOS project-name patch for upstream's row layout (#42576). devbox1 runs stock 5465 until it merges.
 
 ## Open
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
