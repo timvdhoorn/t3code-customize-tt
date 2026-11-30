@@ -1,19 +1,25 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-11-28
+> Updated: 2026-11-30
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261128.5385 (`0eeb7d10c8f3`).
+- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261130.5465 (`4d01919e679c`).
 - `patches/` is upstream's and stays untouched.
-- Own patches: `patches-tt/` (18) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 11 = 31 commits.
-- `covered-nightly.txt`: 0.1.14-nightly.20261128.5385.
+- Own patches: `patches-tt/` (18) and `patches-ios/` (10); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 10 = 30 commits.
+- `covered-nightly.txt`: 0.1.14-nightly.20261130.5465.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 
 ## Gotchas
+- 5465: upstream's row layout (#42576) builds sidebar and iOS row lines from items (`threadRowLayout.ts`); worker chips follow the Environment item, else Running subagents.
+- 5465: iOS hides Running subagents by default (`MOBILE_DEFAULT_STORED_LAYOUT`), so chips never ride with subagents unless Environment is hidden.
+- 5465: the project name on iOS rows is upstream's Project name item (hidden by default); the own patch for it is gone.
+- 5465: folder rows still draw title and time themselves and keep `ps-9`; `patches-tt/0009` stays.
+- 5465: the diff counts left the sidebar meta line; client settings gained `threadDetailsOrder` and `sidebarRowLayout` next to `threadDetailsHostCores`.
+- 5465: upstream's subagent-preview test uses `origin: "app_owned"`, so with `patches-tt/0006` its group button reads "2 agents".
 - 5385: upstream gates Claude's usage read on `usageAccess` (#43948) and added `checkUsageLimits` (#41726); the shared usage-limits patch keeps both and runs `pollUsageLimits` behind the same gate.
 - 5385: `managedProvider`'s merge stamps each usage window with its read's `checkedAt`; upstream's `refreshUsage uses checkUsageLimits directly` test expects that.
 - 5385: thread status gained `connecting`/`reconnecting`/`offline`; the child-thread kinds keep such a thread in place (settled or working) and show an unplug icon.
@@ -22,7 +28,7 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5385: upstream's folder preview (6 threads, #43598) counts child threads in the slice, so a child can take a preview slot or lose its opener to the tail.
 - 5385: `patches-tt/0013` is only the per-core breakdown inside upstream's Machine load (#44714); no own storage read.
 - 5385: its core rows live in `ThreadDetailsCoreLoad.tsx`; upstream's `ThreadDetailsMachineLoad.tsx` gets three small hooks.
-- 5385: `patches-ios/0010` reads upstream's `diskFreeBytes`/`diskTotalBytes` (#44713).
+- 5385: `patches-ios/0009` reads upstream's `diskFreeBytes`/`diskTotalBytes` (#44713).
 - 5385: the server environment descriptor is a cached read with a timeout (`agentActivityPublishing`); `patches-tt/0003` ORs direct push into that read.
 - 5332: upstream's shared tooltip (#42671) replaced `Tooltip`/`TooltipProvider` with `SharedTooltipTrigger` (`label`) and `ThreadHoverCardTrigger`.
 - 5332: the sidebar's `delay={150}` providers are gone; re-indent conflicts apply with `git apply --ignore-whitespace --reject`, then `vp fmt` the patch's files.
