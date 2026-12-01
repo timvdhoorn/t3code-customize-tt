@@ -61,6 +61,7 @@ class ChecksNodeTest(unittest.TestCase):
         patch.object(customize, 'exact_node', lambda version, log: Path('/cache/node-v26.12.1/bin')).start()
         (self.source / 'a.test.ts').write_text('')
         (self.source / 'apps/x').mkdir(parents=True)
+        (self.source / 'apps/x/tsconfig.json').write_text('{}')
         patch.object(customize, 'run_test_step',
                      lambda args, cwd, env, log, tmp, target: (seen.append(env) or True, [])).start()
         patch.object(customize, 'run_bounded',
@@ -85,6 +86,9 @@ class ChecksNodeTest(unittest.TestCase):
         patch.object(customize, 'say', lambda *a, **k: None).start()
         patch.object(customize, 'exact_node', lambda version, log: Path('/cache/node-v26.12.1/bin')).start()
         (self.source / 'apps/x').mkdir(parents=True)
+        (self.source / 'apps/x/tsconfig.json').write_text('{}')
+        # A removed package's folder can keep an ignored node_modules.
+        (self.source / 'packages/provider-gone/node_modules').mkdir(parents=True)
         patch.object(customize, 'run_test_step',
                      lambda args, cwd, env, log, tmp, target: (commands.append(args) or True, [])).start()
         patch.object(customize, 'run_bounded',
