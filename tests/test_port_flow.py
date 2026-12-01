@@ -251,6 +251,7 @@ class ChecksStampTest(Sandbox):
             return 0, ''
         (self.recipe / 'checks.json').write_text('{"tests": [], "typecheck": ["packages/x"]}\n')
         (self.source / 'packages/x').mkdir(parents=True, exist_ok=True)
+        (self.source / 'packages/x/tsconfig.json').write_text('{}')
         with patch.object(customize, 'run_bounded', fake):
             self.quiet(customize.checks, {}, self.log, self.base)
             self.assertTrue(customize.checks_stamped(self.base))
@@ -272,6 +273,7 @@ class DesktopStackChecksTest(Sandbox):
         self.head = git(self.source, 'rev-parse', 'HEAD')
         (self.recipe / 'checks.json').write_text('{"tests": [], "typecheck": ["packages/x"]}\n')
         (self.source / 'packages/x').mkdir(parents=True, exist_ok=True)
+        (self.source / 'packages/x/tsconfig.json').write_text('{}')
 
     def run_checks(self, failing_head=None):
         heads = []
