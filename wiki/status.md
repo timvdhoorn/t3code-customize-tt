@@ -1,12 +1,12 @@
 # Status
 
 > Source: `./t3code-customize status` on each machine; GitHub PRs of `timvdhoorn/t3code-customize-tt`
-> Updated: 2026-11-30
+> Updated: 2026-12-01
 
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
 ## Live
-- Patches ported to nightly 0.1.14-nightly.20261130.5479 on `main` (2026-11-30, after 5465 in PR #168); the iOS project-name patch is gone. See [Current port](porting/current-port.md).
+- Patches ported to nightly 0.1.14-nightly.20261201.5564 on `main` (2026-12-01, PR #171). See [Current port](porting/current-port.md).
 - MacBook Pro and Air: own signed T3 Code 5399 (customized build of 2026-11-28; the next update rebuilds it).
   MacBook Pro iOS: build 202611282253 for 5399, behind. Rollback: [Macs](machines/macs.md).
 

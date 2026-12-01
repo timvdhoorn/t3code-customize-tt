@@ -60,6 +60,7 @@ class ChecksNodeTest(unittest.TestCase):
         patch.object(customize, 'say', lambda *a, **k: None).start()
         patch.object(customize, 'exact_node', lambda version, log: Path('/cache/node-v26.12.1/bin')).start()
         (self.source / 'a.test.ts').write_text('')
+        (self.source / 'apps/x').mkdir(parents=True)
         patch.object(customize, 'run_test_step',
                      lambda args, cwd, env, log, tmp, target: (seen.append(env) or True, [])).start()
         patch.object(customize, 'run_bounded',
@@ -69,3 +70,27 @@ class ChecksNodeTest(unittest.TestCase):
         for env in seen:
             self.assertTrue(env['PATH'].startswith('/cache/node-v26.12.1/bin'))
             self.assertEqual(env['VP_NODE_VERSION'], '26.12.1')
+
+    def test_checks_skip_the_typecheck_of_a_package_upstream_removed(self):
+        commands, notes = [], []
+        patch.object(customize, 'checks_stamped', lambda target: False).start()
+        patch.object(customize, 'WITH_IOS', False).start()
+        patch.object(customize, 'CACHE', self.source / 'cache').start()
+        patch.object(customize, 'check_spec',
+                     lambda: {'tests': [], 'typecheck': ['apps/x', 'packages/provider-gone']}).start()
+        patch.object(customize, 'typechecker', lambda log=None: ['tsc']).start()
+        patch.object(customize, 'git', lambda *a, **k: '').start()
+        patch.object(customize, 'git_dir', lambda: self.source).start()
+        patch.object(customize, 'step', lambda message, *a, **k: notes.append(message)).start()
+        patch.object(customize, 'say', lambda *a, **k: None).start()
+        patch.object(customize, 'exact_node', lambda version, log: Path('/cache/node-v26.12.1/bin')).start()
+        (self.source / 'apps/x').mkdir(parents=True)
+        patch.object(customize, 'run_test_step',
+                     lambda args, cwd, env, log, tmp, target: (commands.append(args) or True, [])).start()
+        patch.object(customize, 'run_bounded',
+                     lambda args, env, log, timeout, **k: (commands.append(args) or 0, '')).start()
+        customize.checks({'PATH': '/usr/bin'}, io.StringIO(), 'base', force=True)
+        flat = [' '.join(map(str, c)) for c in commands]
+        self.assertTrue(any('apps/x/tsconfig.json' in c for c in flat))
+        self.assertFalse(any('provider-gone' in c for c in flat))
+        self.assertIn('Skipping typecheck packages/provider-gone: upstream removed the package.', notes)

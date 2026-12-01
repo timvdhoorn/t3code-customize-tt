@@ -1,19 +1,24 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-11-30
+> Updated: 2026-12-01
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261130.5479 (`9c5dea3b06f0`).
+- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261201.5564 (`f5689ae8ee0d`).
 - `patches/` is upstream's and stays untouched.
 - Own patches: `patches-tt/` (18) and `patches-ios/` (10); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 10 = 30 commits.
-- `covered-nightly.txt`: 0.1.14-nightly.20261130.5479.
+- `covered-nightly.txt`: 0.1.14-nightly.20261201.5564.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 
 ## Gotchas
+- 5564: upstream removed `packages/provider-grok` (Grok Build SDK, #46363); its account read is `grokUsageResponseToLimits` in `cliproxyApi.ts`.
+- 5564: the usage-limits patch sets `source: "account"` there; `checks` skips the typecheck of the removed package that `checks.json` still names.
+- 5564: `readServerCpu(cgroup)` (#46267) replaces the inline cgroup and CPU reads in `HostResources.sample`; `patches-tt/0013` reads `perCpu` from it and keeps only its sibling and `darwinNoSmt` reads there.
+- 5564: the opening-session socket subscription (#46295) sends only true flags; `shell-sync.test.ts` compares it with `SUBSCRIBE_FLAGS` (no `omitIdleSubagents`), the HTTP loads with `FAMILY_FLAGS`.
+- 5564: upstream's boring folder rows offer Snooze in the time's place (#46765); `patches-tt/0009` keeps its overlay over the title end (Tim, 2026-12-01).
 - 5479: upstream's Continue on another machine (#44775) sits beside `patches-tt/0002` in `filterSidebarV2VisibleThreads` (moved copies hidden after listing) and in the thread menu; both kept.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
 - 5465: upstream's row layout (#42576) builds sidebar and iOS row lines from items (`threadRowLayout.ts`); worker chips follow the Environment item, else Running subagents.

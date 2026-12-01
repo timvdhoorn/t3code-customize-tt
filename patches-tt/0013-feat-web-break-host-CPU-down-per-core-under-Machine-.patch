@@ -37,7 +37,7 @@ index 536eee9cfa..b43929b2de 100644
    loadBalancingEnabled: false,
    loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
 diff --git a/apps/server/src/resourceTelemetry/HostResources.test.ts b/apps/server/src/resourceTelemetry/HostResources.test.ts
-index a054dca5ec..d0b88397bf 100644
+index 6bd6687ec2..d6072a0edf 100644
 --- a/apps/server/src/resourceTelemetry/HostResources.test.ts
 +++ b/apps/server/src/resourceTelemetry/HostResources.test.ts
 @@ -8,8 +8,9 @@ import * as Fiber from "effect/Fiber";
@@ -168,7 +168,7 @@ index a054dca5ec..d0b88397bf 100644
      Effect.gen(function* () {
        setup();
 diff --git a/apps/server/src/resourceTelemetry/HostResources.ts b/apps/server/src/resourceTelemetry/HostResources.ts
-index 8b1b6b4c3d..a9160c43a9 100644
+index b5e8cbfd7e..73c96ebca3 100644
 --- a/apps/server/src/resourceTelemetry/HostResources.ts
 +++ b/apps/server/src/resourceTelemetry/HostResources.ts
 @@ -50,16 +50,23 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
@@ -234,10 +234,10 @@ index 8b1b6b4c3d..a9160c43a9 100644
 +  return [...cores.values()];
  }
  
- function darwinAvailableMemory(output: string): number | null {
-@@ -256,6 +292,12 @@ export function heaviestAgents(
-     }));
- }
+ interface CpuLimit {
+@@ -320,6 +356,12 @@ export function heaviestAgents(
+ 
+ const CGROUP_ROOT = "/sys/fs/cgroup";
  
 +// `sysctl -n hw.physicalcpu hw.logicalcpu` prints one number per line; equal means no SMT.
 +function darwinHasNoSmt(output: string): boolean {
@@ -248,7 +248,7 @@ index 8b1b6b4c3d..a9160c43a9 100644
  function cgroupNumber(text: string, pattern: RegExp): number | null {
    const value = pattern.exec(text)?.[1];
    return value === undefined ? null : Number(value);
-@@ -280,6 +322,9 @@ const make = Effect.fn("makeHostResources")(function* () {
+@@ -342,6 +384,9 @@ const make = Effect.fn("makeHostResources")(function* () {
      readonly usage: ReadonlyMap<string, number>;
    } | null>(null);
  
@@ -257,11 +257,11 @@ index 8b1b6b4c3d..a9160c43a9 100644
 +  let darwinNoSmt: boolean | undefined;
    const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
  
-   // libuv cannot cancel a started `statfs`, so a hung mount gets at most one in flight.
-@@ -507,6 +552,30 @@ const make = Effect.fn("makeHostResources")(function* () {
-         : Effect.sync(readCpu);
- 
-     const previousCpu = yield* sampleCpu();
+   // cgroup v2 only; the server's own cgroup, which is `/` inside a container.
+@@ -610,6 +655,30 @@ const make = Effect.fn("makeHostResources")(function* () {
+   const sample = Effect.fn("HostResources.sample")(function* () {
+     const cgroup = yield* serverCgroup;
+     const previousCpu = yield* readServerCpu(cgroup);
 +    if (platform === "linux") {
 +      // Topology does not change while the server runs: read each CPU's siblings once.
 +      for (const id of previousCpu.perCpu.keys()) {
@@ -286,10 +286,10 @@ index 8b1b6b4c3d..a9160c43a9 100644
 +        );
 +      darwinNoSmt = darwinHasNoSmt(output);
 +    }
-     const previousUsage = yield* readCpuUsage();
-     const startedAt = yield* Clock.currentTimeMillis;
      yield* Effect.sleep("200 millis");
-@@ -580,6 +649,7 @@ const make = Effect.fn("makeHostResources")(function* () {
+     const cpu = yield* readServerCpu(cgroup);
+     const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
+@@ -680,6 +749,7 @@ const make = Effect.fn("makeHostResources")(function* () {
        totalMemoryBytes,
        diskFreeBytes: disk?.free ?? null,
        diskTotalBytes: disk?.total ?? null,
@@ -610,10 +610,10 @@ index 8732ccd19c..ec27c7dc1b 100644
            label={gt("Memory", { $context: "machine load row label" })}
            fill={
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index 81e3d415a1..db5c11396e 100644
+index f61496d37c..54c5e3f7ea 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-@@ -428,7 +428,7 @@ export function UsageRow({
+@@ -435,7 +435,7 @@ export function UsageRow({
          <span
            className={cn(
              // Text-only rows span the bar column so they never widen the shared value column.
@@ -636,7 +636,7 @@ index c690f27975..f464b6fa08 100644
  export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
  
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index f461710274..57738d2375 100644
+index d54db49af0..4ca125590e 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
 @@ -598,6 +598,7 @@ export const ClientSettingsSchema = Schema.Struct({
@@ -647,7 +647,7 @@ index f461710274..57738d2375 100644
    sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
    sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(
      Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE)),
-@@ -2249,6 +2250,7 @@ export const ClientSettingsPatch = Schema.Struct({
+@@ -2251,6 +2252,7 @@ export const ClientSettingsPatch = Schema.Struct({
    threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
    threadDetailsOrder: Schema.optionalKey(Schema.Array(Schema.String)),
    sidebarRowLayout: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
