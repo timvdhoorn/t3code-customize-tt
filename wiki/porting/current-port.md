@@ -1,19 +1,24 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-01
+> Updated: 2026-12-02
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261201.5564 (`f5689ae8ee0d`).
+- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261202.5597 (`909351f92e9a`).
 - `patches/` is upstream's and stays untouched.
 - Own patches: `patches-tt/` (18) and `patches-ios/` (10); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 10 = 30 commits.
-- `covered-nightly.txt`: 0.1.14-nightly.20261201.5564.
+- `covered-nightly.txt`: 0.1.14-nightly.20261202.5597.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 
 ## Gotchas
+- 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
+- 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
+- 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
+- 5597: `managedProvider` gained a `published` gate and the Claude and Codex drivers `awaitEnrichmentOnRefresh`; the usage-limits patch keeps both beside `pollUsageLimits`.
+- 5597: the lineage group in `ThreadRelationshipsControl` is controlled (`onExpandedChange`); `patches-tt/0002` keeps its `GroupIcon` and reads the row's `childThread`.
 - 5564: upstream removed `packages/provider-grok` (Grok Build SDK, #46363); its account read is `grokUsageResponseToLimits` in `cliproxyApi.ts`.
 - 5564: the usage-limits patch sets `source: "account"` there; `checks` skips the typecheck of the removed package that `checks.json` still names.
 - 5564: `readServerCpu(cgroup)` (#46267) replaces the inline cgroup and CPU reads in `HostResources.sample`; `patches-tt/0013` reads `perCpu` from it and keeps only its sibling and `darwinNoSmt` reads there.
