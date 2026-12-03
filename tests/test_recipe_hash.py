@@ -62,6 +62,7 @@ REVIEWED_REACHED = {
     'mark_staged': 'token that marks staged files as this run\'s',
     'still_newest': 'checks before the swap that this run\'s staged build is still the newest',
     'restart_owed': 'whether a restart is still pending',
+    'running_versions': 'reads which version the service processes run, after the build, to skip a restart',
     'service_runs': 'whether the service runs a version, to install the build before the idle wait',
     'restart_server': 'restarts the service after the files are swapped',
     'wait_until_idle': 'waits for idle threads before a restart',
