@@ -340,7 +340,7 @@ OPERATIONAL_CODE = frozenset({
     'agent_run_snippet', 'agent_run_command', 'keychain_reachable', 'checkout_root',
     'fleet_command', 'autoupdate_command', 'detach_fleet', 'cmd_fleet', 'identity', 'cmd_identity',
     'busy_threads', 'wait_until_idle', 'restart_owed',
-    'restart_service', 'stage_t3_update', 'restart_lock', 'mark_staged', 'discard_staged',
+    'restart_service', 'stage_t3_update', 'running_versions', 'service_runs', 'restart_lock', 'mark_staged', 'discard_staged',
     'still_newest', 'restore_server_stock', 'systemctl', 'server_healthy', 'restart_server',
     'cmd_server_off', 'server_autoupdate', 'cmd_on', 'cmd_off', 'cmd_uninstall', 'cmd_autoupdate',
     'start_background_update', 'app_settled', 'cmd_status', '_status', 'report_known_failures', 'staged_app_update',
@@ -3052,6 +3052,42 @@ def restart_service(action, busy=busy_threads):
     return systemctl('restart', SERVICE_UNIT)
 
 
+CGROUP_ROOT = Path('/sys/fs/cgroup')
+
+
+def running_versions():
+    """Versions whose files a process of the service runs: the set of <v> for every process in the
+    unit's cgroup whose executable is under runtime/versions/<v>/ (the launcher and the server
+    child can differ right after a restart). Empty when the service is not running; None when that
+    cannot be read, which callers treat as "may be running it". An exe replaced by an install shows
+    " (deleted)" and still names its folder."""
+    shown = systemctl('show', '-p', 'ControlGroup', '--value', SERVICE_UNIT)
+    group = shown.stdout.strip()
+    if shown.returncode or not group:
+        return None
+    try:
+        pids = (CGROUP_ROOT / group.lstrip('/') / 'cgroup.procs').read_text().split()
+    except OSError:
+        return None
+    root = str(T3_HOME / 'runtime/versions') + os.sep
+    versions = set()
+    for pid in pids:
+        try:
+            exe = os.readlink(f'/proc/{pid}/exe')
+        except OSError:
+            continue  # exited, or not ours to read
+        exe = re.sub(r' \(deleted\)$', '', exe)
+        if exe.startswith(root):
+            versions.add(exe[len(root):].split(os.sep)[0])
+    return versions
+
+
+def service_runs(version):
+    """Whether a process of the service may be running version's files."""
+    running = running_versions()
+    return running is None or version in running
+
+
 def stage_t3_update():
     """Download the newest t3 nightly and point the service at it without restarting it.
 
@@ -3376,8 +3412,20 @@ def cmd_server(args):
             publish_cover(args, version)
         # What this build is made of, read now: once the lock is released a port may change the patches.
         built_recipe = recipe_hash() if ported else recipe
+        installed_early = False
         with restart_lock():
             token = stage_server_build(folder, version)
+            # `t3 update` already pointed the unit at this version, so any restart (also an OOM
+            # kill or crash while this run waits) boots the folder's t3: with the stock one the
+            # patches would be missing for the whole wait. When no process runs this folder
+            # (a restart is owed anyway) the swap cannot disturb a running server, so install it
+            # now and let the wait gate only the restart. A process that runs the folder (a
+            # patch-only rebuild) keeps the swap after the wait: it would replace client/ under
+            # a server that serves it.
+            if not args.no_restart and not service_runs(version) and still_newest(folder, version, token):
+                step('Installing the customized server (the service does not run this version yet)...')
+                install_server_build(folder, version, target, built_recipe)
+                installed_early = True
         # Only renames and the restart follow, none of them in the source checkout: a port need
         # not wait hours for this run's idle wait (which its own waiting threads would prolong).
         release_checkout_lock()
@@ -3385,12 +3433,26 @@ def cmd_server(args):
             # Once nobody works; restart_service looks once more.
             wait_until_idle('restart the T3 server on the customized build')
         with restart_lock():
-            if not still_newest(folder, version, token):
-                return False
-            step('Installing the customized server...')
-            install_server_build(folder, version, target, built_recipe)
-            if not args.no_restart:
-                restart_server(folder, 'restart the T3 server on the customized build')
+            if installed_early:
+                if server_runtime() != (version, folder):
+                    say(f'T3 moved past {version} while this run waited; the run for the new version installs that.')
+                    return False
+                mark = load(folder / SERVER_MARK, {})
+                if mark.get('version') != version or mark.get('recipe') != built_recipe:
+                    say('The customized build was replaced or switched off while this run waited; nothing to restart.')
+                    return False
+                # Unknown (None) counts as not restarted yet: an extra gated restart is harmless.
+                if version in (running_versions() or ()):
+                    say('The service restarted onto the customized build while this run waited.')
+                else:
+                    restart_server(folder, 'restart the T3 server on the customized build')
+            else:
+                if not still_newest(folder, version, token):
+                    return False
+                step('Installing the customized server...')
+                install_server_build(folder, version, target, built_recipe)
+                if not args.no_restart:
+                    restart_server(folder, 'restart the T3 server on the customized build')
     if args.no_restart:
         say(f'\nInstalled; it starts with the next restart (systemctl --user restart {SERVICE_UNIT}).')
     else:

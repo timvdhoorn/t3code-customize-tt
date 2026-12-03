@@ -215,6 +215,36 @@ class OwedRestartTest(unittest.TestCase):
         self.assertFalse(customize.OWED_RESTART.exists())
 
 
+class RunningVersionsTest(unittest.TestCase):
+    """Which version folders the service's processes execute, read from its cgroup."""
+
+    def test_reads_the_exes_of_every_process_in_the_unit_cgroup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            home = tmp / 'home'
+            exes = {'11': home / 'runtime/versions/1.0-nightly/t3 (deleted)',
+                    '12': home / 'runtime/versions/1.1-nightly/resource-monitor/t3-resource-monitor',
+                    '13': tmp / 'tools/cloudflared'}
+            group = tmp / 'cg/app.slice/t3code.service'
+            group.mkdir(parents=True)
+            (group / 'cgroup.procs').write_text('11\n12\n13\n99\n')
+            shown = argparse.Namespace(returncode=0, stdout='/app.slice/t3code.service\n')
+            with patch.object(customize, 'T3_HOME', home), patch.object(customize, 'CGROUP_ROOT', tmp / 'cg'), \
+                    patch.object(customize, 'systemctl', return_value=shown), \
+                    patch.object(customize.os, 'readlink',
+                                 side_effect=lambda path: str(exes[path.split('/')[2]]) if path.split('/')[2] in exes
+                                 else (_ for _ in ()).throw(OSError())):
+                self.assertEqual(customize.running_versions(), {'1.0-nightly', '1.1-nightly'})
+                self.assertTrue(customize.service_runs('1.0-nightly'))
+                self.assertFalse(customize.service_runs('1.2-nightly'))
+
+    def test_unreadable_means_unknown_and_counts_as_running(self):
+        shown = argparse.Namespace(returncode=1, stdout='')
+        with patch.object(customize, 'systemctl', return_value=shown):
+            self.assertIsNone(customize.running_versions())
+            self.assertTrue(customize.service_runs('1.2-nightly'))
+
+
 STAGE_SERVER_BUILD = customize.stage_server_build
 
 
@@ -233,6 +263,12 @@ class ServerRunLockTest(unittest.TestCase):
         self.checkout_lock = self.root / 'lock'
         self.runtime = ('1.1-nightly', self.folder)
         self.installed = []
+        self.events = []
+        # The service runs this folder's version unless a test says it still runs an older one.
+        self.running = {'1.1-nightly'}
+        patcher = patch.object(customize, 'running_versions', side_effect=lambda: self.running)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for name, value in (('CACHE', self.root / 'cache'), ('RESTART_LOCK', self.root / 'restart-lock'),
                             ('OWED_RESTART', self.root / '.owed'), ('T3_RESTART_PENDING', self.root / '.rp'),
                             ('MAC', False)):
@@ -258,11 +294,18 @@ class ServerRunLockTest(unittest.TestCase):
             fcntl.flock(other, fcntl.LOCK_UN)
             return True
 
-    def run_server(self, gate=lambda action: None, recipe='r', ported=False, restart=None):
+    def install(self, folder, version, commit, recipe):
+        self.events.append('install')
+        self.installed.append(recipe)
+        (folder / customize.STAGED_MARK).unlink()
+        customize.save(folder / customize.SERVER_MARK, {'version': version, 'recipe': recipe})
+
+    def run_server(self, gate=lambda action: None, recipe='r', ported=False, restart=None, no_restart=False):
+        on_restart = restart
         """One cmd_server with a fresh build, holding the checkout lock as main() does. recipe=None
         keeps the real recipe_hash."""
         import fcntl
-        args = argparse.Namespace(no_restart=False, no_pull=True, resume=False, t3_update=False, force=False)
+        args = argparse.Namespace(no_restart=no_restart, no_pull=True, resume=False, t3_update=False, force=False)
         lock = self.checkout_lock.open('a+')
         self.addCleanup(lock.close)
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -282,14 +325,88 @@ class ServerRunLockTest(unittest.TestCase):
                 patch.object(customize, 'build_rewrites_discarded', contextlib.nullcontext), \
                 patch.object(customize, 'build_server'), \
                 patch.object(customize, 'stage_server_build', side_effect=self.stage), \
-                patch.object(customize, 'wait_until_idle', side_effect=gate), \
-                patch.object(customize, 'install_server_build',
-                             side_effect=lambda folder, version, commit, recipe: self.installed.append(recipe)
-                             or (folder / customize.STAGED_MARK).unlink()), \
-                patch.object(customize, 'restart_server', side_effect=restart) as restart, \
+                patch.object(customize, 'wait_until_idle',
+                             side_effect=lambda action: self.events.append('wait') or gate(action)), \
+                patch.object(customize, 'install_server_build', side_effect=self.install), \
+                patch.object(customize, 'restart_server',
+                             side_effect=lambda *a: self.events.append('restart') or (on_restart and on_restart(*a))) as restart, \
                 patch.object(customize, 'say'), patch.object(customize, 'step'):
             result = customize.cmd_server(args)
         return result, restart
+
+    def test_a_version_the_service_does_not_run_yet_is_installed_before_the_idle_wait(self):
+        self.running = {'1.0-nightly'}  # `t3 update` staged 1.1; the process still runs 1.0
+        result, restart = self.run_server()
+        self.assertTrue(result)
+        self.assertEqual(self.events, ['install', 'wait', 'restart'])
+        self.assertEqual(self.installed, ['r'])
+
+    def test_the_version_the_service_runs_is_installed_only_after_the_idle_wait(self):
+        result, restart = self.run_server()
+        self.assertEqual(self.events, ['wait', 'install', 'restart'])
+
+    def test_an_unreadable_service_counts_as_running_the_version(self):
+        self.running = None
+        self.run_server()
+        self.assertEqual(self.events, ['wait', 'install', 'restart'])
+
+    def test_a_stopped_service_installs_early(self):
+        self.running = set()
+        self.run_server()
+        self.assertEqual(self.events, ['install', 'wait', 'restart'])
+
+    def test_no_restart_installs_once_and_never_waits(self):
+        self.running = {'1.0-nightly'}
+        self.run_server(no_restart=True)
+        self.assertEqual(self.events, ['install'])
+
+    def test_a_crash_restart_during_the_wait_already_runs_the_early_install(self):
+        self.running = {'1.0-nightly'}
+        result, restart = self.run_server(gate=lambda action: setattr(self, 'running', {'1.1-nightly'}))
+        self.assertFalse(result and 'restart' in self.events)
+        self.assertEqual(self.events, ['install', 'wait'])
+
+    def test_server_off_during_the_wait_is_not_undone_by_an_early_install(self):
+        self.running = {'1.0-nightly'}
+
+        def off(action):
+            with customize.restart_lock():
+                customize.discard_staged(self.folder)
+                (self.folder / customize.SERVER_MARK).unlink()
+
+        result, restart = self.run_server(gate=off)
+        self.assertFalse(result)
+        self.assertEqual(self.events, ['install', 'wait'])
+
+    def test_a_newer_run_replacing_the_early_install_restarts_instead(self):
+        self.running = {'1.0-nightly'}
+        newer = []
+
+        def gate(action):
+            if not newer:
+                newer.append(self.run_server(recipe='newer'))
+
+        result, restart = self.run_server(gate=gate, recipe='older')
+        # The newer run installed and restarted; the older one finds a recipe that is not its own.
+        self.assertFalse(result)
+        self.assertEqual(self.events.count('restart'), 1)
+
+    def test_t3_moving_on_during_the_wait_skips_the_restart(self):
+        self.running = {'1.0-nightly'}
+
+        def moved(action):
+            self.runtime = ('1.2-nightly', self.root / 'versions/1.2-nightly')
+
+        result, restart = self.run_server(gate=moved)
+        self.assertFalse(result)
+        self.assertEqual(self.events, ['install', 'wait'])
+
+    def test_a_newer_t3_before_staging_installs_nothing_early(self):
+        self.running = {'1.0-nightly'}
+        with patch.object(customize, 'still_newest', return_value=False):
+            result, restart = self.run_server()
+        self.assertEqual(self.events, ['wait'])
+        self.assertEqual(self.installed, [])
 
     def test_a_port_can_take_the_checkout_lock_while_the_server_run_waits_for_idle(self):
         free = []
