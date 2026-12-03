@@ -8,7 +8,7 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 ## Coverage
 - Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261203.5651 (`5dea97de40d6`).
 - `patches/` is upstream's and stays untouched.
-- Own patches: `patches-tt/` (18) and `patches-ios/` (10); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 10 = 30 commits. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
+- Own patches: `patches-tt/` (18) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 11 = 31 commits. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
 - `covered-nightly.txt`: 0.1.14-nightly.20261203.5651.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
