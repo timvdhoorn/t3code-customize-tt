@@ -30,8 +30,7 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5564: upstream's boring folder rows offer Snooze in the time's place (#46765).
 - 5479: upstream's Continue on another machine (#44775) sits beside `patches-tt/0002` in `filterSidebarV2VisibleThreads` (moved copies hidden after listing) and in the thread menu; both kept.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
-- 5465: upstream's row layout (#42576) builds sidebar and iOS row lines from items (`threadRowLayout.ts`); worker chips follow the Environment item, else Running subagents.
-- 5465: iOS hides Running subagents by default (`MOBILE_DEFAULT_STORED_LAYOUT`), so chips never ride with subagents unless Environment is hidden.
+- 5465: upstream's row layout (#42576) builds sidebar and iOS row lines from items (`threadRowLayout.ts`); worker chips are the `workers` item, right after Environment unless moved or hidden.
 - 5465: the project name on iOS rows is upstream's Project name item (hidden by default); the own patch for it is gone.
 - 5465: the diff counts left the sidebar meta line; client settings gained `threadDetailsOrder` and `sidebarRowLayout` next to `threadDetailsHostCores`.
 - 5465: upstream's subagent-preview test uses `origin: "app_owned"`, so with `patches-tt/0006` its group button reads "2 agents".

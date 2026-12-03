@@ -10,12 +10,14 @@ Subject: [PATCH 04/10] feat(mobile): nest child threads under their opener in
  apps/mobile/src/features/home/HomeScreen.tsx  |  65 ++
  .../features/home/thread-swipe-actions.tsx    |  47 +-
  .../src/features/home/useThreadListActions.ts |  18 +
+ .../SettingsThreadRowsRouteScreen.tsx         |   8 +
  .../threads/ThreadNavigationSidebar.tsx       | 103 ++-
  .../thread-list-v2-items.childThreads.tsx     | 106 +++
- .../features/threads/thread-list-v2-items.tsx | 620 ++++++++++++-
+ .../features/threads/thread-list-v2-items.tsx | 594 ++++++++++++-
  .../threads/threadListV2.childThreads.test.ts | 637 ++++++++++++++
  .../threads/threadListV2.childThreads.ts      | 129 +++
  .../src/features/threads/threadListV2.ts      | 819 ++++++++++++++----
+ .../features/threads/threadRowWorkers.test.ts |  43 +
  .../use-thread-list-v2-shelf-preferences.ts   | 123 +++
  .../src/features/threads/useThreadListV2.ts   |  13 +-
  apps/mobile/src/lib/storage.test.ts           |  20 +
@@ -23,10 +25,11 @@ Subject: [PATCH 04/10] feat(mobile): nest child threads under their opener in
  apps/mobile/src/state/threads.ts              |  10 +-
  .../state/threadShell.childThreads.test.ts    |  39 +-
  .../client-runtime/src/state/threadShell.ts   |  25 +
- 18 files changed, 2591 insertions(+), 217 deletions(-)
+ 20 files changed, 2622 insertions(+), 211 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/thread-list-v2-items.childThreads.tsx
  create mode 100644 apps/mobile/src/features/threads/threadListV2.childThreads.test.ts
  create mode 100644 apps/mobile/src/features/threads/threadListV2.childThreads.ts
+ create mode 100644 apps/mobile/src/features/threads/threadRowWorkers.test.ts
 
 diff --git a/apps/mobile/src/components/ui/AppSymbol.android.tsx b/apps/mobile/src/components/ui/AppSymbol.android.tsx
 index 9aa12ba987..12624085b0 100644
@@ -395,6 +398,39 @@ index 3dc8fbeeb4..549395e54a 100644
    };
  }
  
+diff --git a/apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx
+index 9daba68e35..531d9f73b2 100644
+--- a/apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx
++++ b/apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx
+@@ -34,6 +34,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
+ import { presentThreadPr } from "../../state/thread-pr-presentation";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import {
++  ChildThreadChipView,
+   ThreadRowLines,
+   ThreadRowStatus,
+   threadRowItemNode,
+@@ -98,6 +99,12 @@ function useSampleContent() {
+       nameLabel: null,
+     },
+     subagents: 2,
++    workerChips: (
++      <View className="flex-row items-center gap-1">
++        <ChildThreadChipView chip={{ kind: "needs-you", count: 1 }} sidebar={false} />
++        <ChildThreadChipView chip={{ kind: "working", count: 2 }} sidebar={false} />
++      </View>
++    ),
+     timeLabel: relativeTime(new Date(SAMPLE_NOW - 3 * HOUR).toISOString(), SAMPLE_NOW, m),
+     metrics,
+     tone: {
+@@ -117,6 +124,7 @@ function useSampleContent() {
+     environmentLabel: null,
+     agents: null,
+     subagents: 0,
++    workerChips: null,
+     timeLabel: relativeTime(new Date(SAMPLE_NOW - 48 * HOUR).toISOString(), SAMPLE_NOW, m),
+   };
+   const done: ThreadRowItemContent = {
 diff --git a/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx b/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
 index b7a626a711..506b990462 100644
 --- a/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
@@ -767,7 +803,7 @@ index 0000000000..b60f873e80
 +  );
 +}
 diff --git a/apps/mobile/src/features/threads/thread-list-v2-items.tsx b/apps/mobile/src/features/threads/thread-list-v2-items.tsx
-index ea7c8c7df7..bfe5e9725c 100644
+index ea7c8c7df7..7825d839cc 100644
 --- a/apps/mobile/src/features/threads/thread-list-v2-items.tsx
 +++ b/apps/mobile/src/features/threads/thread-list-v2-items.tsx
 @@ -25,6 +25,16 @@ import {
@@ -829,7 +865,7 @@ index ea7c8c7df7..bfe5e9725c 100644
  
  interface StatusLabel {
    // Null when the icon and timer carry the status on their own.
-@@ -186,6 +208,203 @@ const DONE_STATUS_LABEL: StatusLabel = {
+@@ -186,6 +208,209 @@ const DONE_STATUS_LABEL: StatusLabel = {
    iconTintClassName: "accent-adaptive-emerald-700-300",
  };
  
@@ -866,7 +902,10 @@ index ea7c8c7df7..bfe5e9725c 100644
 +  statusLabel: StatusLabel | undefined,
 +  resolve: MessageResolver,
 +): StatusLabel {
-+  if (statusLabel !== undefined && (kind === "needs-you" || kind === "working" || kind === "failed")) {
++  if (
++    statusLabel !== undefined &&
++    (kind === "needs-you" || kind === "working" || kind === "failed")
++  ) {
 +    return statusLabel;
 +  }
 +  const status = CHILD_THREAD_KIND_STATUS[kind];
@@ -1008,7 +1047,10 @@ index ea7c8c7df7..bfe5e9725c 100644
 +  );
 +}
 +
-+function ChildThreadChipView(props: { readonly chip: ChildThreadChip; readonly sidebar: boolean }) {
++export function ChildThreadChipView(props: {
++  readonly chip: ChildThreadChip;
++  readonly sidebar: boolean;
++}) {
 +  const status = CHILD_THREAD_KIND_STATUS[props.chip.kind];
 +  return (
 +    <View
@@ -1033,7 +1075,7 @@ index ea7c8c7df7..bfe5e9725c 100644
  // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
  const TABULAR_DURATION_STYLE = {
    fontFamily: Platform.OS === "ios" ? "System" : "sans-serif",
-@@ -534,11 +753,120 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
+@@ -534,11 +759,120 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
    return <ThreadListV2ShelfHeader {...props} kind="settled" />;
  });
  
@@ -1154,7 +1196,7 @@ index ea7c8c7df7..bfe5e9725c 100644
    readonly onPress: () => void;
  }) {
    const gt = useGT();
-@@ -560,7 +888,7 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
+@@ -560,7 +894,7 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
        accessibilityRole="button"
        accessibilityLabel={
          props.state === undefined
@@ -1163,7 +1205,7 @@ index ea7c8c7df7..bfe5e9725c 100644
            : label
        }
        disabled={props.state === "loading"}
-@@ -916,6 +1244,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -916,6 +1250,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
    readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
    readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
    readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => void;
@@ -1177,7 +1219,7 @@ index ea7c8c7df7..bfe5e9725c 100644
    readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
    readonly onSnoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => void;
    readonly onUnsnoozeThread: (thread: EnvironmentThreadShell) => void;
-@@ -941,6 +1276,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -941,6 +1282,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
    ) => void;
    readonly canMoveUp?: boolean;
    readonly canMoveDown?: boolean;
@@ -1195,7 +1237,7 @@ index ea7c8c7df7..bfe5e9725c 100644
    readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
    readonly onSwipeableClose: (methods: SwipeableMethods) => void;
    readonly activationKey?: string;
-@@ -961,6 +1307,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -961,6 +1313,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
      onDeleteThread,
      onRenameThread,
      onRegenerateThreadTitle,
@@ -1203,7 +1245,7 @@ index ea7c8c7df7..bfe5e9725c 100644
      onNewThreadOnBranch,
      onSettleThread,
      onSnoozeThread,
-@@ -1154,7 +1501,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1154,7 +1507,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
    );
    const reorderMenuItems = useMemo<MenuAction[]>(
      () =>
@@ -1212,7 +1254,7 @@ index ea7c8c7df7..bfe5e9725c 100644
          ? [
              { id: "arrange", title: gt`Arrange threads…`, image: "line.3.horizontal" },
              {
-@@ -1171,7 +1518,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1171,7 +1524,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
              } satisfies MenuAction,
            ]
          : [],
@@ -1221,7 +1263,7 @@ index ea7c8c7df7..bfe5e9725c 100644
    );
    const pinMenuItems = useMemo<MenuAction[]>(
      () =>
-@@ -1252,6 +1599,34 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1252,6 +1605,34 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
        isRegeneratingTitle,
      ],
    );
@@ -1256,7 +1298,7 @@ index ea7c8c7df7..bfe5e9725c 100644
    const menuActions = useMemo<MenuAction[]>(() => {
      const nested = Platform.OS === "ios";
      const localized = (action: UnresolvedMenuAction): MenuAction => ({
-@@ -1294,6 +1669,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1294,6 +1675,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
              } satisfies MenuAction,
            ]
          : []),
@@ -1264,7 +1306,7 @@ index ea7c8c7df7..bfe5e9725c 100644
      ];
      if (snoozedRow) {
        return layoutThreadListV2RowMenuActions(
-@@ -1378,6 +1754,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1378,6 +1760,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
      canMoveWorkspace,
      thread.runtime,
      canUnsettle,
@@ -1272,7 +1314,7 @@ index ea7c8c7df7..bfe5e9725c 100644
      pinMenuItems,
      props.settlementSupported,
      reorderMenuItems,
-@@ -1392,6 +1769,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1392,6 +1775,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
    const handleMenuAction = useCallback(
      ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
        if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
@@ -1282,7 +1324,7 @@ index ea7c8c7df7..bfe5e9725c 100644
        if (nativeEvent.event === "settle") handleSettle();
        if (nativeEvent.event === "unsettle") handleUnsettle();
        if (nativeEvent.event === "unsnooze") handleUnsnooze();
-@@ -1405,6 +1785,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1405,6 +1791,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
        if (nativeEvent.event === "archive") handleArchive();
        if (nativeEvent.event === "rename") handleRename();
        if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
@@ -1291,7 +1333,7 @@ index ea7c8c7df7..bfe5e9725c 100644
        if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
        if (nativeEvent.event === "mark-unread") {
          void markThreadUnread({
-@@ -1469,6 +1851,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1469,6 +1857,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
        gt,
        m,
        onNewThreadOnBranch,
@@ -1302,7 +1344,7 @@ index ea7c8c7df7..bfe5e9725c 100644
        thread,
        navigation,
        handleArchive,
-@@ -1562,6 +1948,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1562,6 +1954,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
        ? primaryAction.swipeHint
        : primaryAction.swipeSnoozeHint;
  
@@ -1325,20 +1367,15 @@ index ea7c8c7df7..bfe5e9725c 100644
    const rowItemContent: ThreadRowItemContent = {
      environmentId: thread.environmentId,
      title: thread.title,
-@@ -1589,6 +1991,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1589,6 +1997,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
          }
        : null,
      subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent").length,
 +    workerChips,
-+    // The chips follow the environment, where they sat before rows could be arranged; with the
-+    // environment hidden they ride with the running subagents.
-+    workerChipsItem: rowLayout.hidden.some((token) => token.id === "environment")
-+      ? "subagents"
-+      : "environment",
      timeLabel,
      metrics,
      tone: {
-@@ -1687,8 +2095,131 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1687,8 +2096,131 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
      cardContent
    );
  
@@ -1471,7 +1508,7 @@ index ea7c8c7df7..bfe5e9725c 100644
        <RowPressable
          key={`${thread.environmentId}:${thread.id}`}
          interactionClassName={rowAppearance.interactionClassName}
-@@ -1794,6 +2325,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1794,6 +2326,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                />
              ) : null}
            </View>
@@ -1479,7 +1516,7 @@ index ea7c8c7df7..bfe5e9725c 100644
            {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
            <Text
              className={cn(
-@@ -1813,8 +2345,39 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1813,8 +2346,39 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
        </RowPressable>
      );
  
@@ -1521,7 +1558,7 @@ index ea7c8c7df7..bfe5e9725c 100644
  
    return (
      <View collapsable={false}>
-@@ -1825,8 +2388,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1825,8 +2389,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
          dormant={dormant}
          threadKey={`${thread.environmentId}:${thread.id}`}
          backgroundColor={rowAppearance.swipeBackgroundColor}
@@ -1534,7 +1571,7 @@ index ea7c8c7df7..bfe5e9725c 100644
          enableTrackpadSwipe
          fullSwipeAction="primary"
          fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
-@@ -1855,6 +2420,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+@@ -1855,6 +2421,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
            </Menu>
          )}
        </ThreadSwipeable>
@@ -1542,69 +1579,41 @@ index ea7c8c7df7..bfe5e9725c 100644
      </View>
    );
  });
-@@ -1917,6 +2483,10 @@ export interface ThreadRowItemContent {
+@@ -1917,6 +2484,8 @@ export interface ThreadRowItemContent {
    } | null;
    /** Subagents the thread is running. */
    readonly subagents: number;
 +  /** Fork (patches-ios/0004): live `delegate_task` workers, which have no rows of their own. */
 +  readonly workerChips?: ReactNode;
-+  /** The layout item the worker chips follow. */
-+  readonly workerChipsItem?: "subagents" | "environment";
    readonly timeLabel: string;
    readonly metrics: ThreadRowMetrics;
    readonly tone: {
-@@ -1964,9 +2534,10 @@ export function threadRowItemNode(
+@@ -1964,9 +2533,9 @@ export function threadRowItemNode(
            {project.title}
          </Text>
        ) : null;
 -    case "environment":
--      return content.environmentLabel ? (
--        <View className="min-w-0 flex-row items-center gap-1">
 +    case "environment": {
-+      const chips = content.workerChipsItem === "environment" ? (content.workerChips ?? null) : null;
-+      const environment = content.environmentLabel ? (
+       return content.environmentLabel ? (
+-        <View className="min-w-0 flex-row items-center gap-1">
 +        <View className="min-w-0 shrink flex-row items-center gap-1">
            {content.environmentMachine ? (
              <EnvironmentMachineSymbol
                kind={content.environmentMachine}
-@@ -1982,6 +2553,14 @@ export function threadRowItemNode(
+@@ -1982,6 +2551,7 @@ export function threadRowItemNode(
            )}
          </View>
        ) : null;
-+      if (chips === null || environment === null) return chips ?? environment;
-+      return (
-+        <View className="min-w-0 flex-row items-center gap-2">
-+          {environment}
-+          {chips}
-+        </View>
-+      );
 +    }
      case "branch":
        return content.branch ? (
          <View className="min-w-0 flex-row items-center gap-1">
-@@ -2092,13 +2671,20 @@ export function threadRowItemNode(
-           ) : null}
+@@ -2099,6 +2669,8 @@ export function threadRowItemNode(
+           <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
          </View>
        ) : null;
--    case "subagents":
--      return content.subagents > 0 ? (
--        <View className="flex-row items-center gap-1">
--          <SymbolView name="person.2" size={12} tintColorClassName={tone.icon} />
--          <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
-+    case "subagents": {
-+      const chips = content.workerChipsItem === "subagents" ? (content.workerChips ?? null) : null;
-+      return content.subagents > 0 || chips !== null ? (
-+        <View className="flex-row items-center gap-2">
-+          {content.subagents > 0 ? (
-+            <View className="flex-row items-center gap-1">
-+              <SymbolView name="person.2" size={12} tintColorClassName={tone.icon} />
-+              <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
-+            </View>
-+          ) : null}
-+          {chips}
-         </View>
-       ) : null;
-+    }
++    case "workers":
++      return content.workerChips ?? null;
      case "time":
        return content.timeLabel ? (
          <Text className={cn("text-xs tabular-nums", tone.time)}>{content.timeLabel}</Text>
@@ -3415,6 +3424,55 @@ index a912a90af0..0c956392de 100644
      listedSettledThreads: listedSettled,
      workingCount: orderedWorking.length,
      workingShelfHeaderIndex,
+diff --git a/apps/mobile/src/features/threads/threadRowWorkers.test.ts b/apps/mobile/src/features/threads/threadRowWorkers.test.ts
+new file mode 100644
+index 0000000000..6a2d24f9fd
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadRowWorkers.test.ts
+@@ -0,0 +1,43 @@
++import { expect, it } from "@effect/vitest";
++import {
++  MOBILE_DEFAULT_STORED_LAYOUT,
++  moveSidebarRowToken,
++  resolveSidebarRowLayout,
++  resolveSidebarRowLines,
++  withoutSidebarRowItem,
++  type SidebarRowLayout,
++} from "@t3tools/client-runtime/thread-row-layout";
++
++// What the thread list's rows feed `resolveSidebarRowLines`: an item counts when it has something
++// to draw, and the worker chips have something when the thread has live workers.
++function linesFor(layout: SidebarRowLayout, hasWorkers = true) {
++  const lines = resolveSidebarRowLines({
++    lines: layout,
++    titleLine: "top",
++    keepLines: layout.keepLines,
++    hasContent: (token) =>
++      token.id === "title" || token.id === "environment" || (token.id === "workers" && hasWorkers),
++  });
++  return Object.fromEntries(
++    Object.entries(lines).map(([line, tokens]) => [line, tokens?.map((token) => token.id) ?? null]),
++  );
++}
++
++const mobile = () => resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
++
++it("keeps the chips behind the environment on the mobile default layout", () => {
++  const lines = linesFor(mobile());
++  expect(lines.bottom?.slice(0, 2)).toEqual(["environment", "workers"]);
++});
++
++it("draws the chips where the item was moved to", () => {
++  const moved = moveSidebarRowToken(mobile(), "workers", "top", 1);
++  const lines = linesFor(moved);
++  expect(lines.top).toContain("workers");
++  expect(lines.bottom).not.toContain("workers");
++});
++
++it("draws no chips once the item is hidden", () => {
++  const lines = linesFor(withoutSidebarRowItem(mobile(), "workers"));
++  expect(Object.values(lines).flat()).not.toContain("workers");
++});
 diff --git a/apps/mobile/src/features/threads/use-thread-list-v2-shelf-preferences.ts b/apps/mobile/src/features/threads/use-thread-list-v2-shelf-preferences.ts
 index 13ba59cce2..5a80e759f3 100644
 --- a/apps/mobile/src/features/threads/use-thread-list-v2-shelf-preferences.ts
