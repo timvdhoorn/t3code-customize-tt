@@ -99,5 +99,15 @@ class SkipOwnTest(unittest.TestCase):
         self.assertNotEqual(customize.check_lists_hash(), before)
 
 
+    def test_status_names_a_build_older_than_the_covered_nightly(self):
+        (self.root / 'covered-nightly.txt').write_text('0.1.14-nightly.20261203.5651\n')
+        state = self.root / 'state.json'
+        with patch.object(customize, 'REPO', self.root), patch.object(customize, 'STATE', state), \
+                patch.object(customize, 'MAC', True), patch.object(customize, 'server_runtime', lambda: None):
+            state.write_text(json.dumps({'version': '0.1.14-nightly.20261201.5564'}))
+            self.assertEqual(customize.older_builds(), ['the app build (0.1.14-nightly.20261201.5564)'])
+            state.write_text(json.dumps({'version': '0.1.14-nightly.20261203.5651'}))
+            self.assertEqual(customize.older_builds(), [])
+
 if __name__ == '__main__':
     unittest.main()
