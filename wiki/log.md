@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-03 add | Drag project folders in the Boring sidebar (upstream #47233) and pinned threads in their folder; web only | porting/current-port.md | patches-tt/0017, patches-tt/0018, docs/fork-changes.md
 - 2026-12-03 fix | Server run installs the customized build before the idle wait when T3 staged a new version (a crash restart booted stock) | machines/devbox1.md | docs/fork-changes.md, t3code-customize
 - 2026-12-03 change | Worker chips became the `workers` row item (web and iOS) instead of following Environment | porting/current-port.md | patches-tt/0002, patches-ios/0004, docs/fork-changes.md
 - 2026-12-03 change | Per-core CPU and iOS host load get new drop conditions: pingdotgg/t3code#36693 closed unmerged | - | docs/fork-changes.md
