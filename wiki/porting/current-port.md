@@ -8,15 +8,15 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 ## Coverage
 - Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261203.5651 (`5dea97de40d6`).
 - `patches/` is upstream's and stays untouched.
-- Own patches: `patches-tt/` (18) and `patches-ios/` (10); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 10 = 30 commits.
+- Own patches: `patches-tt/` (16) and `patches-ios/` (10); a port applies 2 shared commits (`patches-port/`, minus the skips) + 16 + 10 = 28 commits.
 - `covered-nightly.txt`: 0.1.14-nightly.20261203.5651.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
-- Left out of builds (`skip-own.json`, a port still carries them): `patches-tt/0009` and `0010`, the boring sidebar rows, so Tim sees upstream's.
+- `skip-own.json` is empty. The boring sidebar patches (gutter and snooze, folder name fade) were dropped on 5651: upstream's customizable rows (#42576) and folder header (`59e80b72ca`) cover them (Tim, 2026-12-03).
 
 ## Gotchas
-- 5651: `ChildProcessSpawner.makeHandle` needs `exitStatus` (upstream); `patches-tt/0013`'s sysctl fake in `HostResources.test.ts` sets it.
-- 5651: side chats run `SIDE_CHAT_OWN_COMMANDS` (#47633); `patches-tt/0017` adds `chat.citeSelection` to that set.
+- 5651: `ChildProcessSpawner.makeHandle` needs `exitStatus` (upstream); `patches-tt/0011`'s sysctl fake in `HostResources.test.ts` sets it.
+- 5651: side chats run `SIDE_CHAT_OWN_COMMANDS` (#47633); `patches-tt/0015` adds `chat.citeSelection` to that set.
 - 5651: desktop updates poll hourly and on resume (#47132); `patches-tt/0005` keeps its services beside upstream's `powerMonitor`.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
@@ -25,15 +25,14 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5597: the lineage group in `ThreadRelationshipsControl` is controlled (`onExpandedChange`); `patches-tt/0002` keeps its `GroupIcon` and reads the row's `childThread`.
 - 5564: upstream removed `packages/provider-grok` (Grok Build SDK, #46363); its account read is `grokUsageResponseToLimits` in `cliproxyApi.ts`.
 - 5564: the usage-limits patch sets `source: "account"` there; `checks` skips the typecheck of the removed package that `checks.json` still names.
-- 5564: `readServerCpu(cgroup)` (#46267) replaces the inline cgroup and CPU reads in `HostResources.sample`; `patches-tt/0013` reads `perCpu` from it and keeps only its sibling and `darwinNoSmt` reads there.
+- 5564: `readServerCpu(cgroup)` (#46267) replaces the inline cgroup and CPU reads in `HostResources.sample`; `patches-tt/0011` reads `perCpu` from it and keeps only its sibling and `darwinNoSmt` reads there.
 - 5564: the opening-session socket subscription (#46295) sends only true flags; `shell-sync.test.ts` compares it with `SUBSCRIBE_FLAGS` (no `omitIdleSubagents`), the HTTP loads with `FAMILY_FLAGS`.
-- 5564: upstream's boring folder rows offer Snooze in the time's place (#46765); `patches-tt/0009` keeps its overlay over the title end (Tim, 2026-12-01).
+- 5564: upstream's boring folder rows offer Snooze in the time's place (#46765).
 - 5479: upstream's Continue on another machine (#44775) sits beside `patches-tt/0002` in `filterSidebarV2VisibleThreads` (moved copies hidden after listing) and in the thread menu; both kept.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
 - 5465: upstream's row layout (#42576) builds sidebar and iOS row lines from items (`threadRowLayout.ts`); worker chips follow the Environment item, else Running subagents.
 - 5465: iOS hides Running subagents by default (`MOBILE_DEFAULT_STORED_LAYOUT`), so chips never ride with subagents unless Environment is hidden.
 - 5465: the project name on iOS rows is upstream's Project name item (hidden by default); the own patch for it is gone.
-- 5465: folder rows still draw title and time themselves and keep `ps-9`; `patches-tt/0009` stays.
 - 5465: the diff counts left the sidebar meta line; client settings gained `threadDetailsOrder` and `sidebarRowLayout` next to `threadDetailsHostCores`.
 - 5465: upstream's subagent-preview test uses `origin: "app_owned"`, so with `patches-tt/0006` its group button reads "2 agents".
 - 5385: upstream gates Claude's usage read on `usageAccess` (#43948) and added `checkUsageLimits` (#41726); the shared usage-limits patch keeps both and runs `pollUsageLimits` behind the same gate.
@@ -42,7 +41,7 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5385: `scopedThread` takes the environment's connection phase as 4th argument; thread-shell test harnesses need a `connectionPhaseAtom`.
 - 5385: sidebar folder groups carry `memberProjects` (fallback icons); folder-header and folder-row fixtures pass `memberProjects: []`.
 - 5385: upstream's folder preview (6 threads, #43598) counts child threads in the slice, so a child can take a preview slot or lose its opener to the tail.
-- 5385: `patches-tt/0013` is only the per-core breakdown inside upstream's Machine load (#44714); no own storage read.
+- 5385: `patches-tt/0011` is only the per-core breakdown inside upstream's Machine load (#44714); no own storage read.
 - 5385: its core rows live in `ThreadDetailsCoreLoad.tsx`; upstream's `ThreadDetailsMachineLoad.tsx` gets three small hooks.
 - 5385: `patches-ios/0009` reads upstream's `diskFreeBytes`/`diskTotalBytes` (#44713).
 - 5385: the server environment descriptor is a cached read with a timeout (`agentActivityPublishing`); `patches-tt/0003` ORs direct push into that read.
