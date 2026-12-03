@@ -236,6 +236,27 @@ def check_skips():
                    ' upstream dropped it. See "Skipped shared patches" in docs/fork-changes.md.')
 
 
+# Own patches (patches-tt/, patches-ios/) a build leaves out for a while, matched by subject, with the
+# checks-tt.json and checks-ios.json entries only they need. A port still applies and exports them
+# (ALL_OWN), so they stay ported and come back by deleting their entry.
+SKIP_OWN = 'skip-own.json'
+ALL_OWN = False
+
+
+def own_skips():
+    return load(RECIPE / SKIP_OWN, {})
+
+
+def skipped_own_subjects():
+    return set() if ALL_OWN else {entry['subject'] for entry in own_skips().get('patches', [])}
+
+
+def unmatched_own_skips():
+    """Subjects in skip-own.json that no own patch folder has."""
+    present = {patch_subject(p) for folder in (OWN_PATCHES, IOS_PATCHES) for p in folder.glob('*.patch')}
+    return sorted({entry['subject'] for entry in own_skips().get('patches', [])} - present)
+
+
 def shared_base():
     return (SHARED / 'base.txt').read_text().strip()
 
@@ -293,7 +314,8 @@ def own_layers():
 
 
 def layer_patches(folder):
-    return sorted(folder.glob('*.patch'))
+    skipped = skipped_own_subjects()
+    return [p for p in sorted(folder.glob('*.patch')) if not skipped or patch_subject(p) not in skipped]
 
 
 def own_patches():
@@ -322,7 +344,7 @@ OPERATIONAL_CODE = frozenset({
     'still_newest', 'restore_server_stock', 'systemctl', 'server_healthy', 'restart_server',
     'cmd_server_off', 'server_autoupdate', 'cmd_on', 'cmd_off', 'cmd_uninstall', 'cmd_autoupdate',
     'start_background_update', 'app_settled', 'cmd_status', '_status', 'report_known_failures', 'staged_app_update',
-    'report_skipped_shared',
+    'report_skipped_shared', 'report_skipped_own',
     'report_ported_prs', '_report_ported_prs', 'fork_repo', 'report_open_prs', 'stuck_message',
     'port_failed', 'recent_failure', 'port_pending', 'porter_machine', 'port_command', 'repo_path',
     'remote_port_line', 'handed_off_already', 'hand_off_port', 'spawn_detached', 'publish_port',
@@ -365,7 +387,7 @@ def recipe_hash(full=False):
     lists = [REPO / 'checks-tt.json'] + ([REPO / 'checks-ios.json'] if WITH_IOS else [])
     own = [p for folder in folders for p in sorted((REPO / folder).glob('*.patch'))]
     known = [KNOWN_FAILURES] if KNOWN_FAILURES.exists() else []
-    skips = [REPO / SKIP_SHARED] if (REPO / SKIP_SHARED).exists() else []
+    skips = [REPO / name for name in (SKIP_SHARED, SKIP_OWN) if (REPO / name).exists()]
     for path in (shared + own + [REPO / 'checks.json'] + [c for c in lists if c.exists()] + known + skips
                  + [REPO / NAME, REPO / 'platform_support.py'] + sorted((REPO / 'macos').glob('*'))):
         data = path.read_bytes()
@@ -716,7 +738,7 @@ def run_marker():
 
 
 def write_run_marker(target, version, unattended):
-    save(git_dir() / RUN_MARK, {'target': target, 'version': version, 'ios': WITH_IOS, 'recipe': str(RECIPE),
+    save(git_dir() / RUN_MARK, {'target': target, 'version': version, 'ios': WITH_IOS, 'allOwn': ALL_OWN, 'recipe': str(RECIPE),
                                 'unattended': bool(unattended), 'pid': os.getpid(),
                                 'command': ' '.join(sys.argv[1:]), 'started': time.strftime('%Y-%m-%dT%H:%M:%S')})
 
@@ -964,7 +986,8 @@ def check_spec():
     for path in own_checks():
         own = load(path, {})
         spec = {key: list(dict.fromkeys(spec.get(key, []) + own.get(key, []))) for key in ('tests', 'typecheck')}
-    return spec
+    left_out = set() if ALL_OWN else set(own_skips().get('checks', []))
+    return {key: [path for path in paths if path not in left_out] for key, paths in spec.items()}
 
 
 def mobile_install_scripts():
@@ -981,6 +1004,8 @@ def check_lists_hash():
     digest = hashlib.sha256()
     for path in [RECIPE / 'checks.json', RECIPE / SKIP_SHARED] + own_checks():
         digest.update(path.name.encode() + (path.read_bytes() if path.exists() else b''))
+    if not ALL_OWN and (RECIPE / SKIP_OWN).exists():
+        digest.update(SKIP_OWN.encode() + (RECIPE / SKIP_OWN).read_bytes())
     return digest.hexdigest()[:12]
 
 
@@ -1629,7 +1654,7 @@ class Waiting(Stop):
 
 
 RECIPE_FILES = ('patches', 'patches-port', 'patches-tt', 'patches-ios', 'checks.json', 'checks-tt.json', 'checks-ios.json',
-                SKIP_SHARED)
+                SKIP_SHARED, SKIP_OWN)
 
 
 def effective_base(read, newer=None):
@@ -2229,6 +2254,8 @@ def apply_patches(args, target, version, env, log, handoff=True):
     if delegate and not history:
         handed_off_already(target, version)
     step('Applying the patches...')
+    for subject in sorted(skipped_own_subjects()):
+        say(f'    Leaving out own patch ({SKIP_OWN}): {subject}')
     resume = ported = args.resume
     agent = None
     while True:
@@ -2572,6 +2599,9 @@ def export_patches(target, root=None, version=None):
     commits after them go to patches-tt/ (and, for the iOS app, patches-ios/). Commit them.
     `version` is the nightly the patches now target; covered-nightly.txt follows it.
     """
+    if skipped_own_subjects():
+        raise Stop(f'This run left out the own patches in {SKIP_OWN}, so exporting it would delete them from'
+                   f' the patch folders. Port with {NAME} port, which applies every own patch.')
     commits = git('rev-list', '--reverse', target + '..HEAD').split()
     shared = len(patches())
     split = commits[shared - 1] if shared else target
@@ -2662,12 +2692,13 @@ def release_checkout_lock():
 
 def follow_marker(args):
     """Target, layers and patch set of the run that applied the patches in this checkout."""
-    global WITH_IOS
+    global WITH_IOS, ALL_OWN
     marker = run_marker()
     target = getattr(args, 'target', None) or marker.get('target')
     if not target:
         raise Stop(f'No run applied the patches in {SOURCE} yet, so the nightly commit is unknown; pass --target.')
     WITH_IOS = bool(marker.get('ios', WITH_IOS)) or getattr(args, 'ios', False)
+    ALL_OWN = bool(marker.get('allOwn', ALL_OWN))
     if marker.get('recipe') and Path(marker['recipe']) != REPO and Path(marker['recipe']).exists():
         use_recipe(marker['recipe'])
     return git('rev-parse', target + '^{commit}').strip(), marker.get('version') or target[:12]
@@ -2738,8 +2769,9 @@ def cmd_port(args):
     version = args.version
     if not version and not args.commit:
         version, _ = newest_nightly()
-    global COMMAND
+    global COMMAND, ALL_OWN
     COMMAND = 'port'
+    ALL_OWN = True
     pending = port_pending(version) if version and not args.force and not args.dry_run else None
     if pending:
         say(f'The port to {version} is published already or waits for review: {pending}. Nothing to do.')
@@ -4456,6 +4488,7 @@ def cmd_status(args):
     finally:
         report_known_failures()
         report_skipped_shared()
+        report_skipped_own()
 
 
 def report_skipped_shared():
@@ -4474,6 +4507,19 @@ def report_skipped_shared():
     for check in skips.get('checks', []):
         if check not in listed:
             say(f'    check {check}: not in checks.json any more: remove it')
+
+
+def report_skipped_own():
+    """The own patches skip-own.json leaves out of builds, and its entries that no longer match anything."""
+    skips = own_skips()
+    if not skips.get('patches') and not skips.get('checks'):
+        return
+    say()
+    say(f'Own patches left out of builds ({SKIP_OWN}; a port still carries them):')
+    missing = set(unmatched_own_skips())
+    for entry in skips.get('patches', []):
+        state = 'no own patch has this subject: update or remove it' if entry['subject'] in missing else 'left out'
+        say(f"    {entry['subject']}: {state}")
 
 
 def _status():

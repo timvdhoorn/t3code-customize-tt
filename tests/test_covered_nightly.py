@@ -58,7 +58,8 @@ class CoveredNightlyTest(unittest.TestCase):
                 patch.object(customize, 'git', lambda *args, **kwargs: ''), \
                 patch.object(customize, 'patches', lambda: []), \
                 patch.object(customize, 'own_layers', lambda: [repo / 'patches-tt']), \
-                patch.object(customize, 'layer_patches', lambda folder: []):
+                patch.object(customize, 'layer_patches', lambda folder: []), \
+                patch.object(customize, 'ALL_OWN', True):
             customize.export_patches('a' * 40, version=NEW)
             customize.export_patches('b' * 40, root=dry, version=OLD)
             customize.export_patches('c' * 40)

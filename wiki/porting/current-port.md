@@ -12,6 +12,7 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - `covered-nightly.txt`: 0.1.14-nightly.20261202.5597.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
+- Left out of builds (`skip-own.json`, a port still carries them): `patches-tt/0009` and `0010`, the boring sidebar rows, so Tim sees upstream's.
 
 ## Gotchas
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
