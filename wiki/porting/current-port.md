@@ -1,20 +1,23 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-02
+> Updated: 2026-12-03
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261202.5597 (`909351f92e9a`).
+- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261203.5651 (`5dea97de40d6`).
 - `patches/` is upstream's and stays untouched.
 - Own patches: `patches-tt/` (18) and `patches-ios/` (10); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 10 = 30 commits.
-- `covered-nightly.txt`: 0.1.14-nightly.20261202.5597.
+- `covered-nightly.txt`: 0.1.14-nightly.20261203.5651.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - Left out of builds (`skip-own.json`, a port still carries them): `patches-tt/0009` and `0010`, the boring sidebar rows, so Tim sees upstream's.
 
 ## Gotchas
+- 5651: `ChildProcessSpawner.makeHandle` needs `exitStatus` (upstream); `patches-tt/0013`'s sysctl fake in `HostResources.test.ts` sets it.
+- 5651: side chats run `SIDE_CHAT_OWN_COMMANDS` (#47633); `patches-tt/0017` adds `chat.citeSelection` to that set.
+- 5651: desktop updates poll hourly and on resume (#47132); `patches-tt/0005` keeps its services beside upstream's `powerMonitor`.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
 - 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
