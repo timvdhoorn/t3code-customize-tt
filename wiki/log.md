@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-03 change | Boring sidebar patches dropped (upstream covers them); patches-tt 18 to 16, `skip-own.json` empty | porting/current-port.md | patches-tt/, docs/fork-changes.md
 - 2026-12-02 change | Patches ported to nightly 0.1.14-nightly.20261202.5597; patch copy moved to GT v12 tagged templates (PR open) | porting/current-port.md | covered-nightly.txt
 - 2026-12-01 fix | Removed-package typecheck skip keys on `tsconfig.json`: a leftover `node_modules` kept provider-grok's folder on devbox1 | - | docs/fork-changes.md
 - 2026-12-01 change | Patches ported to nightly 5564; checks skip the typecheck of a package upstream removed (provider-grok) | porting/current-port.md | patches-tt/, docs/fork-changes.md
