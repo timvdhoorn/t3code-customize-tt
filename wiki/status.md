@@ -12,8 +12,7 @@ What is live, what is in progress and what is open. Finished work leaves this pa
   MacBook Pro iOS: TestFlight build 202612040604 for 5690.
 
 ## In progress
-- Draft PR #187 ports the patches to upstream `main` `966d23455c` (one conflict, `patches-tt/0005` `DesktopUpdates.ts`). Merge it together with the port to the next nightly;
-  merged alone, a 5690 rebuild finds no patch set.
+- Port to nightly 5706 (`chore/port-5706`, one conflict, `patches-tt/0005` `DesktopUpdates.ts`: kept upstream's `failDownload` and the patch) supersedes draft PR #187; Tim merges it, then `fleet`.
 
 ## Open
 - Topic folders in the sidebar (Tim, 2026-12-04: wait for upstream's sidebar
