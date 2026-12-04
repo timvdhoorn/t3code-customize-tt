@@ -1,7 +1,7 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-03
+> Updated: 2026-12-04
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
@@ -13,6 +13,13 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` is empty. The boring sidebar patches (gutter and snooze, folder name fade) were dropped on 5651: upstream's customizable rows (#42576) and folder header (`59e80b72ca`) cover them (Tim, 2026-12-03).
+
+## Port to upstream main (not merged)
+- Branch `t3/port-patches-upstream-main` (draft PR): port to upstream `main` `966d23455c` (82 commits past nightly 5690).
+- `patches-port/base.txt` is that commit; `covered-nightly.txt` stays 5690 (`port` leaves it alone for a non-nightly label).
+- Merged alone it breaks rebuilds on 5690: the app is then older than the patches (`older_than_patches`) and `recipe_for` finds no history commit whose base is `a86306b39d9c`, so the run waits.
+- Merge only with the port of the first nightly that contains `966d23455c`: `port --version <nightly>` rebases from this base onto it.
+- Only conflict: `patches-tt/0005`, `DesktopUpdates.ts`; upstream added `failDownload` (#48688) beside `downloadAvailableUpdate`; both kept.
 
 ## Gotchas
 - 5664: the route reveal's `findThread` scans the list only for the open row (`key === routeRowThreadKey`; an unsent draft names no thread, e9461c1012); `patches-tt/0002` keeps passing `subthreadKeys` beside it.

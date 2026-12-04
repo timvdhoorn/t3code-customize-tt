@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-04 change | Patches ported to upstream main 966d23455c on a draft PR, not merged: 5690 rebuilds need history first | porting/current-port.md | patches-port/
 - 2026-12-03 change | Patches ported to nightly 5664: one Sidebar.tsx conflict (route reveal `findThread`) in patches-tt/0002 | porting/current-port.md | patches-tt/0002, covered-nightly.txt
 - 2026-12-03 change | iOS folder header larger; rows in a folder drop their project icon and name, like web | - | patches-ios/0011, docs/fork-changes.md
 - 2026-12-03 add | iOS thread list project folders with pinned threads inside them (device-local setting, off by default) | porting/current-port.md | patches-ios/0011, docs/fork-changes.md
