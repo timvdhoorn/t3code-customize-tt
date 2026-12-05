@@ -8,25 +8,24 @@ Subject: [PATCH 1/2] Usage limits: background polling, reset-aware merging and
  apps/server/src/provider/CodexProvider.ts     |  24 +-
  .../src/provider/Drivers/ClaudeDriver.ts      |  17 +-
  .../src/provider/Drivers/CodexDriver.ts       |  22 +-
- .../src/provider/ProviderRegistry.test.ts     |   6 +-
  .../src/provider/claudeResetCredits.test.ts   | 536 ++++++++++++++++++
  .../server/src/provider/claudeResetCredits.ts | 152 +++++
- .../src/provider/claudeUsageLimits.test.ts    | 165 +++++-
+ .../src/provider/claudeUsageLimits.test.ts    | 163 +++++-
  apps/server/src/provider/claudeUsageLimits.ts | 140 ++++-
- .../src/provider/codexUsageLimits.test.ts     |  38 +-
+ .../src/provider/codexUsageLimits.test.ts     |  15 +-
  apps/server/src/provider/codexUsageLimits.ts  |  16 +-
  apps/server/src/usage/cliproxyApi.ts          |   2 +
  packages/contracts/src/providerUsageLimits.ts |  10 +
- .../src/server/managedProvider.test.ts        | 277 ++++++++-
+ .../src/server/managedProvider.test.ts        | 241 +++++++-
  .../src/server/managedProvider.ts             |  81 ++-
- .../src/server/usageLimits.test.ts            | 221 +++++++-
+ .../src/server/usageLimits.test.ts            | 217 ++++++-
  .../provider-core/src/server/usageLimits.ts   | 245 ++++++--
  .../provider-cursor/src/server/usageLimits.ts |   1 +
  .../src/server/usageLimits.ts                 |   3 +
- 18 files changed, 1854 insertions(+), 102 deletions(-)
+ 17 files changed, 1804 insertions(+), 81 deletions(-)
 
 diff --git a/apps/server/src/provider/CodexProvider.ts b/apps/server/src/provider/CodexProvider.ts
-index 0801a0ffea..84639a7075 100644
+index 85fb34071b..d942541d1d 100644
 --- a/apps/server/src/provider/CodexProvider.ts
 +++ b/apps/server/src/provider/CodexProvider.ts
 @@ -63,6 +63,7 @@ const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnErro
@@ -170,25 +169,8 @@ index c8d2d72b42..ec79d547ee 100644
        enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
          resolveMaintenance().pipe(
            Effect.flatMap((maintenanceCapabilities) =>
-diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src/provider/ProviderRegistry.test.ts
-index c463df4f22..ce8741358c 100644
---- a/apps/server/src/provider/ProviderRegistry.test.ts
-+++ b/apps/server/src/provider/ProviderRegistry.test.ts
-@@ -672,7 +672,11 @@ it.layer(
-           checkCodexProviderStatus(defaultCodexSettings, () =>
-             Effect.succeed(
-               makeCodexProbeSnapshot({
--                rateLimits: { snapshot: { planType }, resetCredits: null },
-+                rateLimits: {
-+                  checkedAt: "2026-03-25T00:00:00.000Z",
-+                  snapshot: { planType },
-+                  resetCredits: null,
-+                },
-               }),
-             ),
-           );
 diff --git a/apps/server/src/provider/claudeResetCredits.test.ts b/apps/server/src/provider/claudeResetCredits.test.ts
-index a3a1110d87..858913697d 100644
+index 5eb939dd3f..4967f024ff 100644
 --- a/apps/server/src/provider/claudeResetCredits.test.ts
 +++ b/apps/server/src/provider/claudeResetCredits.test.ts
 @@ -1,14 +1,35 @@
@@ -227,7 +209,7 @@ index a3a1110d87..858913697d 100644
  
  const NOW = Date.parse("2026-09-22T12:00:00.000Z");
  const grant = (overrides: Record<string, unknown>) => ({
-@@ -259,3 +280,518 @@ effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
+@@ -176,3 +197,518 @@ effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
      }),
    );
  });
@@ -924,7 +906,7 @@ index d2000804cf..7263afd91d 100644
    readJson(Config, accountConfigPath).pipe(
      Effect.map((config) => config.oauthAccount),
 diff --git a/apps/server/src/provider/claudeUsageLimits.test.ts b/apps/server/src/provider/claudeUsageLimits.test.ts
-index b683c80f4f..8c84abfae4 100644
+index dc2d9dd4a2..2334fcab9a 100644
 --- a/apps/server/src/provider/claudeUsageLimits.test.ts
 +++ b/apps/server/src/provider/claudeUsageLimits.test.ts
 @@ -1,6 +1,10 @@
@@ -963,15 +945,7 @@ index b683c80f4f..8c84abfae4 100644
              usedPercent: 73,
              windowDurationMins: 10080,
              resetsAt: "2026-07-24T08:59:00.000Z",
-@@ -101,6 +108,7 @@ describe("claudeUsageResponseToLimits", () => {
-         id: "seven_day",
-         kind: "weekly",
-         label: "Weekly",
-+        source: "probe",
-         usedPercent: 100,
-         windowDurationMins: 10080,
-       },
-@@ -159,6 +167,7 @@ describe("claudeUsageResponseToLimits", () => {
+@@ -117,6 +124,7 @@ describe("claudeUsageResponseToLimits", () => {
          id: "five_hour",
          kind: "session",
          label: "Session",
@@ -979,7 +953,7 @@ index b683c80f4f..8c84abfae4 100644
          usedPercent: 12,
          windowDurationMins: 300,
        },
-@@ -257,6 +266,7 @@ describe("claudeRateLimitEventToUpdate", () => {
+@@ -143,6 +151,7 @@ describe("claudeRateLimitEventToUpdate", () => {
            id: "seven_day",
            kind: "weekly",
            label: "Weekly",
@@ -987,14 +961,7 @@ index b683c80f4f..8c84abfae4 100644
            usedPercent: 85,
            windowDurationMins: 10080,
            resetsAt: "2026-07-14T03:33:20.000Z",
-@@ -278,10 +288,163 @@ describe("claudeRateLimitEventToUpdate", () => {
-           id: "seven_day_fable",
-           kind: "weekly",
-           label: "Weekly · Fable",
-+          source: "turn",
-           usedPercent: 40,
-           windowDurationMins: 10080,
-         },
+@@ -150,4 +159,156 @@ describe("claudeRateLimitEventToUpdate", () => {
        ],
      });
    });
@@ -1364,46 +1331,10 @@ index ba1263ef70..98e4c9b55b 100644
 +    : undefined;
 +}
 diff --git a/apps/server/src/provider/codexUsageLimits.test.ts b/apps/server/src/provider/codexUsageLimits.test.ts
-index 3a5cae4a9d..24a051e9e8 100644
+index 37d0c102dc..1aa83cfd91 100644
 --- a/apps/server/src/provider/codexUsageLimits.test.ts
 +++ b/apps/server/src/provider/codexUsageLimits.test.ts
-@@ -24,15 +24,13 @@ describe("codexRateLimitsToLimits", () => {
-       secondary: null,
-       individualLimit: { remainingPercent: 99, resetsAt: 1_784_500_000 },
-     };
--    const windows = [
--      {
--        id: "individual",
--        kind: "monthly",
--        label: "Monthly credit limit",
--        usedPercent: 1,
--        resetsAt: "2026-07-19T22:26:40.000Z",
--      },
--    ];
-+    const window = {
-+      id: "individual",
-+      kind: "monthly",
-+      label: "Monthly credit limit",
-+      usedPercent: 1,
-+      resetsAt: "2026-07-19T22:26:40.000Z",
-+    };
- 
-     expect(
-       codexRateLimitsToLimits({
-@@ -40,8 +38,10 @@ describe("codexRateLimitsToLimits", () => {
-         snapshot: { limitId: "spark" },
-         rateLimitsByLimitId: { codex: snapshot },
-       }),
--    ).toEqual({ checkedAt, windows });
--    expect(codexRateLimitsToUpdate(snapshot)).toEqual({ windows });
-+    ).toEqual({ checkedAt, windows: [{ ...window, source: "account" }] });
-+    expect(codexRateLimitsToUpdate(snapshot)).toEqual({
-+      windows: [{ ...window, source: "turn" }],
-+    });
-   });
- 
-   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
-@@ -84,8 +84,8 @@ describe("codexRateLimitsToLimits", () => {
+@@ -53,8 +53,8 @@ describe("codexRateLimitsToLimits", () => {
          checkedAt,
          snapshot: {
            planType: "plus",
@@ -1414,7 +1345,7 @@ index 3a5cae4a9d..24a051e9e8 100644
          },
        }),
      ).toEqual({
-@@ -95,17 +95,19 @@ describe("codexRateLimitsToLimits", () => {
+@@ -64,17 +64,19 @@ describe("codexRateLimitsToLimits", () => {
            id: "primary",
            kind: "session",
            label: "Session",
@@ -1436,15 +1367,7 @@ index 3a5cae4a9d..24a051e9e8 100644
          },
        ],
      });
-@@ -122,6 +124,7 @@ describe("codexRateLimitsToLimits", () => {
-         id: "primary",
-         kind: "monthly",
-         label: "Monthly",
-+        source: "account",
-         usedPercent: 80,
-         windowDurationMins: 43_200,
-       },
-@@ -149,6 +152,7 @@ describe("codexRateLimitsToLimits", () => {
+@@ -101,6 +103,7 @@ describe("codexRateLimitsToLimits", () => {
          id: "secondary",
          kind: "weekly",
          label: "Weekly",
@@ -1452,7 +1375,7 @@ index 3a5cae4a9d..24a051e9e8 100644
          usedPercent: 42,
          windowDurationMins: 10080,
        },
-@@ -201,6 +205,7 @@ describe("codexRateLimitsToUpdate", () => {
+@@ -120,6 +123,7 @@ describe("codexRateLimitsToUpdate", () => {
            id: "secondary",
            kind: "weekly",
            label: "Weekly",
@@ -1460,7 +1383,7 @@ index 3a5cae4a9d..24a051e9e8 100644
            usedPercent: 51,
            windowDurationMins: 10080,
          },
-@@ -228,6 +233,7 @@ describe("codexRateLimitsToUpdate", () => {
+@@ -147,6 +151,7 @@ describe("codexRateLimitsToUpdate", () => {
          id: "secondary",
          kind: "weekly",
          label: "Weekly",
@@ -1468,7 +1391,7 @@ index 3a5cae4a9d..24a051e9e8 100644
          usedPercent: 42,
          windowDurationMins: 10080,
        },
-@@ -265,6 +271,7 @@ describe("mergeCodexRateLimits", () => {
+@@ -170,6 +175,7 @@ describe("mergeCodexRateLimits", () => {
            id: "primary",
            kind: "session",
            label: "Session",
@@ -1476,7 +1399,7 @@ index 3a5cae4a9d..24a051e9e8 100644
            usedPercent: 12,
            windowDurationMins: 300,
          },
-@@ -272,6 +279,7 @@ describe("mergeCodexRateLimits", () => {
+@@ -177,6 +183,7 @@ describe("mergeCodexRateLimits", () => {
            id: "individual",
            kind: "monthly",
            label: "Monthly credit limit",
@@ -1548,10 +1471,10 @@ index 5268523320..3dee33a461 100644
    return windows.reduce<string | null>(
      (latest, window) =>
 diff --git a/apps/server/src/usage/cliproxyApi.ts b/apps/server/src/usage/cliproxyApi.ts
-index 0a0bc5b157..7e96c9ca84 100644
+index d9d7cf20ae..257bce4a9f 100644
 --- a/apps/server/src/usage/cliproxyApi.ts
 +++ b/apps/server/src/usage/cliproxyApi.ts
-@@ -176,6 +176,7 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
+@@ -182,6 +182,7 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
      kind,
      label: kind === "weekly" ? "Weekly" : kind === "monthly" ? "Monthly" : "Subscription",
      usedPercent: clampPercent(usedPercent),
@@ -1559,7 +1482,7 @@ index 0a0bc5b157..7e96c9ca84 100644
      ...(Option.isSome(reset) ? { resetsAt: DateTime.formatIso(reset.value) } : {}),
      ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
    };
-@@ -396,6 +397,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
+@@ -402,6 +403,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
            plan: "Claude Subscription",
            usageLimits: claudeUsageResponseToLimits({
              checkedAt,
@@ -1591,10 +1514,10 @@ index bf31e218d0..eb50e6cfbd 100644
  });
  export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 diff --git a/packages/provider-core/src/server/managedProvider.test.ts b/packages/provider-core/src/server/managedProvider.test.ts
-index 12f87f57ed..9420fca0f3 100644
+index f25622b397..57537cb9b3 100644
 --- a/packages/provider-core/src/server/managedProvider.test.ts
 +++ b/packages/provider-core/src/server/managedProvider.test.ts
-@@ -129,6 +129,7 @@ function layerProviderHost(input: {
+@@ -128,6 +128,7 @@ function layerProviderHost(input: {
  }
  
  const layerAlwaysRunTest = layerProviderHost({ runBackgroundWork: true });
@@ -1602,7 +1525,7 @@ index 12f87f57ed..9420fca0f3 100644
  
  const enrichedSnapshotSecond: ServerProvider = {
    ...refreshedSnapshotSecond,
-@@ -938,12 +939,19 @@ describe("makeManagedServerProvider", () => {
+@@ -691,12 +692,19 @@ describe("makeManagedServerProvider", () => {
          assert.deepStrictEqual(update?.usageLimits, {
            checkedAt: "2026-04-10T00:05:00.000Z",
            windows: [
@@ -1623,81 +1546,7 @@ index 12f87f57ed..9420fca0f3 100644
                resetsAt: "2026-04-17T00:00:00.000Z",
              },
            ],
-@@ -1032,12 +1040,16 @@ describe("makeManagedServerProvider", () => {
-           Effect.map((chunk) => Array.from(chunk)[0]!),
-         );
-         assert.deepStrictEqual(enriched.models, enrichedSnapshot.models);
--        assert.deepStrictEqual(enriched.usageLimits?.windows, [liveWindow]);
-+        assert.deepStrictEqual(enriched.usageLimits?.windows, [
-+          { ...liveWindow, checkedAt: "2026-04-10T00:00:02.000Z" },
-+        ]);
-         assert.strictEqual(enriched.auth.label, clearPlan ? undefined : "tier-2");
- 
-         const refreshed = yield* provider.refresh;
-         assert.strictEqual(refreshed.message, refreshedSnapshotSecond.message);
--        assert.deepStrictEqual(refreshed.usageLimits?.windows, [liveWindow]);
-+        assert.deepStrictEqual(refreshed.usageLimits?.windows, [
-+          { ...liveWindow, checkedAt: "2026-04-10T00:00:02.000Z" },
-+        ]);
-         assert.strictEqual(refreshed.auth.workspaceId, "ws-a");
-         assert.strictEqual(refreshed.auth.label, clearPlan ? undefined : "tier-2");
- 
-@@ -1128,7 +1140,13 @@ describe("makeManagedServerProvider", () => {
-         assert.strictEqual((yield* provider.getSnapshot).auth.label, undefined);
-         const refreshed = yield* provider.refresh;
-         assert.strictEqual(refreshed.auth.label, undefined);
--        assert.deepStrictEqual(refreshed.usageLimits, usageLimits);
-+        assert.deepStrictEqual(refreshed.usageLimits, {
-+          ...usageLimits,
-+          windows: usageLimits.windows.map((window) => ({
-+            ...window,
-+            checkedAt: usageLimits.checkedAt,
-+          })),
-+        });
-       }),
-     ).pipe(Effect.provide(layerAlwaysRunTest)),
-   );
-@@ -1169,15 +1187,21 @@ describe("makeManagedServerProvider", () => {
-         const partial = yield* provider.getSnapshot;
-         assert.deepStrictEqual(partial.usageLimits, {
-           checkedAt: "2026-04-10T00:00:02.000Z",
--          windows: [weekly],
-+          windows: [{ ...weekly, checkedAt: "2026-04-10T00:00:02.000Z" }],
-           unavailable: failedLimits.unavailable,
-         });
-         yield* provider.applyUsageLimits({
-           checkedAt: "2026-04-10T00:00:03.000Z",
-           windows: [{ ...weekly }],
-         });
--        assert.strictEqual(yield* provider.getSnapshot, partial);
--        assert.deepStrictEqual((yield* provider.refresh).usageLimits, failedLimits);
-+        const sparse = (yield* provider.getSnapshot).usageLimits;
-+        assert.deepStrictEqual(sparse, {
-+          checkedAt: "2026-04-10T00:00:03.000Z",
-+          windows: [{ ...weekly, checkedAt: "2026-04-10T00:00:03.000Z" }],
-+          unavailable: failedLimits.unavailable,
-+        });
-+        // A failed read keeps the newer sparse limits, still marked unavailable.
-+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, sparse);
- 
-         const completeLimits = {
-           checkedAt: "2026-04-10T00:00:04.000Z",
-@@ -1187,7 +1211,13 @@ describe("makeManagedServerProvider", () => {
-           ],
-         } as const;
-         yield* Ref.set(probeSnapshot, { ...refreshedSnapshot, usageLimits: completeLimits });
--        assert.deepStrictEqual((yield* provider.refresh).usageLimits, completeLimits);
-+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, {
-+          checkedAt: completeLimits.checkedAt,
-+          windows: completeLimits.windows.map((window) => ({
-+            ...window,
-+            checkedAt: completeLimits.checkedAt,
-+          })),
-+        });
-       }),
-     ).pipe(Effect.provide(layerAlwaysRunTest)),
-   );
-@@ -1247,7 +1277,14 @@ describe("makeManagedServerProvider", () => {
+@@ -761,7 +769,14 @@ describe("makeManagedServerProvider", () => {
            assert.strictEqual(yield* Ref.get(providerChecks), 1);
            assert.strictEqual(yield* Ref.get(usageChecks), 1);
            const sameAccount = yield* provider.getSnapshot;
@@ -1713,7 +1562,7 @@ index 12f87f57ed..9420fca0f3 100644
            assert.strictEqual(sameAccount.auth.label, "Pro");
            yield* provider.refreshUsage!;
            const switched = yield* provider.getSnapshot;
-@@ -1832,3 +1869,225 @@ describe("makeManagedServerProvider", () => {
+@@ -1125,3 +1140,225 @@ describe("makeManagedServerProvider", () => {
        ).pipe(Effect.provide(layerAlwaysRunTest)),
    );
  });
@@ -2089,7 +1938,7 @@ index 5e099dfeeb..855cd96a9e 100644
      input.refreshInterval !== undefined
        ? Effect.succeed(input.refreshInterval)
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
-index 2acdb0ba15..c259ae78d0 100644
+index 0f56328db1..ae1b14234a 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
 +++ b/packages/provider-core/src/server/usageLimits.test.ts
 @@ -7,6 +7,7 @@ const session = {
@@ -2128,23 +1977,8 @@ index 2acdb0ba15..c259ae78d0 100644
 +      windows: [{ ...session, usedPercent: 55, checkedAt: "2026-09-03T12:00:05.000Z" }, weekly],
      });
    });
- 
-@@ -94,12 +96,12 @@ describe("applyUsageLimitsUpdate", () => {
-     const next = applyUsageLimitsUpdate({
-       previous: { ...published, resetCredits, zeroSpendCap: true },
-       checkedAt: "2026-09-03T12:00:05.000Z",
--      update: { windows: [{ ...session, usedPercent: 55 }] },
-+      update: { windows: [{ ...session, checkedAt: "2026-09-03T12:00:05.000Z", usedPercent: 55 }] },
-     });
- 
-     expect(next).toEqual({
-       checkedAt: "2026-09-03T12:00:05.000Z",
--      windows: [{ ...session, usedPercent: 55 }, weekly],
-+      windows: [{ ...session, usedPercent: 55, checkedAt: "2026-09-03T12:00:05.000Z" }, weekly],
-       resetCredits,
-       zeroSpendCap: true,
-     });
-@@ -132,8 +134,13 @@ describe("resolveUsageLimitsAfterProbe", () => {
+ });
+@@ -100,8 +102,13 @@ describe("resolveUsageLimitsAfterProbe", () => {
  
      const sameTime = { ...probed, checkedAt: live.checkedAt };
      const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
@@ -2160,7 +1994,7 @@ index 2acdb0ba15..c259ae78d0 100644
    });
  
    it("keeps the last good windows through a failed probe but not an unsupported one", () => {
-@@ -143,4 +150,204 @@ describe("resolveUsageLimitsAfterProbe", () => {
+@@ -111,4 +118,204 @@ describe("resolveUsageLimitsAfterProbe", () => {
      expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
      expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
    });

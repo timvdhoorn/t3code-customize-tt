@@ -6,15 +6,23 @@
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261205.5748 (`dd0bf5244c96`).
+- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261205.5766 (`2fe9f93296e6`).
 - `patches/` is upstream's and stays untouched.
 - Own patches: `patches-tt/` (18) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 11 = 31 commits. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
-- `covered-nightly.txt`: 0.1.14-nightly.20261205.5748.
+- `covered-nightly.txt`: 0.1.14-nightly.20261205.5766.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` is empty. The boring sidebar patches (gutter and snooze, folder name fade) were dropped on 5651: upstream's customizable rows (#42576) and folder header (`59e80b72ca`) cover them (Tim, 2026-12-03).
 
 ## Gotchas
+- 5766: upstream deleted about 21k tests (#49319), whole files and single tests; a patch's edit to a deleted upstream test goes with it, a patch's own test stays.
+- 5766: an own test from a deleted file or test moves to a patch-owned file: `ProviderModelPicker.singleColumn.browser.test.tsx` (`patches-tt/0016`).
+- 5766: the compaction case of `patches-ios/0003` moved to `apps/web/src/lib/contextWindow.composerStats.test.ts`.
+- 5766: deleted upstream files leave the check lists: `modelPickerKeys.test.ts`, `Sidebar.drag.browser.test.tsx`, `Sidebar.folderRow.browser.test.tsx`, `mobileThemeRuntime.test.ts`, `generate-uniwind-themes.test.ts`.
+- 5766: `checks` stops on a listed file that no longer exists; `checks.json` still names the skipped stats tests, which it ignores.
+- 5766: `formatContextWindowTokens` rounds with `Math.round` (#49207); `patches-ios/0003` moved it to `packages/client-runtime/src/state/contextWindow.ts` and carries that change there.
+- 5766: `PendingBackgroundWorkTurnItem` gained `origin?: string` and `subagentId` (f9785f114f); `patches-tt/0006` narrows `origin` to the subagent union.
+- 5766: iOS thread search is `useThreadListSearchMatches({ threads, projects, ... })` (#47191); `ThreadNavigationSidebar` no longer imports `useThreadSearch`.
 - 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
 - 5748: its entry points are `filterVisibleThreadListThreads`, `partitionThreadList` and `deriveThreadListShelves`.
 - 5748: `patches-tt/0002` adds two options there: `subthreadKeys` (a thread shown as a subthread lists) and `openerKeyOf` (runs `placeChildThreadSections` before sorting).
