@@ -23,15 +23,14 @@ thread compacts automatically comes from the provider thread.
  apps/mobile/src/state/composer-cache-usage.ts |  41 ++
  apps/mobile/src/state/use-composer-stats.ts   |  61 ++
  .../src/state/use-thread-composer-state.ts    |  33 +
- .../lib/contextWindow.composerStats.test.ts   |  41 ++
- apps/web/src/lib/contextWindow.test.ts        |  23 +-
+ .../lib/contextWindow.composerStats.test.ts   |  73 ++
  apps/web/src/lib/contextWindow.ts             |  16 +-
  packages/client-runtime/package.json          |   4 +
  .../src/state/composerStats.test.ts           | 597 +++++++++++++++++
  .../client-runtime/src/state/composerStats.ts | 391 +++++++++++
  .../state/contextWindow.composerStats.test.ts |  18 +
  .../client-runtime/src/state/contextWindow.ts |  44 +-
- 22 files changed, 2275 insertions(+), 34 deletions(-)
+ 21 files changed, 2286 insertions(+), 32 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/ComposerStats.tsx
  create mode 100644 apps/mobile/src/features/threads/composerStatsRow.test.ts
  create mode 100644 apps/mobile/src/features/threads/composerStatsRow.ts
@@ -761,7 +760,7 @@ index 6f2bc47a16..37da3b7dff 100644
  
        <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
 diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-index f37783b023..4aa8fa10f6 100644
+index fff1e04343..7255ef3fdb 100644
 --- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 @@ -99,7 +99,7 @@ import {
@@ -783,7 +782,7 @@ index f37783b023..4aa8fa10f6 100644
  import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
  import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
  import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
-@@ -330,6 +333,7 @@ export interface ThreadDetailScreenProps {
+@@ -331,6 +334,7 @@ export interface ThreadDetailScreenProps {
    ) => Promise<MessageId | null>;
    /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
    readonly onSendCommand: (text: string) => Promise<MessageId | null>;
@@ -791,7 +790,7 @@ index f37783b023..4aa8fa10f6 100644
    readonly onReconnectEnvironment: () => void;
    readonly canSwitchThreadProvider: boolean;
    readonly onRespondToApproval: ApprovalResponder;
-@@ -1018,10 +1022,16 @@ function ThreadDetailBody(
+@@ -1019,10 +1023,16 @@ function ThreadDetailBody(
      ) ||
      (props.historyControls?.hasMoreHistory === true &&
        props.selectedThread.latestUserMessageAt !== null);
@@ -808,7 +807,7 @@ index f37783b023..4aa8fa10f6 100644
        composerBottomInset;
    // The last collapse toggle; it only applies to the request it was made on.
    const [userInputToggle, setUserInputToggle] = useState<{
-@@ -2021,6 +2031,33 @@ function ThreadDetailBody(
+@@ -2024,6 +2034,33 @@ function ThreadDetailBody(
                            props.activePendingApproval === null &&
                            props.activePendingUserInput === null
                          }
@@ -1205,10 +1204,10 @@ index 0000000000..e5b4337ff8
 +  ].join(" ");
 +}
 diff --git a/apps/mobile/src/lib/storage.test.ts b/apps/mobile/src/lib/storage.test.ts
-index 726eea9edf..432ca71113 100644
+index 94b40e3609..e5b51275b0 100644
 --- a/apps/mobile/src/lib/storage.test.ts
 +++ b/apps/mobile/src/lib/storage.test.ts
-@@ -193,6 +193,16 @@ describe("mobile connection storage", () => {
+@@ -173,6 +173,16 @@ describe("mobile connection storage", () => {
      });
    });
  
@@ -1222,9 +1221,9 @@ index 726eea9edf..432ca71113 100644
 +    await expect(loadPreferences()).resolves.toEqual({});
 +  });
 +
-   it("reconciles fallback preferences after SQLite recovers", async () => {
-     mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
-     await mocks.setItemAsync(
+   it("keeps SQLite authoritative when stale legacy preferences remain", async () => {
+     mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
+     await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 19 }));
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
 index 8c89c2ffe5..aa57108833 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
@@ -1422,12 +1421,13 @@ index b29d9cb3b0..7a3ce3393b 100644
  }
 diff --git a/apps/web/src/lib/contextWindow.composerStats.test.ts b/apps/web/src/lib/contextWindow.composerStats.test.ts
 new file mode 100644
-index 0000000000..257559e2e7
+index 0000000000..2444e1a46a
 --- /dev/null
 +++ b/apps/web/src/lib/contextWindow.composerStats.test.ts
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,73 @@
 +import { describe, expect, it } from "vite-plus/test";
 +import * as DateTime from "effect/DateTime";
++import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
 +import { ProviderThreadId } from "@t3tools/contracts";
 +import { deriveLatestContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 +
@@ -1466,44 +1466,40 @@ index 0000000000..257559e2e7
 +      }),
 +    ).toMatchObject({ compactsAutomatically: null, autoCompactThreshold: null });
 +  });
-+});
-diff --git a/apps/web/src/lib/contextWindow.test.ts b/apps/web/src/lib/contextWindow.test.ts
-index a9bef5448f..b21b61ac1d 100644
---- a/apps/web/src/lib/contextWindow.test.ts
-+++ b/apps/web/src/lib/contextWindow.test.ts
-@@ -47,9 +47,28 @@ const compactionEntry = (providerThreadId: string | null) =>
- 
- describe("V2 context window presentation", () => {
-   it("uses retained compaction token data when available", () => {
--    const snapshot = deriveLatestContextWindowSnapshot([compactionEntry(null)]);
-+    const base = compactionEntry(null).item;
-+    const entries = [
-+      {
-+        item: {
-+          ...base,
-+          startedAt: DateTime.makeUnsafe("2026-06-19T23:59:00.000Z"),
-+          completedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
-+        },
-+      },
-+    ] as const;
-+    const snapshot = deriveLatestContextWindowSnapshot(entries);
++
++  it("uses retained compaction token data when available", () => {
++    const item = {
++      id: "compaction-1" as never,
++      threadId: "thread-1" as never,
++      runId: null,
++      nodeId: null,
++      providerThreadId: null,
++      providerTurnId: null,
++      nativeItemRef: null,
++      parentItemId: null,
++      ordinal: 1,
++      status: "completed",
++      title: null,
++      startedAt: DateTime.makeUnsafe("2026-06-19T23:59:00.000Z"),
++      completedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
++      updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
++      type: "compaction",
++      driver: null,
++      beforeTokenCount: 10_000,
++      afterTokenCount: 2_000,
++    } satisfies ThreadStructureTurnItem;
++    const snapshot = deriveLatestContextWindowSnapshot([{ item }]);
 +    expect(snapshot?.updatedAt).toBe("2026-06-20T00:00:00.000Z");
 +    for (const status of ["running", "failed"] as const) {
-+      expect(
-+        deriveLatestContextWindowSnapshot(
-+          entries.map((entry) => ({ item: { ...entry.item, status } })),
-+        ),
-+      ).toBeNull();
++      expect(deriveLatestContextWindowSnapshot([{ item: { ...item, status } }])).toBeNull();
 +    }
-     expect(snapshot?.usedTokens).toBe(2_000);
--    expect(snapshot?.totalProcessedTokens).toBe(10_000);
++    expect(snapshot?.usedTokens).toBe(2_000);
 +    expect(snapshot?.totalProcessedTokens).toBeNull();
 +    expect(snapshot?.compactsAutomatically).toBeNull();
-   });
- 
-   it("ignores a retired provider thread's compaction after a provider switch", () => {
++  });
++});
 diff --git a/apps/web/src/lib/contextWindow.ts b/apps/web/src/lib/contextWindow.ts
-index 1cf3eee799..b4e8bb5647 100644
+index f9d6f17f88..b4e8bb5647 100644
 --- a/apps/web/src/lib/contextWindow.ts
 +++ b/apps/web/src/lib/contextWindow.ts
 @@ -1,15 +1 @@
@@ -1515,12 +1511,12 @@ index 1cf3eee799..b4e8bb5647 100644
 -    return `${Math.round(value)}`;
 -  }
 -  if (value < 10_000) {
--    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+-    return `${Math.round(value / 100) / 10}k`;
 -  }
 -  if (value < 999_500) {
 -    return `${Math.round(value / 1_000)}k`;
 -  }
--  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+-  return `${Math.round(value / 100_000) / 10}m`;
 -}
 +export * from "@t3tools/client-runtime/state/context-window";
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
@@ -2563,7 +2559,7 @@ index 0000000000..e4fa6a8771
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/contextWindow.ts b/packages/client-runtime/src/state/contextWindow.ts
-index dff3293a96..db96b3c10a 100644
+index dff3293a96..a325128a09 100644
 --- a/packages/client-runtime/src/state/contextWindow.ts
 +++ b/packages/client-runtime/src/state/contextWindow.ts
 @@ -149,7 +149,13 @@ export function deriveLatestContextWindowSnapshot(
@@ -2628,10 +2624,10 @@ index dff3293a96..db96b3c10a 100644
 +    return `${Math.round(value)}`;
 +  }
 +  if (value < 10_000) {
-+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
++    return `${Math.round(value / 100) / 10}k`;
 +  }
 +  if (value < 999_500) {
 +    return `${Math.round(value / 1_000)}k`;
 +  }
-+  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
++  return `${Math.round(value / 100_000) / 10}m`;
 +}
