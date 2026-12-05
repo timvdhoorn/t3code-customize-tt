@@ -1,20 +1,30 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-03
+> Updated: 2026-12-05
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261203.5664 (`4b8199987cb6`).
+- Shared patches: `patches-port/` targets nightly 0.1.14-nightly.20261205.5748 (`dd0bf5244c96`).
 - `patches/` is upstream's and stays untouched.
 - Own patches: `patches-tt/` (18) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 11 = 31 commits. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
-- `covered-nightly.txt`: 0.1.14-nightly.20261203.5664.
+- `covered-nightly.txt`: 0.1.14-nightly.20261205.5748.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` is empty. The boring sidebar patches (gutter and snooze, folder name fade) were dropped on 5651: upstream's customizable rows (#42576) and folder header (`59e80b72ca`) cover them (Tim, 2026-12-03).
 
 ## Gotchas
+- 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
+- 5748: its entry points are `filterVisibleThreadListThreads`, `partitionThreadList` and `deriveThreadListShelves`.
+- 5748: `patches-tt/0002` adds two options there: `subthreadKeys` (a thread shown as a subthread lists) and `openerKeyOf` (runs `placeChildThreadSections` before sorting).
+- 5748: web and iOS pass both, and the own copies in `Sidebar.logic.ts` and `threadListV2.ts` are gone.
+- 5748: `delegatedUnderParent` keys are `threadKey()` (`env\u0000thread`), family keys `env:thread`; `threadListV2UnderParentKeys` (`patches-ios/0004`) adds the unlisted threads to upstream's set.
+- 5748: the status helpers are `hasUnseenCompletion` and `resolveThreadListStatus` in `@t3tools/client-runtime/state/thread-status`; `Sidebar.logic.ts` no longer exports them.
+- 5748: `apps/mobile/src/lib/mobileTheme.ts` re-exports `packages/shared/src/mobileTheme.ts`; `threadActivity.ts` became `packages/client-runtime/src/work-log/threadFeed.ts`.
+- 5748: `formatBytes` is `@t3tools/shared/formatBytes`. The iOS theme and label patches edit the shared files.
+- 5748: a formatter fixup on a line several patches sit beside conflicts once in its own commit and once in each later patch; resolve both to the wrapped line.
+- `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
 - 5664: the route reveal's `findThread` scans the list only for the open row (`key === routeRowThreadKey`; an unsent draft names no thread, e9461c1012); `patches-tt/0002` keeps passing `subthreadKeys` beside it.
 - 5651: `ChildProcessSpawner.makeHandle` needs `exitStatus` (upstream); `patches-tt/0011`'s sysctl fake in `HostResources.test.ts` sets it.
 - 5651: side chats run `SIDE_CHAT_OWN_COMMANDS` (#47633); `patches-tt/0015` adds `chat.citeSelection` to that set.
@@ -29,7 +39,7 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5564: `readServerCpu(cgroup)` (#46267) replaces the inline cgroup and CPU reads in `HostResources.sample`; `patches-tt/0011` reads `perCpu` from it and keeps only its sibling and `darwinNoSmt` reads there.
 - 5564: the opening-session socket subscription (#46295) sends only true flags; `shell-sync.test.ts` compares it with `SUBSCRIBE_FLAGS` (no `omitIdleSubagents`), the HTTP loads with `FAMILY_FLAGS`.
 - 5564: upstream's boring folder rows offer Snooze in the time's place (#46765).
-- 5479: upstream's Continue on another machine (#44775) sits beside `patches-tt/0002` in `filterSidebarV2VisibleThreads` (moved copies hidden after listing) and in the thread menu; both kept.
+- 5479: upstream's Continue on another machine (#44775) hides moved copies after listing in `filterVisibleThreadListThreads` and adds its thread menu entry; `patches-tt/0002` keeps both.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
 - 5465: upstream's row layout (#42576) builds sidebar and iOS row lines from items (`threadRowLayout.ts`); worker chips are the `workers` item, right after Environment unless moved or hidden.
 - 5465: the project name on iOS rows is upstream's Project name item (hidden by default); the own patch for it is gone.

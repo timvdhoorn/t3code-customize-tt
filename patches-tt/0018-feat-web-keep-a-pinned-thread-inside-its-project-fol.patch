@@ -6,22 +6,22 @@ Subject: [PATCH 18/18] feat(web): keep a pinned thread inside its project
 
 With the Boring sidebar on, a pinned thread is listed at the top of its own project folder (pin order kept), outside the six-thread folder preview, and stays visible when the folder is collapsed. A pinned thread whose project has no folder keeps the Pinned shelf. With the Boring sidebar off the Pinned shelf is unchanged.
 ---
- .../Sidebar.folderPins.browser.test.tsx       | 88 +++++++++++++++++++
- .../src/components/Sidebar.folderPins.test.ts | 85 ++++++++++++++++++
- apps/web/src/components/Sidebar.folderPins.ts | 71 +++++++++++++++
- apps/web/src/components/Sidebar.tsx           | 47 ++++++----
- apps/web/test/fakeEnvironment.ts              |  3 +
- 5 files changed, 276 insertions(+), 18 deletions(-)
+ .../Sidebar.folderPins.browser.test.tsx       | 81 ++++++++++++++++++
+ .../src/components/Sidebar.folderPins.test.ts | 85 +++++++++++++++++++
+ apps/web/src/components/Sidebar.folderPins.ts | 59 +++++++++++++
+ apps/web/src/components/Sidebar.tsx           | 54 ++++++------
+ apps/web/test/fakeEnvironment.ts              |  2 +
+ 5 files changed, 254 insertions(+), 27 deletions(-)
  create mode 100644 apps/web/src/components/Sidebar.folderPins.browser.test.tsx
  create mode 100644 apps/web/src/components/Sidebar.folderPins.test.ts
  create mode 100644 apps/web/src/components/Sidebar.folderPins.ts
 
 diff --git a/apps/web/src/components/Sidebar.folderPins.browser.test.tsx b/apps/web/src/components/Sidebar.folderPins.browser.test.tsx
 new file mode 100644
-index 0000000000..f8b0deb0e7
+index 0000000000..b94d1be3f2
 --- /dev/null
 +++ b/apps/web/src/components/Sidebar.folderPins.browser.test.tsx
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,81 @@
 +import { createMemoryHistory } from "@tanstack/react-router";
 +import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 +import type * as Context from "effect/Context";
@@ -31,7 +31,6 @@ index 0000000000..f8b0deb0e7
 +import "~/index.css";
 +
 +import { AppRoot } from "~/AppRoot";
-+// The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 +import "~/components/ChatView";
 +import { __setClientSettingsForTests } from "~/hooks/useSettings";
 +import { getRouter } from "~/router";
@@ -42,7 +41,6 @@ index 0000000000..f8b0deb0e7
 +} from "../../test/fakeEnvironment";
 +import { render } from "../../test/render";
 +
-+// The socket is the only fake layer.
 +vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
 +  const [actual, { fakeDriver }, Layer] = await Promise.all([
 +    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
@@ -57,7 +55,6 @@ index 0000000000..f8b0deb0e7
 +  trackRpcRequestSent: () => {},
 +}));
 +
-+// Eight unpinned threads exceed the six-thread preview; the two pinned ones must not eat into it.
 +const fixtures = () => [
 +  { ...threadWithHistory("release", 1), pinOrderKey: "a0" },
 +  { ...threadWithHistory("hotfix", 1), pinOrderKey: "a1" },
@@ -81,11 +78,9 @@ index 0000000000..f8b0deb0e7
 +    await router.load();
 +    await using _app = await render(<AppRoot router={router} />, { router: false });
 +
-+    // The phone layout keeps the sidebar in a sheet.
 +    if (width < 768) {
 +      await userEvent.click(page.getByRole("button", { name: "Toggle main sidebar" }));
 +    }
-+    // Pinned rows lead the folder, carry the pin, and stay out of the six-thread preview.
 +    const rows = page.getByTestId("sidebar-row-folder");
 +    await expect.element(rows.filter({ hasText: "Thread release" })).toBeInTheDocument();
 +    await expect.element(rows.filter({ hasText: "Thread hotfix" })).toBeInTheDocument();
@@ -100,12 +95,10 @@ index 0000000000..f8b0deb0e7
 +    expect(order[1]).toContain("Thread hotfix");
 +    expect(order).toHaveLength(8);
 +
-+    // Collapsed, the folder hides the others and keeps the pinned threads.
 +    await userEvent.click(page.getByTestId("sidebar-project-folder").getByRole("button").first());
 +    await expect.element(rows.filter({ hasText: "Thread release" })).toBeInTheDocument();
 +    await expect.element(rows.filter({ hasText: "Thread hotfix" })).toBeInTheDocument();
 +    await expect.element(rows.filter({ hasText: "Thread plain0" })).not.toBeInTheDocument();
-+    // The open state lives in a module store that outlasts this test; leave the folder open.
 +    await userEvent.click(page.getByTestId("sidebar-project-folder").getByRole("button").first());
 +    await expect.element(rows.filter({ hasText: "Thread plain0" })).toBeInTheDocument();
 +  },
@@ -203,21 +196,14 @@ index 0000000000..d72d0491eb
 +});
 diff --git a/apps/web/src/components/Sidebar.folderPins.ts b/apps/web/src/components/Sidebar.folderPins.ts
 new file mode 100644
-index 0000000000..66624aa874
+index 0000000000..cd21d0ae84
 --- /dev/null
 +++ b/apps/web/src/components/Sidebar.folderPins.ts
-@@ -0,0 +1,71 @@
-+// Boring sidebar: a pinned thread stays pinned inside its own project folder instead of on the
-+// global Pinned shelf. Kept apart from Sidebar.logic.ts so the stock file only gets the call.
+@@ -0,0 +1,59 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
 +import type { SidebarThreadSummary } from "../types";
 +import { groupSidebarThreadsByProject } from "./Sidebar.logic";
 +
-+/**
-+ * Folders in `groups` order with each folder's pinned threads (in the input pin order) apart from
-+ * its other threads (in the input order). `pinnedElsewhere` holds pinned threads whose project
-+ * has no folder; they stay on the Pinned shelf.
-+ */
 +export function groupSidebarFoldersWithPins<
 +  TGroup extends {
 +    readonly memberProjectRefs: ReadonlyArray<{
@@ -254,11 +240,6 @@ index 0000000000..66624aa874
 +  };
 +}
 +
-+/**
-+ * What a folder lists: its pinned threads first, always, then the others up to `previewCount`
-+ * (0 when collapsed) plus the open thread, or all of them when `showAll`. Pinned threads never
-+ * count toward the preview and never hide behind "show more".
-+ */
 +export function previewFolderThreads<TThread>(input: {
 +  readonly pinned: readonly TThread[];
 +  readonly others: readonly TThread[];
@@ -279,32 +260,46 @@ index 0000000000..66624aa874
 +  };
 +}
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index cc971587d8..fd24b9bce6 100644
+index 03e44addc2..95c18a1c94 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -195,7 +195,6 @@ import {
+@@ -207,7 +207,6 @@ import {
+ } from "./threadActionMenu.logic";
+ import {
    applySidebarThreadDrop,
-   filterSidebarV2VisibleThreads,
-   isSidebarV2ThreadListed,
 -  groupSidebarThreadsByProject,
    sidebarFolderExpansionKeys,
    buildBulkTitleRegenerationContextMenuItem,
    buildBulkUnpinContextMenuItem,
-@@ -230,6 +229,7 @@ import {
+@@ -236,6 +235,7 @@ import {
    type SidebarListItem,
    type SidebarSection,
  } from "./Sidebar.logic";
 +import { groupSidebarFoldersWithPins, previewFolderThreads } from "./Sidebar.folderPins";
  import {
-   canMakeMainThread,
    subthreadMenuStateOf,
-@@ -560,37 +560,44 @@ function useSidebarThreads(input: {
-   const visibleWorkingThreads = workingShelfExpanded
-     ? workingThreads
-     : routeThreadOnly(workingThreads, routeRowThreadKey);
+   resolveSidebarRowThreadKey,
+@@ -453,15 +453,6 @@ function resolveDraggedOrders(input: {
+   };
+ }
+ 
+-function routeThreadOnly(
+-  threads: readonly EnvironmentThreadShell[],
+-  routeThreadKey: string | null,
+-): readonly EnvironmentThreadShell[] {
+-  if (routeThreadKey === null) return EMPTY_THREADS;
+-  const routeThread = threads.find((thread) => threadShellKey(thread) === routeThreadKey);
+-  return routeThread === undefined ? EMPTY_THREADS : [routeThread];
+-}
+-
+ // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
+ function useSidebarThreads(input: {
+   readonly projectScopeKey: string | null;
+@@ -578,36 +569,41 @@ function useSidebarThreads(input: {
+     (thread) =>
+       olderSettledShelf.isListed(thread) || threadShellKey(thread) === shelfRouteThreadKey,
+   );
 -  const projectFolders =
-+  // In boring mode a pinned thread stays inside its project folder, above the others and outside
-+  // the folder preview; only a pinned thread whose project has no folder keeps the Pinned shelf.
 +  const pinnedFolders =
      folderGroups === null
        ? null
@@ -349,15 +344,14 @@ index cc971587d8..fd24b9bce6 100644
 +            canShowLess: preview.canShowLess,
            };
          });
-   // The workers' popover names each one's model from the provider list of its own environment.
    const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
    const childThreads = useSidebarChildThreads({
      ...partition,
 +    pinnedThreads: shelfPinnedThreads,
      providerEntriesByEnvironment,
-     // Folders order and fold the active threads; families form within that order.
      activeThreads:
-@@ -609,8 +616,9 @@ function useSidebarThreads(input: {
+       projectFolders === null ? activeThreads : projectFolders.flatMap((folder) => folder.threads),
+@@ -625,8 +621,9 @@ function useSidebarThreads(input: {
    const orderedThreads = childThreads.orderedThreads;
    const sectionByThreadKey = new Map<string, SidebarSection>();
    for (const [list, section] of [
@@ -368,7 +362,7 @@ index cc971587d8..fd24b9bce6 100644
      [workingThreads, "working"],
      [snoozedThreads, "snoozed"],
      [settledThreads, "settled"],
-@@ -619,6 +627,8 @@ function useSidebarThreads(input: {
+@@ -635,6 +632,8 @@ function useSidebarThreads(input: {
    }
    return {
      ...partition,
@@ -377,7 +371,7 @@ index cc971587d8..fd24b9bce6 100644
      threads,
      workingShelfEnabled,
      searchableThreads: [
-@@ -664,7 +674,7 @@ function useSidebarThreads(input: {
+@@ -680,7 +679,7 @@ function useSidebarThreads(input: {
      settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
      snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
      sectionByThreadKey,
@@ -386,7 +380,7 @@ index cc971587d8..fd24b9bce6 100644
      activeKeys: childThreads.headKeysOf(activeThreads),
      pinnedKeysById: new Map(
        threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
-@@ -1380,6 +1390,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1375,6 +1374,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const {
      workingShelfEnabled,
      pinnedThreads,
@@ -394,7 +388,7 @@ index cc971587d8..fd24b9bce6 100644
      draggableThreadKeys,
      activeReorderableThreadKeys,
      activeThreads,
-@@ -2190,7 +2201,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2206,7 +2206,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const pinnedRows = rowsOf(pinnedThreads, "pinned");
      items.push(...pinnedRows);
      items.push({ kind: "marker", marker: "pinned-divider" });
@@ -404,23 +398,22 @@ index cc971587d8..fd24b9bce6 100644
      items.push(...activeRows);
      if (workingThreads.length > 0) {
 diff --git a/apps/web/test/fakeEnvironment.ts b/apps/web/test/fakeEnvironment.ts
-index b0fcca73bb..63da7fc979 100644
+index b5adcc55cc..519bc54d12 100644
 --- a/apps/web/test/fakeEnvironment.ts
 +++ b/apps/web/test/fakeEnvironment.ts
-@@ -235,6 +235,8 @@ export interface FakeThread {
+@@ -237,6 +237,7 @@ export interface FakeThread {
    readonly sideChatOf?: ThreadId;
    /** Makes this a subagent the provider started under that thread, which takes no messages. */
    readonly providerSubagentOf?: ThreadId;
-+  /** Pins this thread with that order key. */
 +  readonly pinOrderKey?: string;
    /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
    readonly olderSettled?: true;
-   readonly id: ThreadId;
-@@ -360,6 +362,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
+   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
+@@ -364,6 +365,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
      archivedAt: null,
      settledOverride: thread.olderSettled ? "settled" : null,
      settledAt: thread.olderSettled ? AT : null,
 +    ...(thread.pinOrderKey === undefined ? {} : { pinnedAt: AT, pinOrderKey: thread.pinOrderKey }),
      lastVisitedAt: AT,
      deletedAt: null,
-   };
+     ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
