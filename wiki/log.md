@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-05 add | Runs clear work folders older than a day and logs older than 14 days from the cache | machines/macs.md | t3code-customize, tests/test_cache_cleanup.py, docs/fork-changes.md
 - 2026-12-05 change | Own patches carry no comments; window glass styles moved to windowGlass.css; iOS roster skips tag-hidden threads | status.md | docs/fork-changes.md, docs/porting.md, patches-tt/, patches-ios/
 - 2026-12-05 change | Patches ported to nightly 5748: thread list rules moved to client-runtime `threadList.ts` | porting/current-port.md | patches-tt/0002, patches-ios/0004, covered-nightly.txt
 - 2026-12-04 change | Topic folders: wait for upstream's sidebar redesign; watch #26714, #15988, #45791, and #43720 against patches-ios/0011 | status.md | -
