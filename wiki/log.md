@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-05 change | Patches ported to nightly 5748: thread list rules moved to client-runtime `threadList.ts` | porting/current-port.md | patches-tt/0002, patches-ios/0004, covered-nightly.txt
 - 2026-12-04 change | Topic folders: wait for upstream's sidebar redesign; watch #26714, #15988, #45791, and #43720 against patches-ios/0011 | status.md | -
 - 2026-12-03 change | Patches ported to nightly 5664: one Sidebar.tsx conflict (route reveal `findThread`) in patches-tt/0002 | porting/current-port.md | patches-tt/0002, covered-nightly.txt
 - 2026-12-03 change | iOS folder header larger; rows in a folder drop their project icon and name, like web | - | patches-ios/0011, docs/fork-changes.md
