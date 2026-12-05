@@ -1,18 +1,22 @@
 # Status
 
 > Source: `./t3code-customize status` on each machine; GitHub PRs of `timvdhoorn/t3code-customize-tt`
-> Updated: 2026-12-04
+> Updated: 2026-12-05
 
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
 ## Live
-- Patches cover nightly 0.1.14-nightly.20261204.5690 on `main` (`covered-nightly.txt`, PR #186;
-  `patches-port/` base 5664). See [Current port](porting/current-port.md).
-- devbox1 server, MacBook Pro and Air: customized 5690 (built 2026-12-04). 
-  MacBook Pro iOS: TestFlight build 202612040604 for 5690.
+- Patches cover nightly 0.1.14-nightly.20261204.5706 on `main` (`covered-nightly.txt`, PR #189).
+  See [Current port](porting/current-port.md).
+- devbox1 server: plain 0.1.14-nightly.20261204.5734, not customized (`status`, 2026-12-05); the
+  patches did not apply to it unattended.
 
 ## In progress
-- Port to nightly 5706 (`chore/port-5706`, one conflict, `patches-tt/0005` `DesktopUpdates.ts`: kept upstream's `failDownload` and the patch) supersedes draft PR #187; Tim merges it, then `fleet`.
+- Port to nightly 5748 (`chore/port-5748`): upstream moved the thread list rules to
+  `threadList.ts`, so `patches-tt/0002` and `patches-ios/0004` changed code; Tim reviews and merges, then `fleet`.
+- Simplified own patches (`chore/simplify-patches`, stacked on the 5748 port): no own comments,
+  window glass styles in `windowGlass.css`, the iOS roster leaves tag-hidden threads out; Tim checks
+  the glass on the MacBook Pro after the build.
 
 ## Open
 - Topic folders in the sidebar (Tim, 2026-12-04: wait for upstream's sidebar

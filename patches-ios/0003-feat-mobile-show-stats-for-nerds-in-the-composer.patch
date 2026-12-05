@@ -9,29 +9,29 @@ has no stats line in this fork. It includes the context-window fixes
 the stats read: compaction counts only once completed, and whether a
 thread compacts automatically comes from the provider thread.
 ---
- .../settings/SettingsFollowUpRouteScreen.tsx  |  19 +
+ .../settings/SettingsFollowUpRouteScreen.tsx  |  18 +
  .../src/features/settings/settings-search.ts  |   2 +
- .../src/features/threads/ComposerStats.tsx    | 635 ++++++++++++++++++
+ .../src/features/threads/ComposerStats.tsx    | 624 ++++++++++++++++++
  .../features/threads/NewTaskDraftScreen.tsx   |   1 +
- .../src/features/threads/ThreadComposer.tsx   |   3 +
- .../features/threads/ThreadDetailScreen.tsx   |  40 +-
+ .../src/features/threads/ThreadComposer.tsx   |   2 +
+ .../features/threads/ThreadDetailScreen.tsx   |  39 +-
  .../features/threads/ThreadRouteScreen.tsx    |   1 +
- .../features/threads/composerStatsRow.test.ts | 221 ++++++
- .../src/features/threads/composerStatsRow.ts  | 141 ++++
+ .../features/threads/composerStatsRow.test.ts | 214 ++++++
+ .../src/features/threads/composerStatsRow.ts  | 124 ++++
  apps/mobile/src/lib/storage.test.ts           |  10 +
- .../src/persistence/mobile-preferences.ts     |   6 +
- apps/mobile/src/state/composer-cache-usage.ts |  55 ++
- apps/mobile/src/state/use-composer-stats.ts   |  66 ++
- .../src/state/use-thread-composer-state.ts    |  34 +
+ .../src/persistence/mobile-preferences.ts     |   5 +
+ apps/mobile/src/state/composer-cache-usage.ts |  41 ++
+ apps/mobile/src/state/use-composer-stats.ts   |  61 ++
+ .../src/state/use-thread-composer-state.ts    |  33 +
  .../lib/contextWindow.composerStats.test.ts   |  41 ++
  apps/web/src/lib/contextWindow.test.ts        |  23 +-
  apps/web/src/lib/contextWindow.ts             |  16 +-
  packages/client-runtime/package.json          |   4 +
- .../src/state/composerStats.test.ts           | 598 +++++++++++++++++
- .../client-runtime/src/state/composerStats.ts | 420 ++++++++++++
+ .../src/state/composerStats.test.ts           | 597 +++++++++++++++++
+ .../client-runtime/src/state/composerStats.ts | 391 +++++++++++
  .../state/contextWindow.composerStats.test.ts |  18 +
- .../client-runtime/src/state/contextWindow.ts |  46 +-
- 22 files changed, 2366 insertions(+), 34 deletions(-)
+ .../client-runtime/src/state/contextWindow.ts |  44 +-
+ 22 files changed, 2275 insertions(+), 34 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/ComposerStats.tsx
  create mode 100644 apps/mobile/src/features/threads/composerStatsRow.test.ts
  create mode 100644 apps/mobile/src/features/threads/composerStatsRow.ts
@@ -43,7 +43,7 @@ thread compacts automatically comes from the provider thread.
  create mode 100644 packages/client-runtime/src/state/contextWindow.composerStats.test.ts
 
 diff --git a/apps/mobile/src/features/settings/SettingsFollowUpRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsFollowUpRouteScreen.tsx
-index 2d7c93fff3..2c76dac078 100644
+index 2d7c93fff3..8332b4be10 100644
 --- a/apps/mobile/src/features/settings/SettingsFollowUpRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsFollowUpRouteScreen.tsx
 @@ -12,6 +12,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
@@ -64,11 +64,10 @@ index 2d7c93fff3..2c76dac078 100644
  
    const content = (
      <ScrollView
-@@ -70,6 +74,21 @@ export function SettingsFollowUpRouteScreen() {
+@@ -70,6 +74,20 @@ export function SettingsFollowUpRouteScreen() {
            keyboard, hold <Var>{Platform.OS === "android" ? "Ctrl" : "Command"}</Var> while sending.
          </T>
        </Text>
-+      {/* Device-local counterpart of web's Settings → Chat → Stats for nerds. */}
 +      <SettingsSection title={gt`Composer`}>
 +        <SettingsSwitchRow
 +          icon="chart.bar.xaxis"
@@ -87,10 +86,10 @@ index 2d7c93fff3..2c76dac078 100644
    );
  
 diff --git a/apps/mobile/src/features/settings/settings-search.ts b/apps/mobile/src/features/settings/settings-search.ts
-index a50f90ebae..75ca94efbb 100644
+index c00a6dfdcd..8a5e0f331b 100644
 --- a/apps/mobile/src/features/settings/settings-search.ts
 +++ b/apps/mobile/src/features/settings/settings-search.ts
-@@ -129,6 +129,8 @@ const SETTINGS_SEARCH_TERMS = {
+@@ -141,6 +141,8 @@ const SETTINGS_SEARCH_TERMS = {
      msg({ context: "settings search keyword" })`queue`,
      msg({ context: "settings search keyword" })`steer`,
      msg({ context: "settings search keyword" })`while the agent is running`,
@@ -101,10 +100,10 @@ index a50f90ebae..75ca94efbb 100644
      msg({ context: "settings search keyword" })`archive`,
 diff --git a/apps/mobile/src/features/threads/ComposerStats.tsx b/apps/mobile/src/features/threads/ComposerStats.tsx
 new file mode 100644
-index 0000000000..f6564d002b
+index 0000000000..40285e8a9d
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/ComposerStats.tsx
-@@ -0,0 +1,635 @@
+@@ -0,0 +1,624 @@
 +import {
 +  COMPOSER_STATS_CLOCK_MS,
 +  composerLimitDisplay,
@@ -143,7 +142,6 @@ index 0000000000..f6564d002b
 +} from "./composerStatsRow";
 +import type { MobileComposerStats } from "../../state/composer-cache-usage";
 +
-+/** Height the stats row adds under the composer surface. */
 +export const COMPOSER_STATS_ROW_HEIGHT = 22;
 +
 +type SheetKind = "limits" | "turn" | "context";
@@ -189,7 +187,6 @@ index 0000000000..f6564d002b
 +
 +function Chip(props: {
 +  readonly label: string;
-+  /** Without a handler the chip is shown but not tappable. */
 +  readonly onPress?: () => void;
 +  readonly dimmed?: boolean;
 +  readonly children: ReactNode;
@@ -633,8 +630,6 @@ index 0000000000..f6564d002b
 +          onPress={row.cache.openable ? () => onOpen("turn") : undefined}
 +          dimmed={!row.cache.openable}
 +        >
-+          {/* Invisible "100%" in the flow reserves the widest value at the current text
-+              size (tabular figures), so "–%" and "NN%" never shift the label. */}
 +          <View>
 +            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
 +              <StatText className="opacity-0">100%</StatText>
@@ -655,7 +650,6 @@ index 0000000000..f6564d002b
 +  );
 +}
 +
-+/** Renders a row form off screen at its natural width and reports that width. */
 +function MeasureRow(props: {
 +  readonly row: ComposerStatsRow;
 +  readonly onWidth: (width: number) => void;
@@ -678,12 +672,6 @@ index 0000000000..f6564d002b
 +  );
 +}
 +
-+/**
-+ * Touch version of web's "Stats for nerds" line under the composer, on one line:
-+ * limits, context and cache (`deriveComposerStatsRow`); the sheets hold the rest. Both
-+ * row forms are measured off screen, so the row shortens only when the full one would
-+ * not fit (`chooseComposerStatsRowLayout`), whatever the screen width or text size.
-+ */
 +export function ComposerStats(props: {
 +  readonly stats: MobileComposerStats;
 +  readonly onCompact: () => void;
@@ -753,19 +741,18 @@ index db2c318917..d9f8e62162 100644
          onSendMessage={handleStart}
          offersSideChat={false}
 diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
-index 6f2bc47a16..44e127894b 100644
+index 6f2bc47a16..37da3b7dff 100644
 --- a/apps/mobile/src/features/threads/ThreadComposer.tsx
 +++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
-@@ -159,6 +159,8 @@ export interface ThreadComposerProps {
+@@ -159,6 +159,7 @@ export interface ThreadComposerProps {
    /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
    readonly onFreshSession?: () => void;
    readonly offersSideChat?: boolean;
-+  /** Rendered under the composer surface, above the bottom inset (the stats line). */
 +  readonly footer?: ReactNode;
    readonly serverConfig: T3ServerConfig | null;
    readonly queueCount: number;
    readonly activeThreadBusy: boolean;
-@@ -1188,6 +1190,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+@@ -1188,6 +1189,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
              <T>This connection cannot control this task. You can still edit your draft.</T>
            </Text>
          ) : null}
@@ -774,7 +761,7 @@ index 6f2bc47a16..44e127894b 100644
  
        <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
 diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-index abcdb08028..b79951c5e6 100644
+index f37783b023..4aa8fa10f6 100644
 --- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 @@ -99,7 +99,7 @@ import {
@@ -786,7 +773,7 @@ index abcdb08028..b79951c5e6 100644
  import { m } from "../../i18n/messages";
  import {
    AppState,
-@@ -222,6 +222,9 @@ import {
+@@ -223,6 +223,9 @@ import {
    type ThreadComposerProps,
  } from "./ThreadComposer";
  import { ComposerPopoverHost } from "./ComposerPopoverHost";
@@ -796,16 +783,15 @@ index abcdb08028..b79951c5e6 100644
  import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
  import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
  import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
-@@ -328,6 +331,8 @@ export interface ThreadDetailScreenProps {
+@@ -330,6 +333,7 @@ export interface ThreadDetailScreenProps {
    ) => Promise<MessageId | null>;
    /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
    readonly onSendCommand: (text: string) => Promise<MessageId | null>;
-+  /** Sends "/compact" without touching the draft. */
 +  readonly onCompactContext: () => void;
    readonly onReconnectEnvironment: () => void;
    readonly canSwitchThreadProvider: boolean;
    readonly onRespondToApproval: ApprovalResponder;
-@@ -1016,10 +1021,16 @@ function ThreadDetailBody(
+@@ -1018,10 +1022,16 @@ function ThreadDetailBody(
      ) ||
      (props.historyControls?.hasMoreHistory === true &&
        props.selectedThread.latestUserMessageAt !== null);
@@ -822,7 +808,7 @@ index abcdb08028..b79951c5e6 100644
        composerBottomInset;
    // The last collapse toggle; it only applies to the request it was made on.
    const [userInputToggle, setUserInputToggle] = useState<{
-@@ -2010,6 +2021,33 @@ function ThreadDetailBody(
+@@ -2021,6 +2031,33 @@ function ThreadDetailBody(
                            props.activePendingApproval === null &&
                            props.activePendingUserInput === null
                          }
@@ -857,10 +843,10 @@ index abcdb08028..b79951c5e6 100644
                          queueCount={props.selectedThreadQueueCount}
                          activeThreadBusy={props.activeThreadBusy}
 diff --git a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
-index a3fd751e67..e97735a52b 100644
+index ed94f3d687..7154a7f8b8 100644
 --- a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
-@@ -1430,6 +1430,7 @@ function ThreadRouteContent(
+@@ -1452,6 +1452,7 @@ function ThreadRouteContent(
          onSendMessage={composer.onSendMessage}
          offersSideChat={composer.sideChatUnavailableReason === null}
          onSendCommand={composer.onSendCommand}
@@ -870,10 +856,10 @@ index a3fd751e67..e97735a52b 100644
          onRespondToApproval={requests.onRespondToApproval}
 diff --git a/apps/mobile/src/features/threads/composerStatsRow.test.ts b/apps/mobile/src/features/threads/composerStatsRow.test.ts
 new file mode 100644
-index 0000000000..cdeb563af5
+index 0000000000..9b2109e5e7
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/composerStatsRow.test.ts
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,214 @@
 +import { NodeId, ProviderThreadId, ProviderTurnId } from "@t3tools/contracts";
 +import type { ComposerStatsData } from "@t3tools/client-runtime/state/composer-stats";
 +import * as DateTime from "effect/DateTime";
@@ -964,15 +950,12 @@ index 0000000000..cdeb563af5
 +      fullWidth: number | null,
 +      compactWidth: number | null,
 +    ) => chooseComposerStatsRowLayout({ available, fullWidth, compactWidth });
-+    // Before the first layout, render the full row.
 +    expect(pick(null, null, null)).toBe("full");
 +    expect(pick(370, null, null)).toBe("full");
 +    expect(pick(370, 365, 310)).toBe("full");
 +    expect(pick(370, 370.4, 310)).toBe("full");
-+    // Both limits at 100% widen the full row past the screen.
 +    expect(pick(370, 402, 345)).toBe("compact");
 +    expect(pick(370, 402, null)).toBe("compact");
-+    // Very large text: even the compact row is too wide, so it wraps instead of clipping.
 +    expect(pick(370, 560, 470)).toBe("wrap");
 +  });
 +
@@ -1007,7 +990,6 @@ index 0000000000..cdeb563af5
 +    expect(noCache.cache).toEqual({ value: "–%", label: "cached", openable: true });
 +    expect(composerStatsRowText(noCache)).toBe("5h 88% Week 97% 15% context –% cached");
 +    expect(composerStatsRowText(noCache)).not.toMatch(/tokens/);
-+    // With a cache figure the chip shows it and opens the turn sheet.
 +    expect(row().cache).toEqual({ value: "96%", label: "cached", openable: true });
 +  });
 +
@@ -1034,7 +1016,6 @@ index 0000000000..cdeb563af5
 +      { ...stats, turn: null, usageLimits: null },
 +      { showContext: false, nowMs, compact: false },
 +    );
-+    // Only the cache placeholder stays, so the row keeps its shape.
 +    expect(composerStatsRowText(empty)).toBe("–% cached");
 +  });
 +
@@ -1069,7 +1050,6 @@ index 0000000000..cdeb563af5
 +    it("keys the memory by environment, thread and provider session", () => {
 +      const memory = new Map();
 +      rememberCacheUsage(memory, key("session-1"), usage);
-+      // Same thread after a provider switch: a cold session shows no old figure.
 +      expect(rememberCacheUsage(memory, key("session-2"), undefined)).toBeUndefined();
 +      expect(rememberCacheUsage(memory, key("session-1"), undefined)).toBe(usage);
 +      expect(
@@ -1089,7 +1069,6 @@ index 0000000000..cdeb563af5
 +      const memory = new Map();
 +      expect(rememberCacheUsage(memory, "thread-a", undefined)).toBeUndefined();
 +      expect(rememberCacheUsage(memory, "thread-a", usage)).toBe(usage);
-+      // Back in the thread with a snapshot that carries no figure.
 +      expect(rememberCacheUsage(memory, "thread-a", undefined)).toBe(usage);
 +      expect(rememberCacheUsage(memory, "thread-b", undefined)).toBeUndefined();
 +    });
@@ -1097,10 +1076,10 @@ index 0000000000..cdeb563af5
 +});
 diff --git a/apps/mobile/src/features/threads/composerStatsRow.ts b/apps/mobile/src/features/threads/composerStatsRow.ts
 new file mode 100644
-index 0000000000..f83f958e3b
+index 0000000000..e5b4337ff8
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/composerStatsRow.ts
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,124 @@
 +import {
 +  composerLimitDisplay,
 +  deriveContextCompaction,
@@ -1114,22 +1093,15 @@ index 0000000000..f83f958e3b
 +import { formatContextWindowTokens } from "@t3tools/client-runtime/state/context-window";
 +import { m } from "../../i18n/messages";
 +
-+/**
-+ * How the row fits its width: the full row when it fits, else shorter meters and labels,
-+ * else (very large text) the short row wrapped onto a second line rather than clipped.
-+ */
 +export type ComposerStatsRowLayout = "full" | "compact" | "wrap";
 +
-+/** Picks the layout from the row's width and the measured natural widths of both forms. */
 +export function chooseComposerStatsRowLayout(input: {
-+  /** Measured row width in points; null before the first layout. */
 +  readonly available: number | null;
 +  readonly fullWidth: number | null;
 +  readonly compactWidth: number | null;
 +}): ComposerStatsRowLayout {
 +  const { available, fullWidth, compactWidth } = input;
 +  if (available === null || fullWidth === null) return "full";
-+  // Half a point of slack for sub-pixel layout rounding.
 +  if (fullWidth <= available + 0.5) return "full";
 +  if (compactWidth === null || compactWidth <= available + 0.5) return "compact";
 +  return "wrap";
@@ -1144,11 +1116,6 @@ index 0000000000..f83f958e3b
 +  readonly dimmed: boolean;
 +}
 +
-+/**
-+ * The stats line under the mobile composer: the 5h and weekly limits, context and the
-+ * cache hit rate, on one line. The cache chip is always there ("–% cached" without a
-+ * figure), so the row does not jump when the figure arrives.
-+ */
 +export interface ComposerStatsRow {
 +  readonly limits: ReadonlyArray<ComposerStatsRowLimit>;
 +  readonly context: {
@@ -1157,17 +1124,13 @@ index 0000000000..f83f958e3b
 +    readonly tone: ComposerStatsTone | null;
 +  } | null;
 +  readonly cache: {
-+    /** "NN%", or "–%" when the turn has no cache figure. */
 +    readonly value: string;
 +    readonly label: string;
-+    /** Opens the turn sheet; false without a turn, or when it has nothing to show. */
 +    readonly openable: boolean;
 +  };
-+  /** Shorter meters and labels, so the row fits a narrow screen or large text. */
 +  readonly compact: boolean;
 +}
 +
-+/** Whole percent, truncated, so 100% means every input token was cached. */
 +function formatRowCachePercentage(percentage: number): string {
 +  return `${Math.max(0, Math.min(100, Math.floor(percentage + 1e-9)))}%`;
 +}
@@ -1234,7 +1197,6 @@ index 0000000000..f83f958e3b
 +  };
 +}
 +
-+/** The row's visible text, left to right. */
 +export function composerStatsRowText(row: ComposerStatsRow): string {
 +  return [
 +    ...row.limits.map((limit) => `${limit.label} ${limit.percentText}`),
@@ -1264,19 +1226,18 @@ index 726eea9edf..432ca71113 100644
      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
      await mocks.setItemAsync(
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
-index 8b9731ed77..78c46d58fa 100644
+index 8c89c2ffe5..aa57108833 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
 +++ b/apps/mobile/src/persistence/mobile-preferences.ts
-@@ -189,6 +189,8 @@ export interface Preferences {
+@@ -175,6 +175,7 @@ export interface Preferences {
    readonly workflowQuestionKind?: string;
    readonly useLastProjectForNewThreads?: boolean;
    readonly lastThreadProject?: typeof ThreadProject.Type;
-+  /** Device-local counterpart of web's `statsForNerdsEnabled`; off by default. */
 +  readonly statsForNerdsEnabled?: boolean;
    readonly modelFavorites?: ReadonlyArray<{
      readonly provider: ProviderInstanceId;
      readonly model: string;
-@@ -287,6 +289,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -274,6 +275,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
      workflowQuestionKind?: string;
      useLastProjectForNewThreads?: boolean;
      lastThreadProject?: typeof ThreadProject.Type;
@@ -1284,7 +1245,7 @@ index 8b9731ed77..78c46d58fa 100644
      modelFavorites?: Preferences["modelFavorites"];
      threadListSettledShelfExpanded?: boolean;
      threadListSnoozedShelfExpanded?: boolean;
-@@ -471,6 +474,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -459,6 +461,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
    if (isThreadProject(parsed.lastThreadProject)) {
      preferences.lastThreadProject = parsed.lastThreadProject;
    }
@@ -1296,21 +1257,16 @@ index 8b9731ed77..78c46d58fa 100644
        (favorite) =>
 diff --git a/apps/mobile/src/state/composer-cache-usage.ts b/apps/mobile/src/state/composer-cache-usage.ts
 new file mode 100644
-index 0000000000..2278529d0c
+index 0000000000..a918abb465
 --- /dev/null
 +++ b/apps/mobile/src/state/composer-cache-usage.ts
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,41 @@
 +import {
 +  deriveTurnCachePercentage,
 +  type ComposerStatsData,
 +} from "@t3tools/client-runtime/state/composer-stats";
 +import type { OrchestrationV2ProviderTurn, TurnTokenUsage } from "@t3tools/contracts";
 +
-+/**
-+ * Stats plus the last cache-bearing usage of the thread: the latest turn can lack a cache
-+ * figure (a turn that just started, or a thread snapshot loaded without it) while an
-+ * earlier turn had one, and the cache chip keeps showing that figure.
-+ */
 +export type MobileComposerStats = ComposerStatsData & {
 +  readonly lastCacheUsage?: TurnTokenUsage | undefined;
 +};
@@ -1320,7 +1276,6 @@ index 0000000000..2278529d0c
 +  return usage?.usageStatus !== "unavailable" ? usage : undefined;
 +}
 +
-+/** Usage of the latest turn (turns in ordinal order) that has a cache figure. */
 +export function selectLastCacheUsage(
 +  turns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "turnTokenUsage">>,
 +): TurnTokenUsage | undefined {
@@ -1328,10 +1283,6 @@ index 0000000000..2278529d0c
 +    ?.turnTokenUsage;
 +}
 +
-+/**
-+ * Memory key: the cache figure belongs to one provider session of one thread, so a
-+ * provider switch (a cold session) never shows the old session's figure.
-+ */
 +export function cacheUsageMemoryKey(input: {
 +  readonly environmentId: string | null;
 +  readonly threadId: string;
@@ -1340,10 +1291,6 @@ index 0000000000..2278529d0c
 +  return `${input.environmentId ?? ""}:${input.threadId}:${input.activeProviderThreadId ?? ""}`;
 +}
 +
-+/**
-+ * Remembers the last known cache usage per thread in memory, so leaving a thread and
-+ * coming back (its snapshot reloaded without a usable figure) keeps the figure.
-+ */
 +export function rememberCacheUsage(
 +  memory: Map<string, TurnTokenUsage>,
 +  threadKey: string,
@@ -1357,10 +1304,10 @@ index 0000000000..2278529d0c
 +}
 diff --git a/apps/mobile/src/state/use-composer-stats.ts b/apps/mobile/src/state/use-composer-stats.ts
 new file mode 100644
-index 0000000000..3cc2cb612f
+index 0000000000..379fbe2ac7
 --- /dev/null
 +++ b/apps/mobile/src/state/use-composer-stats.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,61 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { useMemo } from "react";
 +import { AsyncResult } from "effect/reactivity";
@@ -1382,13 +1329,8 @@ index 0000000000..3cc2cb612f
 +import { useSelectedThreadProjection } from "./use-thread-detail";
 +import { useThreadSelection } from "./use-thread-selection";
 +
-+/** Last known cache usage per thread, for a thread re-entered with a reloaded snapshot. */
 +const lastCacheUsageByThread = new Map<string, TurnTokenUsage>();
 +
-+/**
-+ * The stats line's data for the selected thread, or null while "Stats for nerds"
-+ * is off. Usage limits come from the provider instance the thread runs on.
-+ */
 +export function useComposerStats(input: {
 +  readonly serverConfig: T3ServerConfig | null;
 +  readonly instanceId: string;
@@ -1428,14 +1370,13 @@ index 0000000000..3cc2cb612f
 +  }, [enabled, projection, environmentId, serverConfig, instanceId]);
 +}
 diff --git a/apps/mobile/src/state/use-thread-composer-state.ts b/apps/mobile/src/state/use-thread-composer-state.ts
-index 21ad183f0d..48610355d7 100644
+index b29d9cb3b0..7a3ce3393b 100644
 --- a/apps/mobile/src/state/use-thread-composer-state.ts
 +++ b/apps/mobile/src/state/use-thread-composer-state.ts
-@@ -1013,6 +1013,39 @@ export function useThreadComposerState(input: {
+@@ -1026,6 +1026,38 @@ export function useThreadComposerState(input: {
      return messageId;
    };
  
-+  /** Sends "/compact" the way the slash command does, leaving the user's draft untouched. */
 +  const onCompactContext = () => {
 +    if (
 +      !selectedThreadShell ||
@@ -1471,7 +1412,7 @@ index 21ad183f0d..48610355d7 100644
    const onChangeDraftMessage = (value: string) => {
      if (!selectedThreadShell) {
        return;
-@@ -1087,6 +1120,7 @@ export function useThreadComposerState(input: {
+@@ -1112,6 +1144,7 @@ export function useThreadComposerState(input: {
      onRemoveDraftImage,
      onSendMessage,
      onSendCommand,
@@ -1583,10 +1524,10 @@ index 1cf3eee799..b4e8bb5647 100644
 -}
 +export * from "@t3tools/client-runtime/state/context-window";
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index 294d685c17..be047a86c9 100644
+index 8f071fb1db..494d260eb0 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
-@@ -243,6 +243,10 @@
+@@ -259,6 +259,10 @@
        "types": "./src/state/revisionedQuery.ts",
        "default": "./src/state/revisionedQuery.ts"
      },
@@ -1599,10 +1540,10 @@ index 294d685c17..be047a86c9 100644
        "default": "./src/state/auth.ts"
 diff --git a/packages/client-runtime/src/state/composerStats.test.ts b/packages/client-runtime/src/state/composerStats.test.ts
 new file mode 100644
-index 0000000000..615d9ca5db
+index 0000000000..ef406a4511
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerStats.test.ts
-@@ -0,0 +1,598 @@
+@@ -0,0 +1,597 @@
 +import {
 +  NodeId,
 +  ProviderDriverKind,
@@ -2142,7 +2083,6 @@ index 0000000000..615d9ca5db
 +  });
 +});
 +
-+// The mobile app runs these on Hermes, which has no ES2023 Array.prototype.toSorted.
 +describe("without ES2023 change-by-copy array methods", () => {
 +  const toSorted = Object.getOwnPropertyDescriptor(Array.prototype, "toSorted");
 +  beforeAll(() => {
@@ -2203,10 +2143,10 @@ index 0000000000..615d9ca5db
 +});
 diff --git a/packages/client-runtime/src/state/composerStats.ts b/packages/client-runtime/src/state/composerStats.ts
 new file mode 100644
-index 0000000000..23212d9eb1
+index 0000000000..1331030220
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerStats.ts
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,391 @@
 +import type {
 +  OrchestrationV2ProviderTurn,
 +  OrchestrationV2ThreadProjection,
@@ -2221,10 +2161,6 @@ index 0000000000..23212d9eb1
 +import { mFallback, msg } from "gt-i18n";
 +import type { M } from "gt-i18n";
 +
-+// These run on Hermes in the mobile app, which has no ES2023 `toSorted`: sort the
-+// copies `filter` and `flatMap` already return instead.
-+
-+/** Provider turn ordinals are scoped to a provider thread; children have their own nodes. */
 +export function selectComposerStatsTurns(projection: {
 +  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "activeProviderThreadId">;
 +  readonly nodes: ReadonlyArray<
@@ -2246,7 +2182,6 @@ index 0000000000..23212d9eb1
 +    .sort((a, b) => a.ordinal - b.ordinal);
 +}
 +
-+/** Cache reads are a subset of normalized input (which includes cache writes). */
 +export function deriveTurnCachePercentage(usage: TurnTokenUsage | undefined): number | null {
 +  if (
 +    usage === undefined ||
@@ -2261,17 +2196,12 @@ index 0000000000..23212d9eb1
 +  return (usage.cachedInputTokens / usage.inputTokens) * 100;
 +}
 +
-+/**
-+ * One decimal, truncated: 99.96% reads 99.9%, so 100% means every input token was cached.
-+ * The epsilon keeps exact tenths (99.8) from flooring to the tenth below.
-+ */
 +export function formatCachePercentage(percentage: number): string {
 +  if (percentage >= 100) return "100%";
 +  if (percentage <= 0) return "0%";
 +  return `${(Math.floor(percentage * 10 + 1e-9) / 10).toFixed(1)}%`;
 +}
 +
-+/** Wall time includes tools and waits. It must never be used as generation time for TPS. */
 +export function deriveTurnElapsedMs(
 +  turn: Pick<OrchestrationV2ProviderTurn, "status" | "startedAt" | "completedAt">,
 +  nowMs: number,
@@ -2287,9 +2217,7 @@ index 0000000000..23212d9eb1
 +  return end !== null && Number.isFinite(end) && end >= start ? end - start : null;
 +}
 +
-+/** These are observed completed events, not a lifetime count for a provider. */
 +export function selectRecordedCompactions(
-+  // Structure-only items (no streamed text) carry every field a compaction needs.
 +  items: ReadonlyArray<
 +    | { readonly type: Exclude<OrchestrationV2TurnItem["type"], "compaction"> }
 +    | Extract<OrchestrationV2TurnItem, { type: "compaction" }>
@@ -2321,7 +2249,6 @@ index 0000000000..23212d9eb1
 +        ) ||
 +        item.providerThreadId === null ||
 +        !threads.has(item.providerThreadId) ||
-+        // ACP may report the native event as well as a synthetic /compact completion.
 +        (item.providerTurnId !== null &&
 +          nativeAcpTurns.has(item.providerTurnId) &&
 +          item.nativeItemRef?.strength === "weak" &&
@@ -2335,10 +2262,7 @@ index 0000000000..23212d9eb1
 +    .sort((a, b) => DateTime.toEpochMillis(a.updatedAt) - DateTime.toEpochMillis(b.updatedAt));
 +}
 +
-+function windowShortLabel(
-+  window: ServerProviderUsageWindow,
-+  resolve: M = mFallback,
-+): string {
++function windowShortLabel(window: ServerProviderUsageWindow, resolve: M = mFallback): string {
 +  const mins = window.windowDurationMins;
 +  if (mins !== undefined && mins > 0) {
 +    if (mins % 10_080 === 0) {
@@ -2355,11 +2279,6 @@ index 0000000000..23212d9eb1
 +      : window.label;
 +}
 +
-+/**
-+ * The account-wide session and weekly windows for the inline stats line, in
-+ * that order. Model-scoped weeklies stay in the popover; providers list the
-+ * account-wide window of each kind first.
-+ */
 +export function selectComposerLimitWindows(
 +  limits: ServerProviderUsageLimits | undefined,
 +  resolve: M = mFallback,
@@ -2373,7 +2292,6 @@ index 0000000000..23212d9eb1
 +
 +export const COMPOSER_STATS_CLOCK_MS = 30_000;
 +
-+/** Age of the newest valid fetch among the displayed windows. */
 +export function composerLimitsFreshness(
 +  checkedAts: ReadonlyArray<string | undefined>,
 +  nowMs: number,
@@ -2384,7 +2302,6 @@ index 0000000000..23212d9eb1
 +} {
 +  const times = checkedAts.flatMap((checkedAt) => {
 +    const time = checkedAt === undefined ? NaN : Date.parse(checkedAt);
-+    // The render clock can trail a newly received fetch by one interval.
 +    return Number.isFinite(time) && time <= nowMs + COMPOSER_STATS_CLOCK_MS
 +      ? [{ time, checkedAt }]
 +      : [];
@@ -2415,7 +2332,6 @@ index 0000000000..23212d9eb1
 +  return source === "account" ? "account" : source === "turn" ? "turn" : "CLI estimate";
 +}
 +
-+/** Quota left, as on the desktop's usage bars (`remainingPercent`). */
 +export function composerLimitDisplay(
 +  window: ServerProviderUsageWindow,
 +  fallbackCheckedAt: string | undefined,
@@ -2458,7 +2374,6 @@ index 0000000000..23212d9eb1
 +  };
 +}
 +
-+/** A configured limit is a launch setting, not proof of the running query's limit. */
 +export function deriveContextCompaction(
 +  context: Pick<
 +    ContextWindowSnapshot,
@@ -2515,10 +2430,7 @@ index 0000000000..23212d9eb1
 +  return usedPercent >= 90 ? "critical" : usedPercent >= 75 ? "warning" : "normal";
 +}
 +
-+export function formatStatCount(
-+  value: number | undefined,
-+  resolve: M = mFallback,
-+): string {
++export function formatStatCount(value: number | undefined, resolve: M = mFallback): string {
 +  return value === undefined ? resolve(msg("Not reported")) : value.toLocaleString("en-US");
 +}
 +
@@ -2578,7 +2490,6 @@ index 0000000000..23212d9eb1
 +  readonly configuredClaudeThreshold: unknown;
 +}
 +
-+/** Everything the stats line needs from one thread projection, shared by web and mobile. */
 +export function deriveComposerStats(
 +  projection:
 +    | (Parameters<typeof selectComposerStatsTurns>[0] &
@@ -2652,17 +2563,15 @@ index 0000000000..e4fa6a8771
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/contextWindow.ts b/packages/client-runtime/src/state/contextWindow.ts
-index dff3293a96..d8083fd0eb 100644
+index dff3293a96..db96b3c10a 100644
 --- a/packages/client-runtime/src/state/contextWindow.ts
 +++ b/packages/client-runtime/src/state/contextWindow.ts
-@@ -149,7 +149,15 @@ export function deriveLatestContextWindowSnapshot(
+@@ -149,7 +149,13 @@ export function deriveLatestContextWindowSnapshot(
      );
      // Usage reported before the compaction describes the context it just discarded; usage at
      // the same instant is the provider's own post-compaction report.
 -    if (usageUpdatedAt === null || Date.parse(compactedAt) > Date.parse(usageUpdatedAt)) {
 +    if (usageUpdatedAt === null) {
-+      // Without any usage report the compaction alone says nothing about the total processed
-+      // or whether the provider compacts by itself (a typed /compact looks the same).
 +      const snapshot = compactionSnapshot(latestCompletedCompaction, null, compactedAt);
 +      return snapshot === null
 +        ? null
@@ -2672,7 +2581,7 @@ index dff3293a96..d8083fd0eb 100644
        return compactionSnapshot(
          latestCompletedCompaction,
          liveUsage?.maxTokens ?? asFiniteNumber(providerThread?.contextUsage?.maxTokens),
-@@ -184,8 +192,11 @@ export function deriveLatestContextWindowSnapshot(
+@@ -184,8 +190,11 @@ export function deriveLatestContextWindowSnapshot(
        lastReasoningOutputTokens: null,
        toolUses: null,
        durationMs: null,
@@ -2686,7 +2595,7 @@ index dff3293a96..d8083fd0eb 100644
        categories: liveUsage.categories ?? null,
        cost: null,
        updatedAt: liveUsage.updatedAt,
-@@ -227,19 +238,6 @@ export function deriveLatestContextWindowSnapshot(
+@@ -227,19 +236,6 @@ export function deriveLatestContextWindowSnapshot(
        updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
      };
    }
@@ -2706,7 +2615,7 @@ index dff3293a96..d8083fd0eb 100644
    return null;
  }
  
-@@ -369,3 +367,19 @@ export function compactBeforeSendTokens(input: {
+@@ -369,3 +365,19 @@ export function compactBeforeSendTokens(input: {
      ? contextWindow.usedTokens
      : null;
  }
