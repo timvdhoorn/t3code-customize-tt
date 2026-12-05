@@ -8,26 +8,26 @@ Subject: [PATCH 06/18] feat(web): label child agents as agent or subagent
  apps/web/src/components/ChatView.tsx          |   8 +
  .../components/chat/BackgroundWorkDetails.tsx |   6 +-
  .../chat/MessagesTimeline.browser.test.tsx    |  26 +-
- .../src/components/chat/MessagesTimeline.tsx  |   7 +-
- .../chat/SubagentTooltipContent.tsx           |  29 ++-
+ .../src/components/chat/MessagesTimeline.tsx  |   6 +-
+ .../chat/SubagentTooltipContent.tsx           |  28 +-
  .../components/chat/ThreadActivityBanners.tsx |   8 +-
- ...RelationshipsControl.kind.browser.test.tsx | 242 ++++++++++++++++++
- .../chat/ThreadRelationshipsControl.logic.ts  |  54 ++++
+ ...RelationshipsControl.kind.browser.test.tsx | 240 ++++++++++++++++++
+ .../chat/ThreadRelationshipsControl.logic.ts  |  48 ++++
  .../chat/ThreadRelationshipsControl.tsx       |  53 ++--
  .../components/chat/TimelineV2EventRow.tsx    |  16 +-
- .../chat/V2LifecycleRow.kind.test.tsx         | 100 ++++++++
+ .../chat/V2LifecycleRow.kind.test.tsx         |  96 +++++++
  .../src/components/chat/V2LifecycleRow.tsx    |  32 ++-
  .../src/state/subagentDisplay.kind.test.ts    |  57 +++++
- .../src/state/subagentDisplay.kind.ts         |  63 +++++
+ .../src/state/subagentDisplay.kind.ts         |  54 ++++
  .../src/state/subagentDisplay.ts              |  36 +--
  .../src/state/threadExecution.kind.test.ts    |  95 +++++++
- .../src/state/threadExecution.ts              | 115 +++++----
+ .../src/state/threadExecution.ts              | 113 +++++----
  .../src/state/threadShell.kind.test.ts        |  23 ++
  .../src/state/threadShell.test.ts             |   2 +-
- .../client-runtime/src/state/threadShell.ts   |  95 ++++---
+ .../client-runtime/src/state/threadShell.ts   |  94 ++++---
  packages/contracts/src/orchestrationV2.ts     |   1 +
  .../orchestrationV2PendingBackgroundWork.ts   |   2 +
- 23 files changed, 932 insertions(+), 146 deletions(-)
+ 23 files changed, 906 insertions(+), 146 deletions(-)
  create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.logic.ts
  create mode 100644 apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx
@@ -140,19 +140,18 @@ index 30b50b3f99..058810ad4c 100644
 +  });
 +});
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
-index 18651e4a81..a1f77133e1 100644
+index 18651e4a81..726c29e132 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
-@@ -308,6 +308,8 @@ interface MessagesTimelineProps {
+@@ -308,6 +308,7 @@ interface MessagesTimelineProps {
      /** What this thread is to it, when not its subagent or side chat: `Step of`, say. */
      readonly relation?: { readonly label: string; readonly actionLabel: string };
      readonly open?: () => void;
-+    /** "agent of" for a T3 delegate_task worker, "subagent of" for a provider-native one. */
 +    readonly label?: string;
    } | null;
    workflowOpening?: WorkflowOpening | null;
    onForkFromRun?: (input: {
-@@ -1191,9 +1193,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -1191,9 +1192,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
                  ? gt({
                      context: "divider label; the parent thread title follows as a link",
                    })`Context from`
@@ -166,7 +165,7 @@ index 18651e4a81..a1f77133e1 100644
              detail={
                parentThreadLink.environmentLabel === undefined
 diff --git a/apps/web/src/components/chat/SubagentTooltipContent.tsx b/apps/web/src/components/chat/SubagentTooltipContent.tsx
-index 238e261f3c..19e7b01004 100644
+index 238e261f3c..e685fee9ff 100644
 --- a/apps/web/src/components/chat/SubagentTooltipContent.tsx
 +++ b/apps/web/src/components/chat/SubagentTooltipContent.tsx
 @@ -10,9 +10,15 @@ import type {
@@ -195,7 +194,7 @@ index 238e261f3c..19e7b01004 100644
    const childSelection =
      props.modelSelection ??
      (props.origin === "app_owned" ? props.childThread?.modelSelection : undefined);
-@@ -79,10 +86,15 @@ export function SubagentTooltipContent(props: {
+@@ -79,10 +86,14 @@ export function SubagentTooltipContent(props: {
      childModel === modelSlug && childSelection?.instanceId === props.providerInstanceId
        ? childSelection
        : undefined;
@@ -203,7 +202,6 @@ index 238e261f3c..19e7b01004 100644
 -    matchingSelection,
 -    providerModel?.capabilities?.optionDescriptors,
 -  );
-+  // The model's default effort when the agent set none, as in the worker popover.
 +  const effort = providerModel?.capabilities
 +    ? getProviderOptionCurrentLabel(
 +        getProviderOptionDescriptors({
@@ -215,7 +213,7 @@ index 238e261f3c..19e7b01004 100644
    const speed = provider
      ? providerModel?.capabilities?.optionDescriptors
          ?.map((descriptor) => {
-@@ -194,6 +206,11 @@ export function SubagentTooltipContent(props: {
+@@ -194,6 +205,11 @@ export function SubagentTooltipContent(props: {
                          : props.status === "interrupted"
                            ? gt({ context: "subagent status" })`interrupted`
                            : (props.status as string).replaceAll("_", " ")}
@@ -249,10 +247,10 @@ index 0580eaaeec..6d5c8e0376 100644
              </T>
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx
 new file mode 100644
-index 0000000000..f10e38a3b6
+index 0000000000..bae3977c94
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,240 @@
 +import { cloneElement, type ReactElement, type ReactNode } from "react";
 +import {
 +  EnvironmentId,
@@ -308,7 +306,6 @@ index 0000000000..f10e38a3b6
 +      state.showTooltips ? <span>{children}</span> : null) as never,
 +  };
 +});
-+// Upstream's shared tooltip needs its provider; this stands in for it like the mock above.
 +vi.mock(import("../ui/shared-tooltip"), async () => {
 +  const { cloneElement, Fragment } = await import("react");
 +  return {
@@ -346,7 +343,6 @@ index 0000000000..f10e38a3b6
 +  completedAt: null,
 +  updatedAt: DateTime.makeUnsafe("2026-10-16T12:00:00Z"),
 +});
-+// Joins the rendered text nodes with spaces, as a reader moving through the rows hears them.
 +function text(container: HTMLElement) {
 +  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
 +  const parts: string[] = [];
@@ -497,10 +493,10 @@ index 0000000000..f10e38a3b6
 +});
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.logic.ts b/apps/web/src/components/chat/ThreadRelationshipsControl.logic.ts
 new file mode 100644
-index 0000000000..9193419ebd
+index 0000000000..c6bb0e71d0
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.logic.ts
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,48 @@
 +import type { ThreadRelationshipEdge } from "@t3tools/client-runtime/state/thread-relationships";
 +import {
 +  subagentFallbackTitle,
@@ -515,11 +511,6 @@ index 0000000000..9193419ebd
 +  type ThreadId,
 +} from "@t3tools/contracts";
 +
-+/**
-+ * Names a related thread from the current thread's side. A child names its kind: "agent" for
-+ * a T3 delegate_task worker, "subagent" for a provider-native one, taken from the projected
-+ * subagent and else from how the child thread was created.
-+ */
 +export interface RelationshipChild {
 +  readonly origin?: OrchestrationV2Subagent["origin"] | undefined;
 +  readonly thread?:
@@ -528,7 +519,6 @@ index 0000000000..9193419ebd
 +    | undefined;
 +}
 +
-+/** The child's kind, from the projected subagent and else from how its thread was created. */
 +export function childAgentKind(child: RelationshipChild | undefined): "agent" | "subagent" {
 +  const origin =
 +    child?.origin ??
@@ -556,7 +546,7 @@ index 0000000000..9193419ebd
 +    : resolve(msg("Parent thread"));
 +}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index edaf0546cd..a015c12c9c 100644
+index 8878e31f73..e70f21dd3e 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -1,6 +1,7 @@
@@ -600,7 +590,7 @@ index edaf0546cd..a015c12c9c 100644
    }
    return edge.sourceThreadId === currentThreadId
      ? resolve(msg("Open fork in this chat"))
-@@ -922,7 +929,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -920,7 +927,7 @@ export function ThreadRelationshipsPanel(props: {
  
    const stopSubagent = async (
      childThreadId: ThreadId,
@@ -609,7 +599,7 @@ index edaf0546cd..a015c12c9c 100644
    ) => {
      if (stoppingId !== null) return;
      setStoppingId(childThreadId);
-@@ -932,7 +939,11 @@ export function ThreadRelationshipsPanel(props: {
+@@ -930,7 +937,11 @@ export function ThreadRelationshipsPanel(props: {
      });
      setStoppingId(null);
      if (result._tag === "Failure") {
@@ -622,7 +612,7 @@ index edaf0546cd..a015c12c9c 100644
      }
    };
  
-@@ -982,6 +993,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -980,6 +991,7 @@ export function ThreadRelationshipsPanel(props: {
      const workflowGroup =
        projectedAgent === undefined ? undefined : workflowGroupsById.get(projectedAgent.id);
      const agent = workflowGroup ? projectedAgent : currentSubagent(projectedAgent, childThread);
@@ -630,7 +620,7 @@ index edaf0546cd..a015c12c9c 100644
      const failed = rowStatus === "failed" || rowStatus === "error";
      const canStop =
        agent &&
-@@ -1027,7 +1039,13 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1023,7 +1035,13 @@ export function ThreadRelationshipsPanel(props: {
          : "";
      const project = projects.find((project) => project.id === childThread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
@@ -645,7 +635,7 @@ index edaf0546cd..a015c12c9c 100644
      const openProps =
        isSideChat || (isSubagent && !isParent)
          ? trigger((intent) => openSideThreadRow(threadId, intent))
-@@ -1064,10 +1082,15 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1060,10 +1078,15 @@ export function ThreadRelationshipsPanel(props: {
            fallbackIcon={RelationshipIcon}
            status={rowStatus}
          />
@@ -663,7 +653,7 @@ index edaf0546cd..a015c12c9c 100644
          </span>
          {agent ? null : (
            <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-@@ -1211,16 +1234,16 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1206,16 +1229,16 @@ export function ThreadRelationshipsPanel(props: {
                      variant="ghost"
                      part="icon"
                      tone="destructive"
@@ -738,16 +728,15 @@ index 3679f553be..2b65918ccc 100644
      m,
 diff --git a/apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx b/apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx
 new file mode 100644
-index 0000000000..c426c2c9ec
+index 0000000000..441d4c0df6
 --- /dev/null
 +++ b/apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,96 @@
 +import { type ReactNode } from "react";
 +import { renderToStaticMarkup } from "react-dom/server";
 +import { EnvironmentId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 +import { describe, expect, it, vi } from "vite-plus/test";
 +
-+// Partial mocks: upstream adds hooks to these modules between nightlies.
 +vi.mock("@effect/atom-react", async (importOriginal) => ({
 +  ...(await importOriginal<typeof import("@effect/atom-react")>()),
 +  useAtomValue: (_atom: unknown, select?: (value: undefined) => unknown) =>
@@ -765,7 +754,6 @@ index 0000000000..c426c2c9ec
 +  useEnvironment: () => null,
 +  useEnvironmentIdentities: () => [],
 +}));
-+// The linked-environment opener reads live queries; these cards are local threads.
 +vi.mock("../../state/linkedThreadView", () => ({
 +  useLinkedThreadOpener: () => null,
 +}));
@@ -778,8 +766,6 @@ index 0000000000..c426c2c9ec
 +import { GTProvider, initializeGT } from "gt-react";
 +import { V2LifecycleRow } from "./V2LifecycleRow";
 +
-+// The app initializes GT at startup; components using its hooks need the same here.
-+// The server entry (this Node test) takes initializeGT rather than the SPA variant.
 +initializeGT({ defaultLocale: "en", locales: ["en"] });
 +
 +const subagentItem = (
@@ -1013,22 +999,16 @@ index 0000000000..ddc152c586
 +});
 diff --git a/packages/client-runtime/src/state/subagentDisplay.kind.ts b/packages/client-runtime/src/state/subagentDisplay.kind.ts
 new file mode 100644
-index 0000000000..0657b4abde
+index 0000000000..46376e574e
 --- /dev/null
 +++ b/packages/client-runtime/src/state/subagentDisplay.kind.ts
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,54 @@
 +import type { OrchestrationV2Subagent } from "@t3tools/contracts";
 +import { mFallback, msg, part, plural } from "gt-i18n";
 +import type { M } from "gt-i18n";
 +
-+// The "agent" or "subagent" wording of a child agent, which subagentDisplay.ts re-exports.
-+
 +export type SubagentOrigin = OrchestrationV2Subagent["origin"] | undefined;
 +
-+/**
-+ * A T3 `delegate_task` worker (`app_owned`) runs its own provider session in its own thread;
-+ * a provider-native subagent runs inside the parent's provider process.
-+ */
 +export function subagentKindLabel(
 +  origin: OrchestrationV2Subagent["origin"] | undefined,
 +): "agent" | "subagent" | null {
@@ -1037,17 +1017,14 @@ index 0000000000..0657b4abde
 +  return null;
 +}
 +
-+/** The kind as a title for a child agent that has none; an unknown origin reads "subagent". */
 +export function subagentFallbackTitle(origin: SubagentOrigin): "agent" | "subagent" {
 +  return origin === "app_owned" ? "agent" : "subagent";
 +}
 +
-+/** A kind from `subagentKindLabel` or `subagentFallbackTitle` as display text. */
 +export function subagentKindText(kind: "agent" | "subagent", resolve: M = mFallback): string {
 +  return kind === "agent" ? resolve(msg("agent")) : resolve(msg("subagent"));
 +}
 +
-+/** "1 agent", "2 subagents", "1 agent and 2 subagents"; an unknown origin counts as a subagent. */
 +export function childAgentCountLabel(
 +  origins: ReadonlyArray<SubagentOrigin>,
 +  resolve: M = mFallback,
@@ -1241,7 +1218,7 @@ index 0000000000..73698e6885
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadExecution.ts b/packages/client-runtime/src/state/threadExecution.ts
-index e3a1738b15..51922072f8 100644
+index e3a1738b15..0b6e7b56cf 100644
 --- a/packages/client-runtime/src/state/threadExecution.ts
 +++ b/packages/client-runtime/src/state/threadExecution.ts
 @@ -692,16 +692,31 @@ export function threadRuntimeHasInterruptibleRun(
@@ -1333,11 +1310,10 @@ index e3a1738b15..51922072f8 100644
    },
  };
  
-@@ -799,10 +822,19 @@ export function presentRunStop(
+@@ -799,10 +822,17 @@ export function presentRunStop(
    };
  }
  
-+/** A T3 `delegate_task` worker reads "agent", a provider-native subagent "subagent". */
 +function backgroundWorkNoun(task: OrchestrationV2PendingBackgroundTask): BackgroundWorkNoun {
 +  return BACKGROUND_WORK_KINDS[
 +    task.kind === "subagent" && task.origin === "app_owned" ? "agent" : task.kind
@@ -1348,12 +1324,11 @@ index e3a1738b15..51922072f8 100644
    readonly taskId: string;
    readonly kind: BackgroundWorkKind;
    readonly label: string;
-+  /** The item's noun, such as "agent" or "subagent", for an accessible "Open agent <label>". */
 +  readonly noun: string;
    readonly childThreadId: ThreadId | undefined;
  }
  
-@@ -843,8 +875,9 @@ export function presentPendingBackgroundWork(
+@@ -843,8 +873,9 @@ export function presentPendingBackgroundWork(
  ): PendingBackgroundWorkPresentation | null {
    if (tasks.length === 0) return null;
    const waiting = backgroundWorkHoldsCompletion(tasks);
@@ -1365,7 +1340,7 @@ index e3a1738b15..51922072f8 100644
        const description = task.description?.trim();
        const label =
          description === undefined
-@@ -854,36 +887,35 @@ export function presentPendingBackgroundWork(
+@@ -854,36 +885,35 @@ export function presentPendingBackgroundWork(
              : task.kind === "command" || task.kind === "monitor"
                ? commandDisplayText(description)
                : description;
@@ -1421,7 +1396,7 @@ index e3a1738b15..51922072f8 100644
      resolve,
    );
    return {
-@@ -893,21 +925,6 @@ export function presentPendingBackgroundWork(
+@@ -893,21 +923,6 @@ export function presentPendingBackgroundWork(
    };
  }
  
@@ -1486,7 +1461,7 @@ index 493137301c..e77c105434 100644
      registry.set(snapshotAtom(environmentId), {
        ...v2ShellSnapshot,
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index 421e338743..dd752d23e2 100644
+index 421e338743..3b58db004f 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
 @@ -21,6 +21,7 @@ import { delegatedChildIsWorking, presentThreadShell, threadRuntimeIsActive } fr
@@ -1532,7 +1507,7 @@ index 421e338743..dd752d23e2 100644
      return resolve(
        msg`${select(
          { kind },
-@@ -250,51 +266,60 @@ export function childThreadInputsTitle(
+@@ -250,51 +266,59 @@ export function childThreadInputsTitle(
            sideChat: part`${select(
              { need },
              {
@@ -1556,7 +1531,6 @@ index 421e338743..dd752d23e2 100644
 +      )}`,
 +    );
 +  }
-+  // A T3 delegate_task worker is an agent, a provider-native child a subagent.
 +  const origins = children.map((child) =>
 +    child.delegatedByThreadId === undefined ? "provider_native" : "app_owned",
 +  );
@@ -1625,10 +1599,10 @@ index 421e338743..dd752d23e2 100644
      )}`,
    );
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 7d43a2e863..ccb95d42fc 100644
+index 54c36b9e7b..8cf8b12f4e 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
-@@ -1291,6 +1291,7 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
+@@ -1285,6 +1285,7 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
        /** The owning provider thread's instance, populated in derived pending work. */
        providerInstanceId: Schema.optional(ProviderInstanceId),
        childThreadId: Schema.optional(ThreadId),

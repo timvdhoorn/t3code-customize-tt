@@ -14,7 +14,9 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 ## In progress
 - Port to nightly 5748 (`chore/port-5748`): upstream moved the thread list rules to
   `threadList.ts`, so `patches-tt/0002` and `patches-ios/0004` changed code; Tim reviews and merges, then `fleet`.
-- Simplifying the own patches without changing behaviour (four audits done); follows the 5748 port as its own PR.
+- Simplified own patches (`chore/simplify-patches`, stacked on the 5748 port): no own comments,
+  window glass styles in `windowGlass.css`, the iOS roster leaves tag-hidden threads out; Tim checks
+  the glass on the MacBook Pro after the build.
 
 ## Open
 - Topic folders in the sidebar (Tim, 2026-12-04: wait for upstream's sidebar

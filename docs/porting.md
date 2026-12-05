@@ -63,6 +63,9 @@ push or build.
   stay as strong as before and no step is skipped. Only a test that also fails without any patch
   goes in `known-upstream-failures.json` (file, full name `describe > test`, upstream PR or issue,
   date added), after you ran it on the plain nightly; never to hide a failure a patch causes.
+- An own patch adds no comments: only lint and formatter directives, each with its reason on the
+  same line (`-- reason`). `patches-tt/0017` keeps the comments of the upstream PR it copies. Styles
+  go in the patch's own stylesheet, not appended to an upstream one.
 - A patch never reformats an upstream line it does not change: no rewrapping, quote, comma or
   parenthesis changes. Upstream formats with `vp fmt` (about 100 columns, config in `vite.config.ts`);
   a statement the patch does edit follows that formatter, not 80 columns. Every rewrapped upstream

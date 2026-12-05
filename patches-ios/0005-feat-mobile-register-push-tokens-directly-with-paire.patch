@@ -7,28 +7,28 @@ Subject: [PATCH 05/11] feat(mobile): register push tokens directly with paired
 Custom-identity iOS builds register their APNs device token, Live Activity token and notification preferences with every paired T3 server instead of T3's relay, whose APNs key cannot push to another bundle id. The official build keeps the relay path.
 ---
  apps/mobile/app.config.test.ts                |   2 +
- apps/mobile/app.config.ts                     |   4 +
- apps/mobile/src/connection/direct-push.ts     |  95 +++++++++
+ apps/mobile/app.config.ts                     |   1 +
+ apps/mobile/src/connection/direct-push.ts     |  86 +++++++++
  apps/mobile/src/connection/runtime.ts         |  11 +-
- .../features/agent-awareness/capabilities.ts  |   6 +
+ .../features/agent-awareness/capabilities.ts  |   4 +
  .../directPushSnapshot.test.ts                |  56 ++++++
- .../agent-awareness/directPushSnapshot.ts     |  36 ++++
- .../remoteRegistration.test.ts                |  82 ++++++++
- .../agent-awareness/remoteRegistration.ts     | 120 ++++++++++-
- ...ctPushSettingsNotificationsRouteScreen.tsx | 186 ++++++++++++++++++
+ .../agent-awareness/directPushSnapshot.ts     |  31 +++
+ .../remoteRegistration.test.ts                |  81 ++++++++
+ .../agent-awareness/remoteRegistration.ts     | 106 +++++++++-
+ ...ctPushSettingsNotificationsRouteScreen.tsx | 181 ++++++++++++++++++
  .../SettingsNotificationsRouteScreen.tsx      |   6 +-
  .../features/settings/SettingsRouteScreen.tsx |  22 ++-
- 12 files changed, 609 insertions(+), 17 deletions(-)
+ 12 files changed, 570 insertions(+), 17 deletions(-)
  create mode 100644 apps/mobile/src/connection/direct-push.ts
  create mode 100644 apps/mobile/src/features/agent-awareness/directPushSnapshot.test.ts
  create mode 100644 apps/mobile/src/features/agent-awareness/directPushSnapshot.ts
  create mode 100644 apps/mobile/src/features/settings/DirectPushSettingsNotificationsRouteScreen.tsx
 
 diff --git a/apps/mobile/app.config.test.ts b/apps/mobile/app.config.test.ts
-index 7662434a48..5c5f940522 100644
+index cb888de94e..f557ec0198 100644
 --- a/apps/mobile/app.config.test.ts
 +++ b/apps/mobile/app.config.test.ts
-@@ -78,6 +78,7 @@ describe("app config iOS identity", () => {
+@@ -77,6 +77,7 @@ describe("app config iOS identity", () => {
        `applinks:${new URL(DEFAULT_HOSTED_APP_URL).host}`,
      ]);
      expect(pluginOptions(config, "@clerk/expo")?.appleSignIn).toBe(true);
@@ -36,7 +36,7 @@ index 7662434a48..5c5f940522 100644
    });
  
    it("signs a custom identity with its own team and drops T3 Tools-bound features", async () => {
-@@ -100,6 +101,7 @@ describe("app config iOS identity", () => {
+@@ -99,6 +100,7 @@ describe("app config iOS identity", () => {
      expect(pluginOptions(config, "expo-widgets")?.bundleIdentifier).toBe(
        "nl.example.t3code.widgets",
      );
@@ -45,26 +45,23 @@ index 7662434a48..5c5f940522 100644
  
    it("requires a valid team ID with a custom bundle identifier", async () => {
 diff --git a/apps/mobile/app.config.ts b/apps/mobile/app.config.ts
-index 2112ad0cfc..3f03024c90 100644
+index 19ca3d9b29..634dcb16c5 100644
 --- a/apps/mobile/app.config.ts
 +++ b/apps/mobile/app.config.ts
-@@ -530,6 +530,10 @@ const config: ExpoConfig = {
+@@ -522,6 +522,7 @@ const config: ExpoConfig = {
    extra: {
      appVariant: APP_VARIANT,
      iosPersonalTeamBuild: isIosPersonalTeamBuild,
-+    // T3's relay pushes with T3's own APNs key, which APNs rejects for another
-+    // bundle id. A custom identity registers with the paired servers instead,
-+    // which push with the owner's key.
 +    directServerPush: isIosCustomIdentityBuild,
      relay: {
        url: repoEnv.T3CODE_RELAY_URL ?? null,
      },
 diff --git a/apps/mobile/src/connection/direct-push.ts b/apps/mobile/src/connection/direct-push.ts
 new file mode 100644
-index 0000000000..43c1a89425
+index 0000000000..535b2a9afe
 --- /dev/null
 +++ b/apps/mobile/src/connection/direct-push.ts
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,86 @@
 +import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 +import { request } from "@t3tools/client-runtime/rpc";
 +import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
@@ -78,17 +75,10 @@ index 0000000000..43c1a89425
 +import { mergeAgentActivitySnapshots } from "../features/agent-awareness/directPushSnapshot";
 +
 +const REQUEST_TIMEOUT = "15 seconds";
-+/**
-+ * Registers this phone's push and Live Activity tokens with every paired
-+ * server, for builds whose bundle id T3's relay cannot push to. Inert in the
-+ * official build.
-+ */
 +export const layerRegistrar = Layer.effectDiscard(
 +  Effect.gen(function* () {
 +    if (!usesDirectServerPush()) return;
 +    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-+    // Loaded lazily: remoteRegistration reaches state/server, which imports
-+    // connection/runtime, which imports this module.
 +    const { refreshAgentAwarenessDirectRegistration, setAgentAwarenessDirectTransport } =
 +      yield* Effect.promise(() => import("../features/agent-awareness/remoteRegistration"));
 +
@@ -132,8 +122,6 @@ index 0000000000..43c1a89425
 +      () => Effect.sync(() => setAgentAwarenessDirectTransport(null)),
 +    );
 +
-+    // Register again whenever a server becomes reachable, so a server that was
-+    // offline at launch or paired later learns this phone too.
 +    yield* SubscriptionRef.changes(registry.entries).pipe(
 +      Stream.map((entries) => [...entries.keys()].sort().join("\n")),
 +      Stream.changes,
@@ -197,16 +185,14 @@ index 57b02cf030..c9721bbc83 100644
  export const connectionAtomRuntime: Atom.AtomRuntime<
    Layer.Success<ConnectionLayerSource>,
 diff --git a/apps/mobile/src/features/agent-awareness/capabilities.ts b/apps/mobile/src/features/agent-awareness/capabilities.ts
-index e439c89741..f847cd0eb9 100644
+index e439c89741..f381774045 100644
 --- a/apps/mobile/src/features/agent-awareness/capabilities.ts
 +++ b/apps/mobile/src/features/agent-awareness/capabilities.ts
-@@ -7,3 +7,9 @@ export function supportsAgentAwarenessPush() {
+@@ -7,3 +7,7 @@ export function supportsAgentAwarenessPush() {
      ? supportsAndroidAgentNotifications()
      : Platform.OS === "ios" && Constants.expoConfig?.extra?.iosPersonalTeamBuild !== true;
  }
 +
-+// Custom-identity builds register push tokens with the paired servers, which
-+// send to APNs themselves, instead of with T3's relay.
 +export function usesDirectServerPush() {
 +  return Platform.OS === "ios" && Constants.expoConfig?.extra?.directServerPush === true;
 +}
@@ -274,10 +260,10 @@ index 0000000000..0694b38e3b
 +});
 diff --git a/apps/mobile/src/features/agent-awareness/directPushSnapshot.ts b/apps/mobile/src/features/agent-awareness/directPushSnapshot.ts
 new file mode 100644
-index 0000000000..396f51a24c
+index 0000000000..810cecd623
 --- /dev/null
 +++ b/apps/mobile/src/features/agent-awareness/directPushSnapshot.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,31 @@
 +import type {
 +  RelayAgentActivityAggregateState,
 +  RelayAgentActivitySnapshotResponse,
@@ -285,11 +271,6 @@ index 0000000000..396f51a24c
 +
 +const MAX_AGGREGATE_ROWS = 5;
 +
-+/**
-+ * Merges the Live Activity snapshots of several servers into the one card
-+ * the phone shows. Each server pushes only its own threads, so this is only
-+ * the seed until the first push replaces it.
-+ */
 +export function mergeAgentActivitySnapshots(
 +  snapshots: ReadonlyArray<RelayAgentActivitySnapshotResponse | null>,
 +): RelayAgentActivitySnapshotResponse | null {
@@ -315,7 +296,7 @@ index 0000000000..396f51a24c
 +  return { aggregate };
 +}
 diff --git a/apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts b/apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
-index 727583dfae..16646f4c0a 100644
+index 727583dfae..379bc20266 100644
 --- a/apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
 +++ b/apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
 @@ -40,9 +40,11 @@ import {
@@ -330,7 +311,7 @@ index 727583dfae..16646f4c0a 100644
    setAgentAwarenessRelayTokenProvider,
    subscribeAgentAwarenessRegistrationStatus,
    updateAgentAwarenessRegistrationPreferences,
-@@ -1278,4 +1280,84 @@ describe("makeRelayDeviceRegistrationRequest", () => {
+@@ -1278,4 +1280,83 @@ describe("makeRelayDeviceRegistrationRequest", () => {
        }),
      );
    });
@@ -350,7 +331,6 @@ index 727583dfae..16646f4c0a 100644
 +      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
 +      const transport = directTransport();
 +      setAgentAwarenessDirectTransport(transport);
-+      // A Clerk session in the same app must not move registration to the relay.
 +      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
 +
 +      return Effect.gen(function* () {
@@ -416,7 +396,7 @@ index 727583dfae..16646f4c0a 100644
 +  });
  });
 diff --git a/apps/mobile/src/features/agent-awareness/remoteRegistration.ts b/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
-index 99d7e811aa..63750da421 100644
+index 99d7e811aa..352b724369 100644
 --- a/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
 +++ b/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
 @@ -67,6 +67,9 @@ const AgentAwarenessOperation = Schema.Literals([
@@ -437,17 +417,12 @@ index 99d7e811aa..63750da421 100644
  let relayTokenProvider: (() => Promise<string | null>) | null = null;
  let relayTokenProviderIdentity: string | null = null;
  let deviceRegistrationGeneration = 0;
-@@ -187,6 +191,64 @@ function canRegisterPushNotifications(): boolean {
+@@ -187,6 +191,51 @@ function canRegisterPushNotifications(): boolean {
    return Platform.OS === "ios" || Platform.OS === "android";
  }
  
-+// Registration with the paired servers instead of T3's relay, for builds whose
-+// bundle id T3's APNs key cannot push to. Each call fans out to every paired
-+// server; the server pushes for its own threads with the owner's APNs key.
 +export interface AgentAwarenessDirectTransport {
-+  /** Resolves to the number of servers that accepted the registration. */
 +  readonly registerDevice: (body: RelayDeviceRegistrationRequest) => Promise<number>;
-+  /** Resolves to whether any server accepted the activity token. */
 +  readonly registerLiveActivity: (body: RelayLiveActivityRegistrationRequest) => Promise<boolean>;
 +  readonly readSnapshot: () => Promise<RelayAgentActivitySnapshotResponse | null>;
 +}
@@ -479,20 +454,12 @@ index 99d7e811aa..63750da421 100644
 +  refreshAgentAwarenessDirectRegistration();
 +}
 +
-+// A server connected or the set of paired servers changed: register this
-+// device and its activity token again so every server knows them.
 +export function refreshAgentAwarenessDirectRegistration(): void {
 +  if (!directTransport) return;
 +  ensurePushTokenListener();
 +  ensureAppStateListener();
 +  registeredActivityPushTokens.clear();
-+  enqueueDeviceRegistration(
-+    {},
-+    "direct device registration failed",
-+    // A server that just connected must not be coalesced into a request that
-+    // fanned out before it was there.
-+    { afterActive: true },
-+  );
++  enqueueDeviceRegistration({}, "direct device registration failed", { afterActive: true });
 +  runRegistrationInBackground(
 +    refreshActiveLiveActivityRemoteRegistration(),
 +    "direct live activity registration failed",
@@ -502,7 +469,7 @@ index 99d7e811aa..63750da421 100644
  function shouldRegisterAgentAwarenessDeviceForProvider(
    previousIdentity: string | null,
    identity: string | undefined,
-@@ -198,6 +260,7 @@ export function setAgentAwarenessRelayTokenProvider(
+@@ -198,6 +247,7 @@ export function setAgentAwarenessRelayTokenProvider(
    provider: (() => Promise<string | null>) | null,
    identity?: string,
  ): void {
@@ -510,7 +477,7 @@ index 99d7e811aa..63750da421 100644
    const isExistingIdentity =
      provider !== null &&
      !shouldRegisterAgentAwarenessDeviceForProvider(relayTokenProviderIdentity, identity);
-@@ -253,6 +316,7 @@ export function setAgentAwarenessRelayTokenProvider(
+@@ -253,6 +303,7 @@ export function setAgentAwarenessRelayTokenProvider(
  
  // Provider remounts retain a valid relay registration; teardown must preserve it and lock-screen activities.
  export function releaseAgentAwarenessRelayTokenProvider(): void {
@@ -518,7 +485,7 @@ index 99d7e811aa..63750da421 100644
    relayTokenProvider = null;
    relayTokenProviderIdentity = null;
    deviceRegistrationGeneration++;
-@@ -393,6 +457,18 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
+@@ -393,6 +444,18 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
    if (expectedGeneration !== deviceRegistrationGeneration) {
      return;
    }
@@ -537,7 +504,7 @@ index 99d7e811aa..63750da421 100644
    const relayConfig = readRelayConfig();
    if (!relayConfig) {
      setRegistrationStatus("unknown");
-@@ -500,7 +576,7 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
+@@ -500,7 +563,7 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
    readonly threadTitle: string;
    readonly projectTitle: string;
  }): void {
@@ -546,7 +513,7 @@ index 99d7e811aa..63750da421 100644
      return;
    }
    if (!environmentPublishesAgentActivity(input.environmentId)) {
-@@ -566,6 +642,17 @@ const readAgentActivitySnapshot: () => Effect.Effect<
+@@ -566,6 +629,17 @@ const readAgentActivitySnapshot: () => Effect.Effect<
    ManagedRelay.ManagedRelayClient
  > = Effect.fn("remoteRegistration.readAgentActivitySnapshot")(
    function* () {
@@ -564,7 +531,7 @@ index 99d7e811aa..63750da421 100644
      if (!readRelayConfig()) return null;
      const token = yield* relayToken("read-live-activity-registration-relay-token");
      if (!token) {
-@@ -586,6 +673,14 @@ const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLive
+@@ -586,6 +660,14 @@ const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLive
    function* (
      body: RelayLiveActivityRegistrationRequest,
    ): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, ManagedRelay.ManagedRelayClient> {
@@ -579,7 +546,7 @@ index 99d7e811aa..63750da421 100644
      if (!readRelayConfig()) return false;
      const token = yield* relayToken("read-live-activity-registration-relay-token");
      if (!token) {
-@@ -601,6 +696,13 @@ const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLive
+@@ -601,6 +683,13 @@ const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLive
    },
  );
  
@@ -593,7 +560,7 @@ index 99d7e811aa..63750da421 100644
  function logRegistrationError(context: string, error: unknown): void {
    if (!__DEV__) {
      return;
-@@ -676,9 +778,14 @@ function startPendingDeviceRegistration(): void {
+@@ -676,9 +765,14 @@ function startPendingDeviceRegistration(): void {
    })();
  }
  
@@ -609,7 +576,7 @@ index 99d7e811aa..63750da421 100644
      !registrationAddsInformation(activeDeviceRegistration.input, input)
    ) {
      return;
-@@ -884,6 +991,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
+@@ -884,6 +978,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
      clearTimeout(activeLiveActivityRegistrationRetry);
      activeLiveActivityRegistrationRetry = null;
    }
@@ -617,7 +584,7 @@ index 99d7e811aa..63750da421 100644
    relayTokenProvider = null;
    relayTokenProviderIdentity = null;
    deviceRegistrationGeneration++;
-@@ -1009,7 +1117,7 @@ const registerLiveActivityPushTokenValue = Effect.fn(
+@@ -1009,7 +1104,7 @@ const registerLiveActivityPushTokenValue = Effect.fn(
  });
  
  function scheduleActiveLiveActivityRegistrationRetry(): void {
@@ -626,7 +593,7 @@ index 99d7e811aa..63750da421 100644
      return;
    }
  
-@@ -1025,7 +1133,7 @@ function scheduleActiveLiveActivityRegistrationRetry(): void {
+@@ -1025,7 +1120,7 @@ function scheduleActiveLiveActivityRegistrationRetry(): void {
  export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
    "remoteRegistration.refreshActiveLiveActivityRemoteRegistration",
  )(function* (): Effect.fn.Return<void, never, AgentAwarenessRegistrationServices> {
@@ -635,11 +602,9 @@ index 99d7e811aa..63750da421 100644
      return;
    }
  
-@@ -1034,8 +1142,10 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
-   // account changed or a newer read started, so a stale result is never
+@@ -1035,7 +1130,8 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
    // shown or primed.
    const generation = deviceRegistrationGeneration;
-+  // Direct push (patches-ios) needs no Clerk session, so its transport counts as signed in.
    const isCurrentAccount = () =>
 -    relayTokenProvider !== null && deviceRegistrationGeneration === generation;
 +    (directTransport !== null || relayTokenProvider !== null) &&
@@ -649,10 +614,10 @@ index 99d7e811aa..63750da421 100644
    const refreshWidget = Effect.gen(function* () {
 diff --git a/apps/mobile/src/features/settings/DirectPushSettingsNotificationsRouteScreen.tsx b/apps/mobile/src/features/settings/DirectPushSettingsNotificationsRouteScreen.tsx
 new file mode 100644
-index 0000000000..d69768c417
+index 0000000000..bca0d27227
 --- /dev/null
 +++ b/apps/mobile/src/features/settings/DirectPushSettingsNotificationsRouteScreen.tsx
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,181 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { useGT } from "gt-react-native";
 +import * as Notifications from "expo-notifications";
@@ -687,11 +652,6 @@ index 0000000000..d69768c417
 +
 +type NotificationStatus = "checking" | "enabled" | "disabled";
 +
-+/**
-+ * Notification settings for builds that register directly with the paired
-+ * servers. No T3 Connect account is involved: a server accepts the device
-+ * when it has an APNs key for this app.
-+ */
 +export function DirectPushSettingsNotificationsRouteScreen() {
 +  const gt = useGT();
 +  const insets = useSafeAreaInsets();

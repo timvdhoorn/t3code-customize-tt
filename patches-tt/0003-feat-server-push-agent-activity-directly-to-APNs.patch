@@ -16,19 +16,19 @@ stay shared. Each server pushes only its own threads and only ends a Live
 Activity it filled itself. Without a key the server behaves as upstream.
 ---
  apps/server/src/auth/RpcAuthorization.ts      |   3 +
- apps/server/src/directPush/ApnsTransport.ts   | 246 ++++++++
- apps/server/src/directPush/DirectPush.test.ts | 398 ++++++++++++
- apps/server/src/directPush/DirectPush.ts      | 436 ++++++++++++++
- .../src/directPush/agentActivityDelivery.ts   | 567 ++++++++++++++++++
- .../src/environment/ServerEnvironment.ts      |   8 +-
+ apps/server/src/directPush/ApnsTransport.ts   | 229 ++++++++
+ apps/server/src/directPush/DirectPush.test.ts | 394 +++++++++++++
+ apps/server/src/directPush/DirectPush.ts      | 405 +++++++++++++
+ .../src/directPush/agentActivityDelivery.ts   | 537 ++++++++++++++++++
+ .../src/environment/ServerEnvironment.ts      |   7 +-
  .../src/observability/RpcInstrumentation.ts   |   3 +
- .../src/orchestration-v2/ProjectionStore.ts   |   5 +
+ .../src/orchestration-v2/ProjectionStore.ts   |   4 +
  .../src/relay/AgentAwarenessRelay.test.ts     |  67 +++
- apps/server/src/relay/AgentAwarenessRelay.ts  |  77 ++-
- apps/server/src/server.ts                     |   4 +
+ apps/server/src/relay/AgentAwarenessRelay.ts  |  73 ++-
+ apps/server/src/server.ts                     |   2 +
  apps/server/src/ws.ts                         |  14 +
- packages/contracts/src/rpc.ts                 |  37 ++
- 13 files changed, 1840 insertions(+), 25 deletions(-)
+ packages/contracts/src/rpc.ts                 |  34 ++
+ 13 files changed, 1747 insertions(+), 25 deletions(-)
  create mode 100644 apps/server/src/directPush/ApnsTransport.ts
  create mode 100644 apps/server/src/directPush/DirectPush.test.ts
  create mode 100644 apps/server/src/directPush/DirectPush.ts
@@ -50,10 +50,10 @@ index ace05fd99f..0f08da9e86 100644
    [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
 diff --git a/apps/server/src/directPush/ApnsTransport.ts b/apps/server/src/directPush/ApnsTransport.ts
 new file mode 100644
-index 0000000000..8c1855f8fd
+index 0000000000..e54dfeedb4
 --- /dev/null
 +++ b/apps/server/src/directPush/ApnsTransport.ts
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,229 @@
 +// @effect-diagnostics nodeBuiltinImport:off -- APNs requires HTTP/2, which fetch does not speak here; ES256 signing uses node:crypto.
 +import * as NodeCrypto from "node:crypto";
 +import * as NodeHttp2 from "node:http2";
@@ -71,7 +71,6 @@ index 0000000000..8c1855f8fd
 +export interface ApnsCredentials {
 +  readonly teamId: string;
 +  readonly keyId: string;
-+  /** PKCS#8 PEM of the .p8 key. */
 +  readonly privateKey: string;
 +}
 +
@@ -109,13 +108,10 @@ index 0000000000..8c1855f8fd
 +>()("t3/directPush/ApnsTransport") {}
 +
 +const APNS_REQUEST_TIMEOUT_MS = 10_000;
-+// APNs rejects provider tokens refreshed more often than every ~20 minutes and
-+// older than 60 minutes; reuse each one for 45 minutes.
 +const APNS_JWT_REUSE_SECONDS = 45 * 60;
 +
 +const base64Url = (value: Buffer | string) => Buffer.from(value).toString("base64url");
 +
-+/** ES256 provider token for token-based APNs authentication. */
 +export function signApnsJwt(credentials: ApnsCredentials, issuedAtSeconds: number): string {
 +  const header = base64Url(JSON.stringify({ alg: "ES256", kid: credentials.keyId }));
 +  const payload = base64Url(JSON.stringify({ iss: credentials.teamId, iat: issuedAtSeconds }));
@@ -140,24 +136,15 @@ index 0000000000..8c1855f8fd
 +    if (typeof parsed === "object" && parsed !== null && "reason" in parsed) {
 +      return typeof parsed.reason === "string" ? parsed.reason : body;
 +    }
-+  } catch {
-+    // Not JSON: report the raw body.
-+  }
++  } catch {}
 +  return body;
 +}
 +
-+/** The part of an HTTP/2 client session the transport uses; tests pass a fake. */
 +export type ApnsSession = Pick<
 +  NodeHttp2.ClientHttp2Session,
 +  "request" | "close" | "destroy" | "on" | "unref" | "closed" | "destroyed"
 +>;
 +
-+/**
-+ * A connection idle this long is replaced before the next push. On devbox1 every
-+ * APNs request after 5+ idle minutes failed (251 of 812 on 2026-11-22, none after
-+ * a shorter gap): the connection is gone without a GOAWAY, so the cached session
-+ * looks open and the first request on it gets ECONNRESET. A reconnect costs <0.5 s.
-+ */
 +export const APNS_SESSION_IDLE_MS = 4 * 60_000;
 +
 +export const makeWith = Effect.fn("ApnsTransport.makeWith")(function* (
@@ -195,7 +182,6 @@ index 0000000000..8c1855f8fd
 +    session.on("error", forget);
 +    session.on("close", forget);
 +    session.on("goaway", forget);
-+    // Idle connections do not keep the server process alive.
 +    session.unref();
 +    sessions.set(origin, { session, lastUsedAt: nowMs });
 +    return session;
@@ -214,8 +200,6 @@ index 0000000000..8c1855f8fd
 +    return jwt;
 +  };
 +
-+  // A request that fails on the network drops its connection and goes out once
-+  // more on a fresh one; an APNs answer (any status) is never retried.
 +  const send: ApnsTransport["Service"]["send"] = (input) =>
 +    Effect.flatMap(Clock.currentTimeMillis, (nowMs) =>
 +      sendAt(input, nowMs).pipe(
@@ -282,7 +266,6 @@ index 0000000000..8c1855f8fd
 +      });
 +      stream.on("error", fail);
 +      stream.on("end", () => {
-+        // Ended without a response: the connection died under it.
 +        if (status === 0) return fail(new Error("APNs stream ended without a response."));
 +        if (settled) return;
 +        settled = true;
@@ -302,10 +285,10 @@ index 0000000000..8c1855f8fd
 +export const layer = Layer.effect(ApnsTransport, make);
 diff --git a/apps/server/src/directPush/DirectPush.test.ts b/apps/server/src/directPush/DirectPush.test.ts
 new file mode 100644
-index 0000000000..99d7e4ec6e
+index 0000000000..0fecea5909
 --- /dev/null
 +++ b/apps/server/src/directPush/DirectPush.test.ts
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,394 @@
 +// @effect-diagnostics nodeBuiltinImport:off -- the tests generate and verify a real P-256 key.
 +import * as NodeCrypto from "node:crypto";
 +import * as NodeEvents from "node:events";
@@ -432,7 +415,6 @@ index 0000000000..99d7e4ec6e
 +      assert.strictEqual(sent.length, 0);
 +      const waiting = activity("waiting_for_input");
 +      yield* push.publish({ threadId: THREAD_ID, state: waiting });
-+      // A relay retry republishes the same state; it must not buzz twice.
 +      yield* push.publish({ threadId: THREAD_ID, state: { ...waiting, updatedAt: "later" } });
 +      assert.strictEqual(sent.length, 1);
 +      const [request] = sent;
@@ -455,7 +437,6 @@ index 0000000000..99d7e4ec6e
 +      yield* push.publish({ threadId: THREAD_ID, state: completed });
 +      assert.strictEqual(sent.length, 1);
 +      assert.deepStrictEqual(aps(sent[0]!).alert, { title: "Fix the bug", body: "Done: Project" });
-+      // A relay retry must not buzz twice.
 +      yield* push.publish({ threadId: THREAD_ID, state: { ...completed, updatedAt: "later" } });
 +      assert.strictEqual(sent.length, 1);
 +    }),
@@ -503,7 +484,6 @@ index 0000000000..99d7e4ec6e
 +      };
 +      yield* push.registerDevice(device({ preferences: liveActivities }));
 +      yield* push.registerLiveActivity({ deviceId: "device-1", activityPushToken: "la-token" });
-+      // Nothing to show: an idle server never ends a card it did not fill.
 +      assert.strictEqual(sent.length, 0);
 +
 +      yield* push.publish({ threadId: THREAD_ID, state: activity("running") });
@@ -600,7 +580,6 @@ index 0000000000..99d7e4ec6e
 +});
 +
 +describe("ApnsTransport sessions", () => {
-+  // A fake HTTP/2 session: `answer` decides each request's fate.
 +  function fakeConnect(answer: (sessionIndex: number) => "ok" | "reset") {
 +    const opened: Array<{ destroyed: boolean; requests: number }> = [];
 +    const connect = (_origin: string) => {
@@ -706,15 +685,10 @@ index 0000000000..99d7e4ec6e
 +});
 diff --git a/apps/server/src/directPush/DirectPush.ts b/apps/server/src/directPush/DirectPush.ts
 new file mode 100644
-index 0000000000..fbc09f16c6
+index 0000000000..f1989bcb87
 --- /dev/null
 +++ b/apps/server/src/directPush/DirectPush.ts
-@@ -0,0 +1,436 @@
-+/**
-+ * Sends agent activity to APNs directly, for apps under their own bundle id that the
-+ * T3 relay cannot reach. The APNs key lives in the server secret store; without one,
-+ * every method is inert and the server behaves as upstream.
-+ */
+@@ -0,0 +1,405 @@
 +import {
 +  RelayAgentActivityAggregateState,
 +  RelayAgentAwarenessPreferences,
@@ -743,9 +717,7 @@ index 0000000000..fbc09f16c6
 +} from "./agentActivityDelivery.ts";
 +import * as ApnsTransport from "./ApnsTransport.ts";
 +
-+/** `<stateDir>/secrets/direct-push-apns.bin`: JSON with the APNs key and app identity. */
 +export const DIRECT_PUSH_APNS_SECRET = "direct-push-apns";
-+/** `<stateDir>/secrets/direct-push-devices.bin`: devices registered for direct push. */
 +export const DIRECT_PUSH_DEVICES_SECRET = "direct-push-devices";
 +
 +const ApnsEnvironmentSchema = Schema.Literals(["sandbox", "production"]);
@@ -753,11 +725,8 @@ index 0000000000..fbc09f16c6
 +export const DirectPushApnsConfig = Schema.Struct({
 +  teamId: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{10}$/)),
 +  keyId: Schema.String.check(Schema.isPattern(/^[A-Z0-9]{10}$/)),
-+  /** PKCS#8 PEM of the .p8 key (escaped `\n` allowed). */
 +  privateKey: Schema.String.check(Schema.isPattern(/PRIVATE KEY/)),
-+  /** The app's bundle id, the APNs topic. Devices of other apps are skipped. */
 +  bundleId: Schema.String.check(Schema.isMinLength(1)),
-+  /** Used when a device does not say; TestFlight and App Store builds use production. */
 +  environment: Schema.optional(ApnsEnvironmentSchema),
 +});
 +export type DirectPushApnsConfig = typeof DirectPushApnsConfig.Type;
@@ -780,7 +749,6 @@ index 0000000000..fbc09f16c6
 +const decodeConfig = Schema.decodeUnknownOption(Schema.fromJsonString(DirectPushApnsConfig));
 +const decodeDevices = Schema.decodeUnknownOption(Schema.fromJsonString(StoredDevices));
 +
-+// Used for a Live Activity token that arrives before its device registration.
 +const DEFAULT_PREFERENCES: RelayAgentAwarenessPreferences = {
 +  liveActivitiesEnabled: true,
 +  notificationsEnabled: false,
@@ -790,7 +758,6 @@ index 0000000000..fbc09f16c6
 +  notifyOnFailure: true,
 +};
 +
-+/** Whether a valid APNs config is stored, for code that runs without the service. */
 +export const readDirectPushConfigured = (
 +  secrets: ServerSecretStore.ServerSecretStore["Service"],
 +): Effect.Effect<boolean> =>
@@ -809,7 +776,6 @@ index 0000000000..fbc09f16c6
 +export class DirectPush extends Context.Service<
 +  DirectPush,
 +  {
-+    /** Whether an APNs key is configured, so this server pushes itself. */
 +    readonly isEnabled: Effect.Effect<boolean>;
 +    readonly registerDevice: (
 +      request: RelayDeviceRegistrationRequest,
@@ -818,11 +784,6 @@ index 0000000000..fbc09f16c6
 +      request: RelayLiveActivityRegistrationRequest,
 +    ) => Effect.Effect<DirectPushRegistrationResult>;
 +    readonly snapshot: Effect.Effect<RelayAgentActivityAggregateState | null>;
-+    /**
-+     * Delivers one thread's new activity state (null when it no longer shows).
-+     * Every state goes out at once. A thread an agent opened (`openedByThread`)
-+     * sends nothing: Tim wants notifications from main threads only.
-+     */
 +    readonly publish: (input: {
 +      readonly threadId: ThreadId;
 +      readonly state: RelayAgentActivityState | null;
@@ -850,7 +811,6 @@ index 0000000000..fbc09f16c6
 +      nowMs: input.nowMs,
 +    });
 +  }
-+  // Without Live Activities a device only hears about the thread that changed.
 +  if (!input.device.preferences.notificationsEnabled || input.state === null) return null;
 +  return makeAggregateState({
 +    states: isTerminalPhase(input.state) ? [] : [input.state],
@@ -911,8 +871,6 @@ index 0000000000..fbc09f16c6
 +
 +  const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 +
-+  // Sends the chosen deliveries in order and returns the device as it stands
-+  // afterwards: delivery bookkeeping on success, dead tokens dropped.
 +  const deliver = Effect.fnUntraced(function* (
 +    config: DirectPushApnsConfig,
 +    initial: DirectPushDevice,
@@ -967,7 +925,6 @@ index 0000000000..fbc09f16c6
 +    return device;
 +  });
 +
-+  // Delivers the current aggregate to the given devices and persists changes.
 +  const deliverToDevices = Effect.fnUntraced(function* (input: {
 +    readonly config: DirectPushApnsConfig;
 +    readonly deviceIds: ReadonlyArray<string>;
@@ -1010,7 +967,6 @@ index 0000000000..fbc09f16c6
 +        const current = yield* loadDevices;
 +        const previous = current.get(request.deviceId);
 +        const updatedAt = yield* nowIso;
-+        // A push token belongs to one install; drop it from any other record.
 +        if (request.pushToken) {
 +          for (const [deviceId, device] of current) {
 +            if (deviceId !== request.deviceId && device.pushToken === request.pushToken) {
@@ -1038,7 +994,6 @@ index 0000000000..fbc09f16c6
 +          liveActivitiesEnabled: request.preferences.liveActivitiesEnabled,
 +          notificationsEnabled: request.preferences.notificationsEnabled,
 +        });
-+        // Repaints (or ends) the device's card, as the relay does on registration.
 +        yield* deliverToDevices({
 +          config,
 +          deviceIds: [request.deviceId],
@@ -1056,7 +1011,6 @@ index 0000000000..fbc09f16c6
 +        if (config === null) return { enabled: false };
 +        const current = yield* loadDevices;
 +        const updatedAt = yield* nowIso;
-+        // An activity token addresses one card; detach it from any other device.
 +        for (const [deviceId, device] of current) {
 +          if (
 +            deviceId !== request.deviceId &&
@@ -1077,8 +1031,6 @@ index 0000000000..fbc09f16c6
 +          preferences: previous?.preferences ?? DEFAULT_PREFERENCES,
 +          updatedAt,
 +          activityPushToken: request.activityPushToken,
-+          // Re-registering the same card keeps what this server last showed on
-+          // it, so the replay neither re-alerts nor forgets to end it.
 +          lastAggregate: sameCard ? (previous?.lastAggregate ?? null) : null,
 +          lastLiveActivityDeliveryAt: sameCard
 +            ? (previous?.lastLiveActivityDeliveryAt ?? null)
@@ -1105,7 +1057,6 @@ index 0000000000..fbc09f16c6
 +    return makeAggregateState({ states: [...states.values()], terminalState: null, nowMs });
 +  });
 +
-+  // Callers hold the lock.
 +  const deliverState = Effect.fnUntraced(function* (
 +    config: DirectPushApnsConfig,
 +    threadId: ThreadId,
@@ -1131,11 +1082,8 @@ index 0000000000..fbc09f16c6
 +      Effect.gen(function* () {
 +        const config = yield* readConfig;
 +        if (config === null) return;
-+        // A thread an agent opened only clears what it showed before this rule.
 +        if (openedByThread && !publishedIdentities.has(threadId)) return;
 +        const state = openedByThread ? null : published;
-+        // The relay publisher retries failed relay calls; a retry must not
-+        // deliver the same state to the device twice.
 +        const identity = publishIdentity(state);
 +        if (publishedIdentities.get(threadId) === identity) return;
 +        yield* deliverState(config, threadId, state, identity);
@@ -1148,15 +1096,10 @@ index 0000000000..fbc09f16c6
 +export const layer = Layer.effect(DirectPush, make).pipe(Layer.provide(ApnsTransport.layer));
 diff --git a/apps/server/src/directPush/agentActivityDelivery.ts b/apps/server/src/directPush/agentActivityDelivery.ts
 new file mode 100644
-index 0000000000..288496e494
+index 0000000000..9f14247a19
 --- /dev/null
 +++ b/apps/server/src/directPush/agentActivityDelivery.ts
-@@ -0,0 +1,567 @@
-+/**
-+ * Pure delivery decisions for direct APNs push, ported from `infra/relay/src/agentActivity/`.
-+ * Unlike the relay, which aggregates every linked environment, a server pushing directly
-+ * only knows its own threads, so the aggregate covers this environment alone.
-+ */
+@@ -0,0 +1,537 @@
 +import type {
 +  RelayAgentActivityAggregateRow,
 +  RelayAgentActivityAggregateState,
@@ -1165,17 +1108,13 @@ index 0000000000..288496e494
 +} from "@t3tools/contracts/relay";
 +
 +export const LIVE_ACTIVITY_NAME = "AgentActivity";
-+// The Live Activity banner renders up to five rows.
 +export const MAX_ACTIVITY_ROWS = 5;
 +const MAX_SUMMARY_TEXT_LENGTH = 120;
 +const MAX_STATUS_TEXT_LENGTH = 40;
 +const MAX_DEEP_LINK_LENGTH = 512;
-+// Running phases expire quickly, waiting phases can sit for hours.
 +const RUNNING_AGENT_ACTIVITY_ROW_TTL_MS = 2 * 60 * 60 * 1_000;
 +const WAITING_AGENT_ACTIVITY_ROW_TTL_MS = 24 * 60 * 60 * 1_000;
-+// How long a finished thread keeps its Done/Failed row in the aggregate.
 +export const TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS = 15 * 60 * 1_000;
-+// Completions replayed long after the fact must not ring the device again.
 +export const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
 +const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
 +const STALE_AFTER_SECONDS = 10 * 60;
@@ -1189,7 +1128,6 @@ index 0000000000..288496e494
 +
 +export type ApnsEnvironment = "sandbox" | "production";
 +
-+/** One registered device as this server stores it. */
 +export interface DirectPushDevice {
 +  readonly deviceId: string;
 +  readonly label: string;
@@ -1200,7 +1138,6 @@ index 0000000000..288496e494
 +  readonly preferences: RelayAgentAwarenessPreferences;
 +  readonly updatedAt: string;
 +  readonly activityPushToken: string | null;
-+  /** Last aggregate this server delivered to the current activity token. */
 +  readonly lastAggregate: RelayAgentActivityAggregateState | null;
 +  readonly lastLiveActivityDeliveryAt: string | null;
 +}
@@ -1430,18 +1367,13 @@ index 0000000000..288496e494
 +function newlyTerminalRows(
 +  previous: RelayAgentActivityAggregateState | null,
 +  next: RelayAgentActivityAggregateState,
-+  includeUnobserved: boolean,
 +): ReadonlyArray<RelayAgentActivityAggregateRow> {
 +  if (previous === null) return [];
 +  const previousPhases = new Map(previous.activities.map((row) => [rowKey(row), row.phase]));
 +  return next.activities.filter((row) => {
 +    if (row.phase !== "completed" && row.phase !== "failed") return false;
 +    const previousPhase = previousPhases.get(rowKey(row));
-+    return (
-+      (includeUnobserved || previousPhase !== undefined) &&
-+      previousPhase !== "completed" &&
-+      previousPhase !== "failed"
-+    );
++    return previousPhase !== "completed" && previousPhase !== "failed";
 +  });
 +}
 +
@@ -1457,7 +1389,6 @@ index 0000000000..288496e494
 +  };
 +}
 +
-+// A missing baseline is a replay, not a transition that should buzz the phone.
 +function alertForTransition(input: {
 +  readonly previous: RelayAgentActivityAggregateState | null;
 +  readonly next: RelayAgentActivityAggregateState;
@@ -1477,7 +1408,7 @@ index 0000000000..288496e494
 +  return (
 +    alertForRows(attention) ??
 +    alertForRows(
-+      newlyTerminalRows(input.previous, input.next, true).filter(
++      newlyTerminalRows(input.previous, input.next).filter(
 +        (row) =>
 +          alertAllowedForPhase(input.preferences, row.phase) &&
 +          isFreshTerminalNotification(row.updatedAt, input.nowMs),
@@ -1546,8 +1477,7 @@ index 0000000000..288496e494
 +  if (JSON.stringify(input.previous) === JSON.stringify(input.next)) return false;
 +  if (input.previous.activeCount !== input.next.activeCount) return true;
 +  if (aggregateNeedsAttention(input.next)) return true;
-+  // A thread finishing must never be throttled away.
-+  if (newlyTerminalRows(input.previous, input.next, true).length > 0) return true;
++  if (newlyTerminalRows(input.previous, input.next).length > 0) return true;
 +  const lastDeliveryAtMs = input.lastDeliveryAt === null ? null : epochMillis(input.lastDeliveryAt);
 +  return (
 +    lastDeliveryAtMs === null ||
@@ -1556,8 +1486,6 @@ index 0000000000..288496e494
 +  );
 +}
 +
-+// "suppressed": a Live Activity owns this state but no update is due; callers
-+// must not fall back to an alert push or every republish would ring the device.
 +function chooseLiveActivityDelivery(input: {
 +  readonly device: DirectPushDevice;
 +  readonly aggregate: RelayAgentActivityAggregateState | null;
@@ -1568,11 +1496,8 @@ index 0000000000..288496e494
 +  if (!input.device.preferences.liveActivitiesEnabled) {
 +    return token ? { kind: "live_activity_end", token, aggregate: null, alert: null } : null;
 +  }
-+  // Activities are started by the app in the foreground, never remotely.
 +  if (!token) return null;
 +  if (input.aggregate === null) {
-+    // Several servers can feed the same card. A server only ends a card it
-+    // filled itself, so an idle server never ends another server's activity.
 +    return input.device.lastAggregate === null
 +      ? null
 +      : { kind: "live_activity_end", token, aggregate: null, alert: null };
@@ -1601,11 +1526,6 @@ index 0000000000..288496e494
 +    : "suppressed";
 +}
 +
-+/**
-+ * Everything to send to one device for one published aggregate, in order. A
-+ * Live Activity end that carries a companion push notification stays silent so
-+ * the device buzzes once.
-+ */
 +export function chooseDeliveries(input: {
 +  readonly device: DirectPushDevice;
 +  readonly aggregate: RelayAgentActivityAggregateState | null;
@@ -1649,7 +1569,6 @@ index 0000000000..288496e494
 +      return {
 +        token: delivery.token,
 +        pushType: "liveactivity",
-+        // Alerting updates must land immediately; routine redraws stay low priority.
 +        priority: delivery.alert ? "10" : "5",
 +        payload: {
 +          aps: {
@@ -1698,7 +1617,6 @@ index 0000000000..288496e494
 +          aps: {
 +            alert: { title: notification.title, body: notification.body },
 +            sound: "default",
-+            // Notification Center stacks alerts by thread.
 +            "thread-id":
 +              notification.threadId.length > 0
 +                ? `${notification.environmentId}/${notification.threadId}`
@@ -1720,7 +1638,7 @@ index 0000000000..288496e494
 +  );
 +}
 diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
-index d518748c74..6f8172b01e 100644
+index d518748c74..83efe2e7df 100644
 --- a/apps/server/src/environment/ServerEnvironment.ts
 +++ b/apps/server/src/environment/ServerEnvironment.ts
 @@ -19,6 +19,7 @@ import packageJson from "../../package.json" with { type: "json" };
@@ -1731,12 +1649,11 @@ index d518748c74..6f8172b01e 100644
  import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
  import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
  import * as ServerConfig from "../config.ts";
-@@ -326,7 +327,12 @@ export const make = Effect.gen(function* () {
+@@ -326,7 +327,11 @@ export const make = Effect.gen(function* () {
      if (pendingRead !== undefined) return Effect.succeed(pendingRead);
      const read = Deferred.makeUnsafe<boolean>();
      pendingRead = read;
 -    return readAgentActivityPublishingActive(secrets).pipe(
-+    // Direct push publishes without the relay, so it counts as publishing too.
 +    return Effect.all([
 +      readAgentActivityPublishingActive(secrets),
 +      readDirectPushConfigured(secrets),
@@ -1760,19 +1677,18 @@ index eec53f45d7..64d6af4944 100644
    [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
    [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index d717eee6cc..8fff34b475 100644
+index d717eee6cc..01f7d6ecae 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -1292,6 +1292,8 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
+@@ -1292,6 +1292,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
      OrchestrationV2ThreadShell,
      | "projectId"
      | "creationSource"
-+    // Fork: direct push marks agent-opened threads (directPush/).
 +    | "openedByThreadId"
      | "latestRunCompletedAt"
      | "archivedAt"
      | "snoozedUntil"
-@@ -10245,6 +10247,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -10245,6 +10246,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                id: state.thread.id,
                projectId: state.thread.projectId,
                creationSource: state.thread.creationSource,
@@ -1882,7 +1798,7 @@ index 885d2633d5..18d8a9843b 100644
      Effect.gen(function* () {
        const { relay, currentShell, publications } = yield* makeTestRelay();
 diff --git a/apps/server/src/relay/AgentAwarenessRelay.ts b/apps/server/src/relay/AgentAwarenessRelay.ts
-index 95b68bf0a5..d8643b69b8 100644
+index 95b68bf0a5..2fed2cc009 100644
 --- a/apps/server/src/relay/AgentAwarenessRelay.ts
 +++ b/apps/server/src/relay/AgentAwarenessRelay.ts
 @@ -49,6 +49,7 @@ import {
@@ -1893,11 +1809,10 @@ index 95b68bf0a5..d8643b69b8 100644
  import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
  import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
  import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
-@@ -440,6 +441,12 @@ export const make = Effect.gen(function* () {
+@@ -440,6 +441,11 @@ export const make = Effect.gen(function* () {
    // its first alert time through parent renames, relinks and the parent's own requests.
    const childAlertByThread = new Map<ThreadId, SubagentAlert>();
    const subagentRequests = new Map<ThreadId, SubagentRequest>();
-+  // Direct push (an APNs key in the secret store) publishes without the relay.
 +  const directPush = yield* Effect.serviceOption(DirectPush.DirectPush);
 +  const readDirectPushEnabled = Option.match(directPush, {
 +    onNone: () => Effect.succeed(false),
@@ -1906,7 +1821,7 @@ index 95b68bf0a5..d8643b69b8 100644
  
    const readSecretString = (name: string) =>
      secrets
-@@ -505,8 +512,9 @@ export const make = Effect.gen(function* () {
+@@ -505,8 +511,9 @@ export const make = Effect.gen(function* () {
    });
  
    const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
@@ -1917,7 +1832,7 @@ index 95b68bf0a5..d8643b69b8 100644
        yield* cancelPublishRetries;
        yield* resetPublishedConnection;
        yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
-@@ -514,8 +522,8 @@ export const make = Effect.gen(function* () {
+@@ -514,8 +521,8 @@ export const make = Effect.gen(function* () {
        });
        return;
      }
@@ -1928,7 +1843,7 @@ index 95b68bf0a5..d8643b69b8 100644
        yield* cancelPublishRetries;
        yield* resetPublishedConnection;
        yield* Effect.logDebug("agent activity publish skipped; relay link credentials unavailable", {
-@@ -524,9 +532,10 @@ export const make = Effect.gen(function* () {
+@@ -524,9 +531,10 @@ export const make = Effect.gen(function* () {
        return;
      }
      if (
@@ -1942,7 +1857,7 @@ index 95b68bf0a5..d8643b69b8 100644
      ) {
        yield* resetPublishedConnection;
        publishedRelayConfig = relayConfig;
-@@ -537,7 +546,16 @@ export const make = Effect.gen(function* () {
+@@ -537,7 +545,16 @@ export const make = Effect.gen(function* () {
        readonly projectId: string | null;
        readonly state: RelayAgentActivityState | null;
        readonly reason: string;
@@ -1959,7 +1874,7 @@ index 95b68bf0a5..d8643b69b8 100644
        if (cachedRelayClient === undefined) {
          cachedRelayClient = yield* makeRelayClient(relayConfig);
        }
-@@ -678,6 +696,7 @@ export const make = Effect.gen(function* () {
+@@ -678,6 +695,7 @@ export const make = Effect.gen(function* () {
            projectId: unsettled.projectId,
            state: completion,
            reason: unsettled.reason,
@@ -1967,7 +1882,7 @@ index 95b68bf0a5..d8643b69b8 100644
          }).pipe(withRelayClientTracing);
          heldCompletions.delete(threadId);
          publishConfirmDeadlines.set(threadId, nowMs + 5_000);
-@@ -717,6 +736,7 @@ export const make = Effect.gen(function* () {
+@@ -717,6 +735,7 @@ export const make = Effect.gen(function* () {
        projectId: snapshot.projectId,
        state,
        reason: snapshot.reason,
@@ -1975,7 +1890,7 @@ index 95b68bf0a5..d8643b69b8 100644
      }).pipe(withRelayClientTracing);
      if (state !== null && childRequestId !== undefined) {
        childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
-@@ -857,24 +877,33 @@ export const make = Effect.gen(function* () {
+@@ -857,24 +876,30 @@ export const make = Effect.gen(function* () {
    });
  
    const publishActiveThreadsUnsafe = Effect.gen(function* () {
@@ -1997,9 +1912,6 @@ index 95b68bf0a5..d8643b69b8 100644
 -    if (!relayConfig) {
 -      yield* Effect.logDebug("agent activity snapshot skipped; relay link credentials unavailable");
 -      return "unlinked" as const;
-+    // Direct push needs no relay link; otherwise one secret read settles the
-+    // common never-linked case and the full link config is read only once
-+    // publishing is on.
 +    if (!(yield* readDirectPushEnabled)) {
 +      const relayUrl = yield* readSecretString(RELAY_URL_SECRET).pipe(
 +        Effect.orElseSucceed(() => null),
@@ -2028,7 +1940,7 @@ index 95b68bf0a5..d8643b69b8 100644
      const environmentId = yield* serverEnvironment.getEnvironmentId;
      const projectSnapshot = yield* projects.snapshot;
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index f884748074..5b45961eac 100644
+index f884748074..ae9e330d11 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -128,6 +128,7 @@ import * as Keybindings from "./keybindings.ts";
@@ -2039,12 +1951,10 @@ index f884748074..5b45961eac 100644
  import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
  import * as ServerSettings from "./serverSettings.ts";
  import * as ManagedLimits from "./policy/managedLimits.ts";
-@@ -871,6 +872,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+@@ -871,6 +872,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
    Layer.provideMerge(
      Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
    ),
-+  // One direct-push instance: the activity publisher feeds it and the
-+  // registration RPCs read the same in-memory activity.
 +  Layer.provideMerge(DirectPush.layer),
    Layer.provideMerge(ServerSecretStore.layer),
    Layer.provideMerge(
@@ -2089,7 +1999,7 @@ index 26131edc75..0a0bfb74a4 100644
          [WS_METHODS.cloudInstallRelayClient]: (_input) =>
            Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>((queue) =>
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 0142c17535..747bede53a 100644
+index 0142c17535..8394cb6ad0 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
 @@ -58,6 +58,11 @@ import {
@@ -2104,24 +2014,21 @@ index 0142c17535..747bede53a 100644
  import {
    ProviderAuthCancelInput,
    ProviderAuthCompleteInput,
-@@ -659,6 +664,11 @@ export const WS_METHODS = {
+@@ -659,6 +664,9 @@ export const WS_METHODS = {
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-+  // Direct push: a client registers its APNs tokens with this server, which
-+  // sends agent activity to APNs itself instead of through the T3 relay.
 +  serverRegisterPushDevice: "server.registerPushDevice",
 +  serverRegisterPushLiveActivity: "server.registerPushLiveActivity",
 +  serverGetPushActivitySnapshot: "server.getPushActivitySnapshot",
    serverGetUsageSummary: "server.getUsageSummary",
    serverRefreshUsageRates: "server.refreshUsageRates",
  
-@@ -1308,6 +1318,30 @@ const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientAc
+@@ -1308,6 +1316,29 @@ const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientAc
    error: EnvironmentAuthorizationError,
  });
  
 +export const DirectPushRegistrationResult = Schema.Struct({
-+  /** False when this server has no APNs key, so it will not push. */
 +  enabled: Schema.Boolean,
 +});
 +export type DirectPushRegistrationResult = typeof DirectPushRegistrationResult.Type;
@@ -2147,7 +2054,7 @@ index 0142c17535..747bede53a 100644
  const PullRequestRpcError = Schema.Union([
    PullRequestUnavailableError,
    PullRequestOperationError,
-@@ -2713,6 +2747,9 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2713,6 +2744,9 @@ export const WsRpcGroup = RpcGroup.make(
    WsScheduledTasksListWebhookDeliveriesRpc,
    WsScheduledTasksGetWebhookDeliveryRpc,
    WsServerReportClientActivityRpc,
