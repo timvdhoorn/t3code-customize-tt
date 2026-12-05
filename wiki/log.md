@@ -2,7 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
-- 2026-12-05 add | Runs clear leftover work folders and logs older than 14 days from the cache | machines/macs.md | t3code-customize, tests/test_cache_cleanup.py, docs/fork-changes.md
+- 2026-12-05 add | Runs clear work folders older than a day and logs older than 14 days from the cache | machines/macs.md | t3code-customize, tests/test_cache_cleanup.py, docs/fork-changes.md
 - 2026-12-04 change | Topic folders: wait for upstream's sidebar redesign; watch #26714, #15988, #45791, and #43720 against patches-ios/0011 | status.md | -
 - 2026-12-03 change | Patches ported to nightly 5664: one Sidebar.tsx conflict (route reveal `findThread`) in patches-tt/0002 | porting/current-port.md | patches-tt/0002, covered-nightly.txt
 - 2026-12-03 change | iOS folder header larger; rows in a folder drop their project icon and name, like web | - | patches-ios/0011, docs/fork-changes.md

@@ -35,8 +35,15 @@ class CacheCleanupTest(unittest.TestCase):
         job = self.cache / 'work' / '20261204-101010'
         (job / 'signed').mkdir(parents=True)
         (job / 'signed' / 'app.bin').write_text('x')
+        self.age(job, 2)
         customize.clear_cache_leftovers()
-        self.assertFalse((self.cache / 'work').exists())
+        self.assertFalse(job.exists())
+
+    def test_a_work_folder_of_a_run_beside_this_one_stays(self):
+        job = self.cache / 'work' / 'ios-20261205-101010'
+        job.mkdir(parents=True)
+        customize.clear_cache_leftovers()
+        self.assertTrue(job.is_dir())
 
     def test_nothing_to_clean_is_quiet(self):
         customize.clear_cache_leftovers()
@@ -81,6 +88,7 @@ class CacheCleanupTest(unittest.TestCase):
     def test_the_run_that_gets_the_lock_clears_old_folders(self):
         job = self.cache / 'work' / '20261204-101010'
         job.mkdir(parents=True)
+        self.age(job, 2)
         seen = []
         with patch.object(customize, 'SOURCE', self.cache / 't3code'), patch.object(customize, 'SYSTEM', 'linux'), \
                 patch.object(customize, 'MAC', False), \
