@@ -6,15 +6,22 @@
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.15-nightly.20261206.5799 (`67bcb9f534a8`).
+- Shared patches: `patches-port/` targets nightly 0.1.15-nightly.20261206.5812 (`f418582c7f85`).
 - `patches/` is upstream's and stays untouched.
 - Own patches: `patches-tt/` (18) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 11 = 31 commits. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
-- `covered-nightly.txt`: 0.1.15-nightly.20261206.5799.
+- `covered-nightly.txt`: 0.1.15-nightly.20261206.5812.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
-- `skip-own.json` is empty. The boring sidebar patches (gutter and snooze, folder name fade) were dropped on 5651: upstream's customizable rows (#42576) and folder header (`59e80b72ca`) cover them (Tim, 2026-12-03).
+- `skip-own.json` leaves `patches-ios/0011` (iOS project folders) out of builds; a port still applies it.
+- Upstream's mobile folders (#49717) replaced it; follow-up: pins in their own folder on top of upstream's folders.
 
 ## Gotchas
+- 5812: upstream's mobile folders (#49717) use `projectFolders` (`groups`, `buildProjectFolderSections`, `v2-project-folder` rows).
+- 5812: `patches-ios/0011` renamed its own input `pinFolders` so both coexist; `patches-ios/0004` builds folder ranges over family rows.
+- 5812: `formatContextWindowTokens(value, locale?)` takes the formatting locale (#49654); `patches-ios/0003` carries it into client-runtime.
+- 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.
+- 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
+- 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
 - 5799: quiet shells hold through recorded opens (#49475, `sameQuietThreadShell`, was `sameApartFromStreaming`); `patches-tt/0013`'s `quietShell` uses it and passes `remoteWorkAtom` like upstream's per-thread atom.
 - 5799: web search reads live shells (`useQuietThreadShells(isSearchingThreads)`, #49475); `patches-tt/0002` keeps `resolveSidebarRowThreadKey` for `routeRowThreadKey` beside it.
 - 5799: iOS lists read `steadyRosterThreadShellsAtom` (`patches-ios/0004`) for search too; upstream's `steadyLiveNavigationThreadShellsAtom` stays exported but unused there.
@@ -53,20 +60,6 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5564: upstream's boring folder rows offer Snooze in the time's place (#46765).
 - 5479: upstream's Continue on another machine (#44775) hides moved copies after listing in `filterVisibleThreadListThreads` and adds its thread menu entry; `patches-tt/0002` keeps both.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
-- 5465: upstream's row layout (#42576) builds sidebar and iOS row lines from items (`threadRowLayout.ts`); worker chips are the `workers` item, right after Environment unless moved or hidden.
-- 5465: the project name on iOS rows is upstream's Project name item (hidden by default); the own patch for it is gone.
-- 5465: the diff counts left the sidebar meta line; client settings gained `threadDetailsOrder` and `sidebarRowLayout` next to `threadDetailsHostCores`.
-- 5465: upstream's subagent-preview test uses `origin: "app_owned"`, so with `patches-tt/0006` its group button reads "2 agents".
-- 5385: upstream gates Claude's usage read on `usageAccess` (#43948) and added `checkUsageLimits` (#41726); the shared usage-limits patch keeps both and runs `pollUsageLimits` behind the same gate.
-- 5385: `managedProvider`'s merge stamps each usage window with its read's `checkedAt`; upstream's `refreshUsage uses checkUsageLimits directly` test expects that.
-- 5385: thread status gained `connecting`/`reconnecting`/`offline`; the child-thread kinds keep such a thread in place (settled or working) and show an unplug icon.
-- 5385: `scopedThread` takes the environment's connection phase as 4th argument; thread-shell test harnesses need a `connectionPhaseAtom`.
-- 5385: sidebar folder groups carry `memberProjects` (fallback icons); folder-header and folder-row fixtures pass `memberProjects: []`.
-- 5385: upstream's folder preview (6 threads, #43598) counts child threads in the slice, so a child can take a preview slot or lose its opener to the tail.
-- 5385: `patches-tt/0011` is only the per-core breakdown inside upstream's Machine load (#44714); no own storage read.
-- 5385: its core rows live in `ThreadDetailsCoreLoad.tsx`; upstream's `ThreadDetailsMachineLoad.tsx` gets three small hooks.
-- 5385: `patches-ios/0009` reads upstream's `diskFreeBytes`/`diskTotalBytes` (#44713).
-- 5385: the server environment descriptor is a cached read with a timeout (`agentActivityPublishing`); `patches-tt/0003` ORs direct push into that read.
 - 5332: upstream's shared tooltip (#42671) replaced `Tooltip`/`TooltipProvider` with `SharedTooltipTrigger` (`label`) and `ThreadHoverCardTrigger`.
 - 5332: the sidebar's `delay={150}` providers are gone; re-indent conflicts apply with `git apply --ignore-whitespace --reject`, then `vp fmt` the patch's files.
 - 5332: tests that mock `ui/tooltip` also need a `ui/shared-tooltip` mock (`ThreadRelationshipsControl.kind.browser.test.tsx`).
