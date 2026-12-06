@@ -12,6 +12,7 @@ What is live, what is in progress and what is open. Finished work leaves this pa
   05:30 rebuild stopped on a `patches-tt/` conflict in `Sidebar.tsx`.
 
 ## In progress
+- Port to nightly 0.1.15-nightly.20261206.5825 (`t3/port-nightly-5825`): open PR; Tim reviews and merges, then `fleet`.
 - iOS stats limits per Antigravity model group (`t3/ios-agy-composer-limits`): open PR folds the filter into `patches-ios/0003`; Tim reviews and merges, then `fleet`.
 - iOS pins inside their project folder (`t3/keep-pinned-threads-in-folder`): open PR replaces `patches-ios/0011`
   and empties `skip-own.json`; Tim reviews and merges, then `fleet`.
