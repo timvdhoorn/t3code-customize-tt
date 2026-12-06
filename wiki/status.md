@@ -1,19 +1,19 @@
 # Status
 
 > Source: `./t3code-customize status` on each machine; GitHub PRs of `timvdhoorn/t3code-customize-tt`
-> Updated: 2026-12-05
+> Updated: 2026-12-06
 
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
 ## Live
-- Patches cover nightly 0.1.14-nightly.20261205.5748 on `main` (`covered-nightly.txt`, PR #190,
-  with the simplified own patches of #192). See [Current port](porting/current-port.md).
-- devbox1 server: plain 0.1.14-nightly.20261205.5766, not customized (2026-12-05); the
-  patches did not apply to it unattended.
+- Patches cover nightly 0.1.14-nightly.20261205.5766 on `main` (`covered-nightly.txt`, PR #193).
+  See [Current port](porting/current-port.md).
+- devbox1 server: plain 0.1.15-nightly.20261206.5799, not customized (2026-12-06); the
+  05:30 rebuild stopped on a `patches-tt/` conflict in `Sidebar.tsx`.
 
 ## In progress
-- Port to nightly 5766 (`t3/port-patches-nightly-5766`): upstream deleted 21k tests (#49319);
-  patch tests that lived in deleted tests or files moved to patch-owned spots; Tim reviews and merges, then `fleet`.
+- Port to nightly 5799 (`t3/port-nightly-5799-upstream-coverage`): no own patch covered by
+  upstream's 124 commits; Tim reviews and merges, then `fleet`.
 
 ## Open
 - Topic folders in the sidebar (Tim, 2026-12-04: wait for upstream's sidebar
