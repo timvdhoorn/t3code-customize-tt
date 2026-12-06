@@ -20,7 +20,7 @@ Activity it filled itself. Without a key the server behaves as upstream.
  apps/server/src/directPush/DirectPush.test.ts | 394 +++++++++++++
  apps/server/src/directPush/DirectPush.ts      | 405 +++++++++++++
  .../src/directPush/agentActivityDelivery.ts   | 537 ++++++++++++++++++
- .../src/environment/ServerEnvironment.ts      |   7 +-
+ .../src/environment/ServerEnvironment.ts      |   6 +-
  .../src/observability/RpcInstrumentation.ts   |   3 +
  .../src/orchestration-v2/ProjectionStore.ts   |   4 +
  .../src/relay/AgentAwarenessRelay.test.ts     |  67 +++
@@ -28,7 +28,7 @@ Activity it filled itself. Without a key the server behaves as upstream.
  apps/server/src/server.ts                     |   2 +
  apps/server/src/ws.ts                         |  14 +
  packages/contracts/src/rpc.ts                 |  34 ++
- 13 files changed, 1747 insertions(+), 25 deletions(-)
+ 13 files changed, 1746 insertions(+), 25 deletions(-)
  create mode 100644 apps/server/src/directPush/ApnsTransport.ts
  create mode 100644 apps/server/src/directPush/DirectPush.test.ts
  create mode 100644 apps/server/src/directPush/DirectPush.ts
@@ -1638,30 +1638,29 @@ index 0000000000..9f14247a19
 +  );
 +}
 diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
-index d518748c74..83efe2e7df 100644
+index 4fadc97a62..3e2152b42e 100644
 --- a/apps/server/src/environment/ServerEnvironment.ts
 +++ b/apps/server/src/environment/ServerEnvironment.ts
-@@ -19,6 +19,7 @@ import packageJson from "../../package.json" with { type: "json" };
- import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+@@ -21,6 +21,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
  import { resolveServerInstallation } from "../cli/invocation.ts";
+ import { readAlwaysOn } from "../cloud/alwaysOn.ts";
  import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 +import { readDirectPushConfigured } from "../directPush/DirectPush.ts";
  import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
  import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
  import * as ServerConfig from "../config.ts";
-@@ -326,7 +327,11 @@ export const make = Effect.gen(function* () {
-     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
-     const read = Deferred.makeUnsafe<boolean>();
-     pendingRead = read;
--    return readAgentActivityPublishingActive(secrets).pipe(
-+    return Effect.all([
+@@ -326,7 +327,10 @@ export const make = Effect.gen(function* () {
+   // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
+   const scope = yield* Effect.scope;
+   const readRuntimeFields = Effect.all({
+-    agentActivityPublishing: readAgentActivityPublishingActive(secrets),
++    agentActivityPublishing: Effect.all([
 +      readAgentActivityPublishingActive(secrets),
 +      readDirectPushConfigured(secrets),
-+    ]).pipe(
-+      Effect.map(([relayPublishing, directPush]) => relayPublishing || directPush),
-       Effect.tap((active) =>
-         Effect.sync(() => {
-           lastAgentActivityPublishing = active;
++    ]).pipe(Effect.map(([relayPublishing, directPush]) => relayPublishing || directPush)),
+     alwaysOn: readAlwaysOn(secrets),
+   });
+   type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
 index 8158f5e96f..175ac94ebd 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
@@ -1677,10 +1676,10 @@ index 8158f5e96f..175ac94ebd 100644
    [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
    [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index f6009687cc..00f5431e35 100644
+index e70f1ea854..8adcda04fb 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -1308,6 +1308,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
+@@ -1383,6 +1383,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
      OrchestrationV2ThreadShell,
      | "projectId"
      | "creationSource"
@@ -1688,7 +1687,7 @@ index f6009687cc..00f5431e35 100644
      | "latestRunCompletedAt"
      | "archivedAt"
      | "snoozedUntil"
-@@ -10297,6 +10298,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -10819,6 +10820,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                id: state.thread.id,
                projectId: state.thread.projectId,
                creationSource: state.thread.creationSource,
@@ -1699,7 +1698,7 @@ index f6009687cc..00f5431e35 100644
                snoozedUntil: state.thread.snoozedUntil ?? null,
                snoozedAt: state.thread.snoozedAt ?? null,
 diff --git a/apps/server/src/relay/AgentAwarenessRelay.test.ts b/apps/server/src/relay/AgentAwarenessRelay.test.ts
-index 20e185cc67..2d5f768ebd 100644
+index a97bddbb3f..0ac17d4826 100644
 --- a/apps/server/src/relay/AgentAwarenessRelay.test.ts
 +++ b/apps/server/src/relay/AgentAwarenessRelay.test.ts
 @@ -34,6 +34,7 @@ import {
@@ -1718,7 +1717,7 @@ index 20e185cc67..2d5f768ebd 100644
    } = {},
  ) {
    const values = new Map<string, Uint8Array>(
-@@ -330,6 +332,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
+@@ -331,6 +333,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
      }),
      Effect.provideService(FetchHttpClient.Fetch, fetch),
      Effect.provide(NodeCrypto.layer),
@@ -1729,7 +1728,7 @@ index 20e185cc67..2d5f768ebd 100644
    );
    return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
  });
-@@ -486,6 +492,67 @@ describe("AgentAwarenessRelay", () => {
+@@ -487,6 +493,67 @@ describe("AgentAwarenessRelay", () => {
      }),
    );
  
@@ -1798,7 +1797,7 @@ index 20e185cc67..2d5f768ebd 100644
      Effect.gen(function* () {
        const { relay, currentShell, publications } = yield* makeTestRelay();
 diff --git a/apps/server/src/relay/AgentAwarenessRelay.ts b/apps/server/src/relay/AgentAwarenessRelay.ts
-index 95b68bf0a5..2fed2cc009 100644
+index e295d5e6ab..a7cc631ccc 100644
 --- a/apps/server/src/relay/AgentAwarenessRelay.ts
 +++ b/apps/server/src/relay/AgentAwarenessRelay.ts
 @@ -49,6 +49,7 @@ import {
@@ -1940,7 +1939,7 @@ index 95b68bf0a5..2fed2cc009 100644
      const environmentId = yield* serverEnvironment.getEnvironmentId;
      const projectSnapshot = yield* projects.snapshot;
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index e431ee0c37..e3ac374573 100644
+index f60b022a9a..43fa8ff8d5 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -134,6 +134,7 @@ import * as Keybindings from "./keybindings.ts";
@@ -1951,7 +1950,7 @@ index e431ee0c37..e3ac374573 100644
  import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
  import * as ServerSettings from "./serverSettings.ts";
  import * as ManagedLimits from "./policy/managedLimits.ts";
-@@ -878,6 +879,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+@@ -882,6 +883,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
    Layer.provideMerge(
      Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
    ),
@@ -1960,10 +1959,10 @@ index e431ee0c37..e3ac374573 100644
    Layer.provideMerge(
      Layer.mergeAll(
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 79dac85f59..731a69f8ac 100644
+index 902d55f8ca..6e0e36d363 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
-@@ -263,6 +263,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
+@@ -265,6 +265,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
  import * as DefectReporter from "./observability/DefectReporter.ts";
  import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
  import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -1971,7 +1970,7 @@ index 79dac85f59..731a69f8ac 100644
  import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
  import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
  import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
-@@ -1698,6 +1699,7 @@ export const layerWsRpc = (
+@@ -1777,6 +1778,7 @@ export const layerWsRpc = (
        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
        const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
@@ -1979,7 +1978,7 @@ index 79dac85f59..731a69f8ac 100644
        const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
        yield* Effect.addFinalizer(() =>
          Ref.get(rpcClientIds).pipe(
-@@ -3119,6 +3121,18 @@ export const layerWsRpc = (
+@@ -3198,6 +3200,18 @@ export const layerWsRpc = (
                ),
              ),
            ),
