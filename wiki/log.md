@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-06 change | Patches ported to nightly 5825; child-thread fields ride the compact shell wire (PR open) | porting/current-port.md | patches-port/, patches-tt/0002
 - 2026-12-06 change | iOS stats row and limits sheet show the Antigravity quota group of the thread's model (PR open) | status.md | docs/fork-changes.md, patches-ios/0003
 - 2026-12-06 change | iOS pins sit at the top of their folder on upstream's folders; old 0011 replaced, skip-own.json empty | porting/current-port.md | patches-ios/0011, patches-ios/0004
 - 2026-12-06 change | Patches ported to nightly 5812; 0011 left out of builds (upstream #49717 groups the mobile list by folder) | porting/current-port.md | patches-tt/, patches-ios/, skip-own.json

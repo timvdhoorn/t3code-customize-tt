@@ -6,15 +6,21 @@
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.15-nightly.20261206.5812 (`f418582c7f85`).
+- Shared patches: `patches-port/` targets nightly 0.1.15-nightly.20261206.5825 (`7e868f3029e5`).
 - `patches/` is upstream's and stays untouched.
 - Own patches: `patches-tt/` (18) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 11 = 31 commits. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
-- `covered-nightly.txt`: 0.1.15-nightly.20261206.5812.
+- `covered-nightly.txt`: 0.1.15-nightly.20261206.5825.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` leaves nothing out. `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
 
 ## Gotchas
+- 5825: the compact shell wire (#48467) needs a `THREAD_SHELL_WIRE_POLICY` entry and an `OrchestrationV2ThreadShellPatch` field for every shell field; `patches-tt/0002` adds its four as `keep`.
+- 5825: the opening socket subscription also sends `compactShell`, `compactIds` and `acceptShellDeltas` (`SHELL_WIRE_FLAGS` in `shell-sync.test.ts`), beside `SUBSCRIBE_FLAGS`.
+- 5825: usage access (`needsUsageAccess`, #48546) wins in `applyUsageLimits` and `resolveUsageLimitsAfterProbe`; the shared usage-limits patch checks it before its merge.
+- 5825: the selection toolbar is a `role="toolbar"` div with Cite and Read from here (#35910); `patches-tt/0015` wraps only the Cite button in its tooltip and renders its shortcut when `onCite` is set.
+- 5825: Machine load reads `summarizeHostStorage` and per-disk `disks` (#49104) and pauses when hidden; `patches-tt/0011` keeps `cpuCoreUtilization` and its core rows beside them.
+- 5825: the sidebar list motion counts `draftIds`; `patches-tt/0017` keeps `draggedProjectFolderId === null` there.
 - 5812: upstream's mobile folders (#49717) use `projectFolders` (`groups`, `buildProjectFolderSections`, `v2-project-folder` rows).
 - 5812: `patches-ios/0004` builds folder ranges over family rows; `patches-ios/0011` wraps `buildProjectFolderSections` (`threadListV2.folderPins.ts`) and puts the pinned rows in front of each folder.
 - 5812: the iOS stack must typecheck without a skipped own patch: `checks` stops on it, so fix leftovers in the patch that adds them (0004 kept `savedConnectionsById` and a double import until 2026-12-06).
