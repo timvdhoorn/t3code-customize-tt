@@ -11,26 +11,26 @@ thread compacts automatically comes from the provider thread.
 ---
  .../settings/SettingsFollowUpRouteScreen.tsx  |  18 +
  .../src/features/settings/settings-search.ts  |   2 +
- .../src/features/threads/ComposerStats.tsx    | 624 ++++++++++++++++++
+ .../src/features/threads/ComposerStats.tsx    | 624 ++++++++++++++++
  .../features/threads/NewTaskDraftScreen.tsx   |   1 +
  .../src/features/threads/ThreadComposer.tsx   |   2 +
- .../features/threads/ThreadDetailScreen.tsx   |  39 +-
+ .../features/threads/ThreadDetailScreen.tsx   |  40 +-
  .../features/threads/ThreadRouteScreen.tsx    |   1 +
  .../features/threads/composerStatsRow.test.ts | 214 ++++++
- .../src/features/threads/composerStatsRow.ts  | 124 ++++
+ .../src/features/threads/composerStatsRow.ts  | 124 +++
  apps/mobile/src/lib/storage.test.ts           |  10 +
  .../src/persistence/mobile-preferences.ts     |   5 +
- apps/mobile/src/state/composer-cache-usage.ts |  41 ++
- apps/mobile/src/state/use-composer-stats.ts   |  61 ++
+ apps/mobile/src/state/composer-cache-usage.ts |  41 +
+ apps/mobile/src/state/use-composer-stats.ts   |  63 ++
  .../src/state/use-thread-composer-state.ts    |  33 +
  .../lib/contextWindow.composerStats.test.ts   |  73 ++
  apps/web/src/lib/contextWindow.ts             |  32 +-
  packages/client-runtime/package.json          |   4 +
- .../src/state/composerStats.test.ts           | 597 +++++++++++++++++
- .../client-runtime/src/state/composerStats.ts | 391 +++++++++++
+ .../src/state/composerStats.test.ts           | 703 ++++++++++++++++++
+ .../client-runtime/src/state/composerStats.ts | 416 +++++++++++
  .../state/contextWindow.composerStats.test.ts |  18 +
  .../client-runtime/src/state/contextWindow.ts |  56 +-
- 21 files changed, 2298 insertions(+), 48 deletions(-)
+ 21 files changed, 2432 insertions(+), 48 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/ComposerStats.tsx
  create mode 100644 apps/mobile/src/features/threads/composerStatsRow.test.ts
  create mode 100644 apps/mobile/src/features/threads/composerStatsRow.ts
@@ -760,7 +760,7 @@ index 6f2bc47a16..37da3b7dff 100644
  
        <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
 diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-index 07904ac1b0..06d3d36d69 100644
+index 07904ac1b0..221bc20223 100644
 --- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 @@ -100,7 +100,7 @@ import {
@@ -790,13 +790,14 @@ index 07904ac1b0..06d3d36d69 100644
    readonly onReconnectEnvironment: () => void;
    readonly canSwitchThreadProvider: boolean;
    readonly onRespondToApproval: ApprovalResponder;
-@@ -1018,10 +1022,16 @@ function ThreadDetailBody(
+@@ -1018,10 +1022,17 @@ function ThreadDetailBody(
      ) ||
      (props.historyControls?.hasMoreHistory === true &&
        props.selectedThread.latestUserMessageAt !== null);
 +  const composerStatsData = useComposerStats({
 +    serverConfig: props.serverConfig,
 +    instanceId: props.selectedThread.modelSelection.instanceId,
++    model: props.selectedThread.modelSelection.model,
 +  });
 +  const composerStatsVisible = composerStatsData !== null && !isProviderSubagent;
    const composerOverlapHeight =
@@ -807,7 +808,7 @@ index 07904ac1b0..06d3d36d69 100644
        composerBottomInset;
    // The last collapse toggle; it only applies to the request it was made on.
    const [userInputToggle, setUserInputToggle] = useState<{
-@@ -2023,6 +2033,33 @@ function ThreadDetailBody(
+@@ -2023,6 +2034,33 @@ function ThreadDetailBody(
                            props.activePendingApproval === null &&
                            props.activePendingUserInput === null
                          }
@@ -1303,10 +1304,10 @@ index 0000000000..a918abb465
 +}
 diff --git a/apps/mobile/src/state/use-composer-stats.ts b/apps/mobile/src/state/use-composer-stats.ts
 new file mode 100644
-index 0000000000..379fbe2ac7
+index 0000000000..56be4cf946
 --- /dev/null
 +++ b/apps/mobile/src/state/use-composer-stats.ts
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,63 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { useMemo } from "react";
 +import { AsyncResult } from "effect/reactivity";
@@ -1315,6 +1316,7 @@ index 0000000000..379fbe2ac7
 +import {
 +  deriveComposerStats,
 +  selectComposerStatsTurns,
++  selectUsageLimitsForModel,
 +} from "@t3tools/client-runtime/state/composer-stats";
 +
 +import {
@@ -1333,6 +1335,7 @@ index 0000000000..379fbe2ac7
 +export function useComposerStats(input: {
 +  readonly serverConfig: T3ServerConfig | null;
 +  readonly instanceId: string;
++  readonly model: string | undefined;
 +}): MobileComposerStats | null {
 +  const preferences = useAtomValue(mobilePreferencesAtom);
 +  const enabled =
@@ -1340,13 +1343,13 @@ index 0000000000..379fbe2ac7
 +  const selected = useSelectedThreadProjection();
 +  const environmentId = useThreadSelection().selectedThreadDetailRef?.environmentId ?? null;
 +  const projection = selected?.projection ?? null;
-+  const { serverConfig, instanceId } = input;
++  const { serverConfig, instanceId, model } = input;
 +  return useMemo(() => {
 +    if (!enabled) return null;
 +    const provider = serverConfig?.providers.find((entry) => entry.instanceId === instanceId);
 +    const usageLimits = provider?.usageLimits
 +      ? {
-+          limits: provider.usageLimits,
++          limits: selectUsageLimitsForModel(provider.usageLimits, provider.driver, model),
 +          providerName: provider.displayName?.trim() || provider.instanceId,
 +        }
 +      : null;
@@ -1366,7 +1369,7 @@ index 0000000000..379fbe2ac7
 +      selectLastCacheUsage(selectComposerStatsTurns(projection)),
 +    );
 +    return { ...stats, lastCacheUsage };
-+  }, [enabled, projection, environmentId, serverConfig, instanceId]);
++  }, [enabled, projection, environmentId, serverConfig, instanceId, model]);
 +}
 diff --git a/apps/mobile/src/state/use-thread-composer-state.ts b/apps/mobile/src/state/use-thread-composer-state.ts
 index b533308b9b..213921092b 100644
@@ -1552,10 +1555,10 @@ index 8f071fb1db..494d260eb0 100644
        "default": "./src/state/auth.ts"
 diff --git a/packages/client-runtime/src/state/composerStats.test.ts b/packages/client-runtime/src/state/composerStats.test.ts
 new file mode 100644
-index 0000000000..ef406a4511
+index 0000000000..7c857b2b7a
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerStats.test.ts
-@@ -0,0 +1,597 @@
+@@ -0,0 +1,703 @@
 +import {
 +  NodeId,
 +  ProviderDriverKind,
@@ -1579,6 +1582,7 @@ index 0000000000..ef406a4511
 +  formatCachePercentage,
 +  deriveTurnElapsedMs,
 +  selectComposerLimitWindows,
++  selectUsageLimitsForModel,
 +  selectComposerStatsTurns,
 +  selectRecordedCompactions,
 +} from "./composerStats.ts";
@@ -2024,6 +2028,75 @@ index 0000000000..ef406a4511
 +  });
 +});
 +
++describe("selectUsageLimitsForModel", () => {
++  const checkedAt = "2026-10-04T16:00:00.000Z";
++  const window = (id: string, kind: "session" | "weekly", extra: object = {}) => ({
++    id,
++    kind,
++    label: id,
++    usedPercent: 12,
++    ...extra,
++  });
++  const antigravity = {
++    checkedAt,
++    windows: [
++      window("gemini-5h", "session"),
++      window("gemini-weekly", "weekly"),
++      window("3p-5h", "session"),
++      window("3p-weekly", "weekly"),
++    ],
++  };
++  const ids = (limits: { windows: ReadonlyArray<{ id: string }> }) =>
++    limits.windows.map((entry) => entry.id);
++
++  it("keeps the Gemini group for Gemini models on Antigravity", () => {
++    for (const model of ["gemini-3-pro", "gemini-pro-orchestrator-high"]) {
++      expect(ids(selectUsageLimitsForModel(antigravity, "antigravity", model))).toEqual([
++        "gemini-5h",
++        "gemini-weekly",
++      ]);
++    }
++  });
++
++  it("keeps the Claude and GPT group for Claude and GPT models on Antigravity", () => {
++    for (const model of ["claude-opus-5-5", "claude-sonnet-5-5", "gpt-oss-120b"]) {
++      expect(ids(selectUsageLimitsForModel(antigravity, "antigravity", model))).toEqual([
++        "3p-5h",
++        "3p-weekly",
++      ]);
++    }
++    const selected = selectComposerLimitWindows(
++      selectUsageLimitsForModel(antigravity, "antigravity", "claude-opus-5-5"),
++    );
++    expect(selected.map(({ window }) => window.id)).toEqual(["3p-5h", "3p-weekly"]);
++  });
++
++  it("leaves unknown models, other drivers and a missing model untouched", () => {
++    expect(selectUsageLimitsForModel(antigravity, "antigravity", "mystery")).toBe(antigravity);
++    expect(selectUsageLimitsForModel(antigravity, "codex", "claude-opus-5-5")).toBe(antigravity);
++    expect(selectUsageLimitsForModel(antigravity, "antigravity", undefined)).toBe(antigravity);
++  });
++
++  it("honours modelIds and providerIds for any driver", () => {
++    const limits = {
++      checkedAt,
++      windows: [
++        window("opus", "session", { modelIds: ["claude-opus-5-5"] }),
++        window("all", "weekly"),
++        window("other", "session", { providerIds: ["openai"] }),
++      ],
++    };
++    expect(ids(selectUsageLimitsForModel(limits, "claudeAgent", "claude-opus-5-5"))).toEqual([
++      "opus",
++      "all",
++    ]);
++    expect(ids(selectUsageLimitsForModel(limits, "opencode", "openai/gpt-5"))).toEqual([
++      "all",
++      "other",
++    ]);
++  });
++});
++
 +describe("deriveComposerStats", () => {
 +  const nodes = [{ id: NodeId.make("main"), kind: "root_turn", parentNodeId: null }] as const;
 +  const thread = { activeProviderThreadId: ProviderThreadId.make("active") };
@@ -2078,6 +2151,42 @@ index 0000000000..ef406a4511
 +        result.configuredClaudeThreshold,
 +      ).threshold,
 +    ).toBe(300_000);
++  });
++
++  it("derives the Antigravity turn, cache share and context from its own reports", () => {
++    const agyTurn = {
++      ...turn(1),
++      turnTokenUsage: {
++        usageScope: "main_agent",
++        usageStatus: "complete",
++        hasSubagents: false,
++        inputTokens: 1_000,
++        outputTokens: 50,
++        cachedInputTokens: 750,
++      },
++    } as OrchestrationV2ProviderTurn;
++    const providerThread = {
++      id: ProviderThreadId.make("active"),
++      providerInstanceId: "antigravity",
++      driver: ProviderDriverKind.make("antigravity"),
++      updatedAt: DateTime.makeUnsafe("2026-10-03T10:00:30Z"),
++      contextUsage: { usedTokens: 120_000, maxTokens: 1_000_000 },
++    } as never;
++    const result = deriveComposerStats(
++      {
++        thread,
++        nodes,
++        providerTurns: [agyTurn],
++        providerThreads: [providerThread],
++        turnItems: [],
++      },
++      {},
++      null,
++    );
++    expect(result.contextDriver).toBe("antigravity");
++    expect(result.context?.usedTokens).toBe(120_000);
++    expect(result.context?.usedPercentage).toBe(12);
++    expect(deriveTurnCachePercentage(result.turn?.turnTokenUsage)).toBe(75);
 +  });
 +
 +  it("explains why compacting is disabled, approvals first", () => {
@@ -2155,10 +2264,10 @@ index 0000000000..ef406a4511
 +});
 diff --git a/packages/client-runtime/src/state/composerStats.ts b/packages/client-runtime/src/state/composerStats.ts
 new file mode 100644
-index 0000000000..1331030220
+index 0000000000..df57898b2f
 --- /dev/null
 +++ b/packages/client-runtime/src/state/composerStats.ts
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,416 @@
 +import type {
 +  OrchestrationV2ProviderTurn,
 +  OrchestrationV2ThreadProjection,
@@ -2289,6 +2398,31 @@ index 0000000000..1331030220
 +    : window.kind === "weekly"
 +      ? resolve(msg("Week"))
 +      : window.label;
++}
++
++const ANTIGRAVITY_MODEL_FAMILY = /^(gemini|claude|gpt)-/;
++const ANTIGRAVITY_WINDOW_POOL = /^(gemini|3p)-/;
++
++export function selectUsageLimitsForModel(
++  limits: ServerProviderUsageLimits,
++  driver: string | undefined,
++  model: string | undefined,
++): ServerProviderUsageLimits {
++  if (model === undefined) return limits;
++  const windows = limits.windows.filter(
++    (window) =>
++      (window.modelIds === undefined || window.modelIds.includes(model)) &&
++      (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")),
++  );
++  const family = driver === "antigravity" ? ANTIGRAVITY_MODEL_FAMILY.exec(model)?.[1] : undefined;
++  const scoped =
++    family === undefined
++      ? windows
++      : windows.filter((window) => {
++          const pool = ANTIGRAVITY_WINDOW_POOL.exec(window.id)?.[1];
++          return pool === undefined || (pool === "gemini") === (family === "gemini");
++        });
++  return scoped.length === limits.windows.length ? limits : { ...limits, windows: scoped };
 +}
 +
 +export function selectComposerLimitWindows(
