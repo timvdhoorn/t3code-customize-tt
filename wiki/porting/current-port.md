@@ -12,12 +12,12 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - `covered-nightly.txt`: 0.1.15-nightly.20261206.5812.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
-- `skip-own.json` leaves `patches-ios/0011` (iOS project folders) out of builds; a port still applies it.
-- Upstream's mobile folders (#49717) replaced it; follow-up: pins in their own folder on top of upstream's folders.
+- `skip-own.json` leaves nothing out. `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
 
 ## Gotchas
 - 5812: upstream's mobile folders (#49717) use `projectFolders` (`groups`, `buildProjectFolderSections`, `v2-project-folder` rows).
-- 5812: `patches-ios/0011` renamed its own input `pinFolders` so both coexist; `patches-ios/0004` builds folder ranges over family rows.
+- 5812: `patches-ios/0004` builds folder ranges over family rows; `patches-ios/0011` wraps `buildProjectFolderSections` (`threadListV2.folderPins.ts`) and puts the pinned rows in front of each folder.
+- 5812: the iOS stack must typecheck without a skipped own patch: `checks` stops on it, so fix leftovers in the patch that adds them (0004 kept `savedConnectionsById` and a double import until 2026-12-06).
 - 5812: `formatContextWindowTokens(value, locale?)` takes the formatting locale (#49654); `patches-ios/0003` carries it into client-runtime.
 - 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.
 - 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.

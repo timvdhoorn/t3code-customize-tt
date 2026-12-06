@@ -1,0 +1,298 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: timvdhoorn <timvdhoorn@gmail.com>
+Date: Sun, 6 Dec 2026 13:16:43 +0100
+Subject: [PATCH 11/11] feat(mobile): keep pinned threads inside their project
+ folder
+
+With project folders on (upstream's boringSidebarEnabled), a pinned thread is listed at the top of its own project folder in pin order instead of above the folders. Pinned threads stay outside the six-thread folder preview, stay listed when the folder is collapsed, and keep a folder with only pinned threads visible. A pinned thread whose project has no folder stays above the folders. Move up/down is off for pinned rows inside a folder.
+---
+ .../threads/threadListV2.folderPins.test.ts   | 132 ++++++++++++++++++
+ .../threads/threadListV2.folderPins.ts        |  68 +++++++++
+ .../src/features/threads/threadListV2.ts      |  26 +++-
+ 3 files changed, 220 insertions(+), 6 deletions(-)
+ create mode 100644 apps/mobile/src/features/threads/threadListV2.folderPins.test.ts
+ create mode 100644 apps/mobile/src/features/threads/threadListV2.folderPins.ts
+
+diff --git a/apps/mobile/src/features/threads/threadListV2.folderPins.test.ts b/apps/mobile/src/features/threads/threadListV2.folderPins.test.ts
+new file mode 100644
+index 0000000000..ee9c35e2de
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadListV2.folderPins.test.ts
+@@ -0,0 +1,132 @@
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
++import type { ThreadListV2ProjectFolders } from "@t3tools/client-runtime/state/thread-list";
++import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++import { makeThreadShellFixture } from "../../test-fixtures";
++import { buildThreadListV2Items, buildThreadListV2ListItems } from "./threadListV2";
++
++const environmentId = EnvironmentId.make("environment-1");
++const NOW = "2026-06-02T00:00:00.000Z";
++const alpha = ProjectId.make("alpha");
++const beta = ProjectId.make("beta");
++const gamma = ProjectId.make("gamma");
++
++function thread(
++  id: string,
++  projectId: ProjectId,
++  minute: number,
++  pinOrder?: string,
++): EnvironmentThreadShell {
++  const at = `2026-06-01T10:${String(minute).padStart(2, "0")}:00.000Z`;
++  return makeThreadShellFixture({
++    environmentId,
++    id: ThreadId.make(id),
++    title: id,
++    projectId,
++    createdAt: at,
++    updatedAt: at,
++    ...(pinOrder === undefined ? {} : { pinnedAt: at, pinOrderKey: pinOrder }),
++  });
++}
++
++function folders(collapsed: readonly ProjectId[] = []): ThreadListV2ProjectFolders {
++  return {
++    groups: [alpha, beta].map((projectId) => ({
++      key: `folder:${projectId}`,
++      memberProjectRefs: [{ environmentId, projectId }],
++    })),
++    collapsedKeys: new Set(collapsed.map((projectId) => `folder:${projectId}`)),
++    showAllKeys: new Set(),
++  };
++}
++
++function rows(
++  threads: EnvironmentThreadShell[],
++  projectFolders: ThreadListV2ProjectFolders | null = folders(),
++) {
++  const layout = buildThreadListV2Items({
++    threads,
++    environmentId: null,
++    searchQuery: "",
++    now: NOW,
++    projectFolders,
++    selectedThreadKey: null,
++  });
++  return buildThreadListV2ListItems({
++    items: layout.items,
++    pendingTasks: [],
++    projectFolders: layout.projectFolders,
++    pinReorderEnvironmentIds: new Set([environmentId]),
++  }).map((row) => {
++    if (row.type === "v2-project-folder") return `[${row.folderKey} hidden ${row.hiddenCount}]`;
++    if (row.type === "v2-project-folder-more") return `[more ${row.hiddenCount}]`;
++    if (row.type === "v2-thread") {
++      const pin = row.item.pinned ? "📌" : "";
++      return `${pin}${row.item.thread.id}:${row.item.variant}${row.reorderSupported ? ":move" : ""}`;
++    }
++    return row.type;
++  });
++}
++
++const others = (projectId: ProjectId, count: number) =>
++  Array.from({ length: count }, (_, index) => thread(`${projectId}-${index}`, projectId, index));
++
++describe("pinned threads in project folders", () => {
++  it("lists a pinned thread at the top of its own folder in pin order", () => {
++    expect(
++      rows([
++        thread("alpha-pin-b", alpha, 1, "b"),
++        thread("alpha-pin-a", alpha, 2, "a"),
++        thread("beta-pin", beta, 3, "a0"),
++        ...others(alpha, 1),
++        ...others(beta, 1),
++      ]),
++    ).toEqual([
++      "[folder:alpha hidden 0]",
++      "📌alpha-pin-a:folder",
++      "📌alpha-pin-b:folder",
++      "alpha-0:folder",
++      "[folder:beta hidden 0]",
++      "📌beta-pin:folder",
++      "beta-0:folder",
++    ]);
++  });
++
++  it("keeps pinned threads outside the six-thread preview", () => {
++    expect(
++      rows([thread("pin-1", alpha, 50, "a"), thread("pin-2", alpha, 51, "b"), ...others(alpha, 8)]),
++    ).toEqual([
++      "[folder:alpha hidden 2]",
++      "📌pin-1:folder",
++      "📌pin-2:folder",
++      ...["alpha-7", "alpha-6", "alpha-5", "alpha-4", "alpha-3", "alpha-2"].map(
++        (id) => `${id}:folder`,
++      ),
++      "[more 2]",
++    ]);
++  });
++
++  it("keeps pinned threads listed when their folder is collapsed", () => {
++    expect(rows([thread("pin", alpha, 50, "a"), ...others(alpha, 3)], folders([alpha]))).toEqual([
++      "[folder:alpha hidden 3]",
++      "📌pin:folder",
++    ]);
++  });
++
++  it("shows a folder that holds only pinned threads", () => {
++    expect(rows([thread("pin", beta, 1, "a"), ...others(alpha, 1)])).toEqual([
++      "[folder:alpha hidden 0]",
++      "alpha-0:folder",
++      "[folder:beta hidden 0]",
++      "📌pin:folder",
++    ]);
++  });
++
++  it("keeps a pinned thread without a folder above the folders, movable", () => {
++    expect(rows([thread("loose", gamma, 1, "a"), thread("pin", alpha, 2, "b")])).toEqual([
++      "📌loose:card:move",
++      "[folder:alpha hidden 0]",
++      "📌pin:folder",
++    ]);
++  });
++});
+diff --git a/apps/mobile/src/features/threads/threadListV2.folderPins.ts b/apps/mobile/src/features/threads/threadListV2.folderPins.ts
+new file mode 100644
+index 0000000000..3f72a817b2
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadListV2.folderPins.ts
+@@ -0,0 +1,68 @@
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
++import {
++  buildProjectFolderSections,
++  type ThreadListV2ProjectFolder,
++  type ThreadListV2ProjectFolders,
++} from "@t3tools/client-runtime/state/thread-list";
++
++export interface ThreadListV2PinnedProjectFolder extends ThreadListV2ProjectFolder {
++  readonly pinnedCount: number;
++}
++
++export function buildProjectFolderSectionsWithPins(input: {
++  readonly projectFolders: ThreadListV2ProjectFolders;
++  readonly pinnedThreads: ReadonlyArray<EnvironmentThreadShell>;
++  readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
++  readonly selectedThreadKey: string | null;
++}): {
++  readonly folders: ThreadListV2PinnedProjectFolder[];
++  readonly visibleThreads: EnvironmentThreadShell[];
++  readonly pinnedElsewhere: EnvironmentThreadShell[];
++} {
++  const { groups } = input.projectFolders;
++  const folderKeyByProject = new Map<string, string>();
++  for (const group of groups) {
++    for (const ref of group.memberProjectRefs) {
++      folderKeyByProject.set(`${ref.environmentId}:${ref.projectId}`, group.key);
++    }
++  }
++  const pinnedByFolder = new Map<string, EnvironmentThreadShell[]>();
++  const pinnedElsewhere: EnvironmentThreadShell[] = [];
++  for (const thread of input.pinnedThreads) {
++    const folderKey = folderKeyByProject.get(`${thread.environmentId}:${thread.projectId}`);
++    if (folderKey === undefined) {
++      pinnedElsewhere.push(thread);
++      continue;
++    }
++    const pinned = pinnedByFolder.get(folderKey);
++    if (pinned) pinned.push(thread);
++    else pinnedByFolder.set(folderKey, [thread]);
++  }
++  const built = buildProjectFolderSections({
++    projectFolders: {
++      ...input.projectFolders,
++      groups: groups.map((group) =>
++        pinnedByFolder.has(group.key) ? { ...group, keepEmpty: true } : group,
++      ),
++    },
++    activeThreads: input.activeThreads,
++    startIndex: 0,
++    selectedThreadKey: input.selectedThreadKey,
++  });
++  const visibleThreads: EnvironmentThreadShell[] = [];
++  const folders = built.folders.map((folder) => {
++    const pinned = pinnedByFolder.get(folder.key) ?? [];
++    const startIndex = visibleThreads.length;
++    visibleThreads.push(
++      ...pinned,
++      ...built.visibleThreads.slice(folder.startIndex, folder.startIndex + folder.rowCount),
++    );
++    return {
++      ...folder,
++      startIndex,
++      rowCount: visibleThreads.length - startIndex,
++      pinnedCount: pinned.length,
++    };
++  });
++  return { folders, visibleThreads, pinnedElsewhere };
++}
+diff --git a/apps/mobile/src/features/threads/threadListV2.ts b/apps/mobile/src/features/threads/threadListV2.ts
+index 49ae65db48..67dece1a68 100644
+--- a/apps/mobile/src/features/threads/threadListV2.ts
++++ b/apps/mobile/src/features/threads/threadListV2.ts
+@@ -19,7 +19,6 @@ import {
+ import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+ import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
+ import {
+-  buildProjectFolderSections,
+   createMemoizedSettledThreadSorter,
+   deriveThreadListShelves,
+   partitionThreadList,
+@@ -85,6 +84,7 @@ import {
+ export * from "./threadListV2.childThreads";
+ 
+ import type { ThreadListProvider } from "../../state/thread-list-environments";
++import { buildProjectFolderSectionsWithPins } from "./threadListV2.folderPins";
+ import type { ThreadMoveAvailability } from "./threadOrder";
+ 
+ import { relativeTime } from "../../lib/time";
+@@ -805,7 +805,8 @@ export function buildThreadListV2ListItems(input: {
+     const reorderSupported =
+       !item.snoozed &&
+       (item.pinned
+-        ? input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
++        ? item.variant !== "folder" &&
++          input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
+         : input.workingShelfEnabled !== true &&
+           input.activeReorderEnvironmentIds?.has(item.thread.environmentId) === true);
+     const row: ThreadListV2ListItem = {
+@@ -1253,23 +1254,36 @@ export function buildThreadListV2Items(input: {
+       });
+     }
+   };
+-  pushFamilies(orderedPinned, { variant: "card", snoozed: false, pinned: true });
+   const builtFolders =
+     projectFolders === null
+       ? null
+-      : buildProjectFolderSections({
++      : buildProjectFolderSectionsWithPins({
+           projectFolders,
++          pinnedThreads: orderedPinned,
+           activeThreads: orderedActive,
+-          startIndex: 0,
+           selectedThreadKey,
+         });
++  pushFamilies(builtFolders?.pinnedElsewhere ?? orderedPinned, {
++    variant: "card",
++    snoozed: false,
++    pinned: true,
++  });
+   const folderRanges = (builtFolders?.folders ?? []).map((folder) => {
+     const startIndex = items.length;
+     const folderThreads = builtFolders!.visibleThreads.slice(
+       folder.startIndex,
+       folder.startIndex + folder.rowCount,
+     );
+-    pushFamilies(folderThreads, { variant: "folder", snoozed: false, pinned: false });
++    pushFamilies(folderThreads.slice(0, folder.pinnedCount), {
++      variant: "folder",
++      snoozed: false,
++      pinned: true,
++    });
++    pushFamilies(folderThreads.slice(folder.pinnedCount), {
++      variant: "folder",
++      snoozed: false,
++      pinned: false,
++    });
+     return { ...folder, startIndex, rowCount: items.length - startIndex };
+   });
+   if (builtFolders === null) {
