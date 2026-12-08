@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: timvdhoorn <timvdhoorn@gmail.com>
 Date: Thu, 15 Oct 2026 20:29:15 +0200
-Subject: [PATCH 03/18] feat(server): push agent activity directly to APNs
+Subject: [PATCH 03/19] feat(server): push agent activity directly to APNs
 
 A server with an APNs auth key in its secret store (direct-push-apns) sends
 agent notifications and Live Activity updates to APNs itself, for an app
@@ -24,11 +24,11 @@ Activity it filled itself. Without a key the server behaves as upstream.
  .../src/observability/RpcInstrumentation.ts   |   3 +
  .../src/orchestration-v2/ProjectionStore.ts   |   4 +
  .../src/relay/AgentAwarenessRelay.test.ts     |  67 +++
- apps/server/src/relay/AgentAwarenessRelay.ts  |  73 ++-
+ apps/server/src/relay/AgentAwarenessRelay.ts  |  78 ++-
  apps/server/src/server.ts                     |   2 +
  apps/server/src/ws.ts                         |  14 +
  packages/contracts/src/rpc.ts                 |  34 ++
- 13 files changed, 1746 insertions(+), 25 deletions(-)
+ 13 files changed, 1750 insertions(+), 26 deletions(-)
  create mode 100644 apps/server/src/directPush/ApnsTransport.ts
  create mode 100644 apps/server/src/directPush/DirectPush.test.ts
  create mode 100644 apps/server/src/directPush/DirectPush.ts
@@ -1638,7 +1638,7 @@ index 0000000000..9f14247a19
 +  );
 +}
 diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
-index 53794ec6ce..7b263b0c4e 100644
+index 0e5239f739..fe4531105e 100644
 --- a/apps/server/src/environment/ServerEnvironment.ts
 +++ b/apps/server/src/environment/ServerEnvironment.ts
 @@ -22,6 +22,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -1649,7 +1649,7 @@ index 53794ec6ce..7b263b0c4e 100644
  import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
  import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
  import * as ServerConfig from "../config.ts";
-@@ -328,7 +329,10 @@ export const make = Effect.gen(function* () {
+@@ -330,7 +331,10 @@ export const make = Effect.gen(function* () {
    // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
    const scope = yield* Effect.scope;
    const readRuntimeFields = Effect.all({
@@ -1676,10 +1676,10 @@ index 8158f5e96f..175ac94ebd 100644
    [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
    [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index 695b306bd0..36a2de22a3 100644
+index 8870c84ce6..952ef61206 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -1403,6 +1403,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
+@@ -1428,6 +1428,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
      OrchestrationV2ThreadShell,
      | "projectId"
      | "creationSource"
@@ -1687,7 +1687,7 @@ index 695b306bd0..36a2de22a3 100644
      | "latestRunCompletedAt"
      | "archivedAt"
      | "snoozedUntil"
-@@ -11767,6 +11768,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -11829,6 +11830,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                id: state.thread.id,
                projectId: state.thread.projectId,
                creationSource: state.thread.creationSource,
@@ -1698,7 +1698,7 @@ index 695b306bd0..36a2de22a3 100644
                snoozedUntil: state.thread.snoozedUntil ?? null,
                snoozedAt: state.thread.snoozedAt ?? null,
 diff --git a/apps/server/src/relay/AgentAwarenessRelay.test.ts b/apps/server/src/relay/AgentAwarenessRelay.test.ts
-index 90926b9a78..46ed5f2466 100644
+index 93a829ebac..fc6dd55470 100644
 --- a/apps/server/src/relay/AgentAwarenessRelay.test.ts
 +++ b/apps/server/src/relay/AgentAwarenessRelay.test.ts
 @@ -34,6 +34,7 @@ import {
@@ -1717,7 +1717,7 @@ index 90926b9a78..46ed5f2466 100644
    } = {},
  ) {
    const values = new Map<string, Uint8Array>(
-@@ -332,6 +334,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
+@@ -333,6 +335,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
      }),
      Effect.provideService(FetchHttpClient.Fetch, fetch),
      Effect.provide(NodeCrypto.layer),
@@ -1728,7 +1728,7 @@ index 90926b9a78..46ed5f2466 100644
    );
    return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
  });
-@@ -488,6 +494,67 @@ describe("AgentAwarenessRelay", () => {
+@@ -562,6 +568,67 @@ describe("AgentAwarenessRelay", () => {
      }),
    );
  
@@ -1797,10 +1797,10 @@ index 90926b9a78..46ed5f2466 100644
      Effect.gen(function* () {
        const { relay, currentShell, publications } = yield* makeTestRelay();
 diff --git a/apps/server/src/relay/AgentAwarenessRelay.ts b/apps/server/src/relay/AgentAwarenessRelay.ts
-index e295d5e6ab..a7cc631ccc 100644
+index 4918e94900..bdc87af3eb 100644
 --- a/apps/server/src/relay/AgentAwarenessRelay.ts
 +++ b/apps/server/src/relay/AgentAwarenessRelay.ts
-@@ -49,6 +49,7 @@ import {
+@@ -52,6 +52,7 @@ import {
    RELAY_URL_SECRET,
  } from "../cloud/config.ts";
  import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
@@ -1808,7 +1808,7 @@ index e295d5e6ab..a7cc631ccc 100644
  import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
  import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
  import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
-@@ -440,6 +441,11 @@ export const make = Effect.gen(function* () {
+@@ -443,6 +444,11 @@ export const make = Effect.gen(function* () {
    // its first alert time through parent renames, relinks and the parent's own requests.
    const childAlertByThread = new Map<ThreadId, SubagentAlert>();
    const subagentRequests = new Map<ThreadId, SubagentRequest>();
@@ -1820,7 +1820,7 @@ index e295d5e6ab..a7cc631ccc 100644
  
    const readSecretString = (name: string) =>
      secrets
-@@ -505,8 +511,9 @@ export const make = Effect.gen(function* () {
+@@ -540,8 +546,9 @@ export const make = Effect.gen(function* () {
    });
  
    const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
@@ -1831,7 +1831,7 @@ index e295d5e6ab..a7cc631ccc 100644
        yield* cancelPublishRetries;
        yield* resetPublishedConnection;
        yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
-@@ -514,8 +521,8 @@ export const make = Effect.gen(function* () {
+@@ -549,8 +556,8 @@ export const make = Effect.gen(function* () {
        });
        return;
      }
@@ -1842,7 +1842,19 @@ index e295d5e6ab..a7cc631ccc 100644
        yield* cancelPublishRetries;
        yield* resetPublishedConnection;
        yield* Effect.logDebug("agent activity publish skipped; relay link credentials unavailable", {
-@@ -524,9 +531,10 @@ export const make = Effect.gen(function* () {
+@@ -558,7 +565,10 @@ export const make = Effect.gen(function* () {
+       });
+       return;
+     }
+-    if (relayConfig.environmentCredential === rejectedEnvironmentCredential) {
++    if (
++      relayConfig?.environmentCredential === rejectedEnvironmentCredential &&
++      !directPushEnabled
++    ) {
+       yield* cancelPublishRetries;
+       yield* Effect.logDebug("agent activity publish skipped; relay rejected this link", {
+         threadId,
+@@ -566,9 +576,10 @@ export const make = Effect.gen(function* () {
        return;
      }
      if (
@@ -1856,7 +1868,7 @@ index e295d5e6ab..a7cc631ccc 100644
      ) {
        yield* resetPublishedConnection;
        publishedRelayConfig = relayConfig;
-@@ -537,7 +545,16 @@ export const make = Effect.gen(function* () {
+@@ -579,7 +590,16 @@ export const make = Effect.gen(function* () {
        readonly projectId: string | null;
        readonly state: RelayAgentActivityState | null;
        readonly reason: string;
@@ -1873,7 +1885,7 @@ index e295d5e6ab..a7cc631ccc 100644
        if (cachedRelayClient === undefined) {
          cachedRelayClient = yield* makeRelayClient(relayConfig);
        }
-@@ -678,6 +695,7 @@ export const make = Effect.gen(function* () {
+@@ -720,6 +740,7 @@ export const make = Effect.gen(function* () {
            projectId: unsettled.projectId,
            state: completion,
            reason: unsettled.reason,
@@ -1881,7 +1893,7 @@ index e295d5e6ab..a7cc631ccc 100644
          }).pipe(withRelayClientTracing);
          heldCompletions.delete(threadId);
          publishConfirmDeadlines.set(threadId, nowMs + 5_000);
-@@ -717,6 +735,7 @@ export const make = Effect.gen(function* () {
+@@ -759,6 +780,7 @@ export const make = Effect.gen(function* () {
        projectId: snapshot.projectId,
        state,
        reason: snapshot.reason,
@@ -1889,7 +1901,7 @@ index e295d5e6ab..a7cc631ccc 100644
      }).pipe(withRelayClientTracing);
      if (state !== null && childRequestId !== undefined) {
        childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
-@@ -857,24 +876,30 @@ export const make = Effect.gen(function* () {
+@@ -920,24 +942,30 @@ export const make = Effect.gen(function* () {
    });
  
    const publishActiveThreadsUnsafe = Effect.gen(function* () {
@@ -1939,7 +1951,7 @@ index e295d5e6ab..a7cc631ccc 100644
      const environmentId = yield* serverEnvironment.getEnvironmentId;
      const projectSnapshot = yield* projects.snapshot;
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index e8fa7df8cd..6c02cf3b7a 100644
+index 9211cd7942..3e3bc8f45d 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -139,6 +139,7 @@ import * as Keybindings from "./keybindings.ts";
@@ -1950,7 +1962,7 @@ index e8fa7df8cd..6c02cf3b7a 100644
  import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
  import * as ServerSettings from "./serverSettings.ts";
  import * as ManagedLimits from "./policy/managedLimits.ts";
-@@ -883,6 +884,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+@@ -886,6 +887,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
    Layer.provideMerge(
      Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
    ),
@@ -1959,7 +1971,7 @@ index e8fa7df8cd..6c02cf3b7a 100644
    Layer.provideMerge(
      Layer.mergeAll(
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index fe7c394efa..211f5577f1 100644
+index d740f286bd..e8aa11ed27 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -289,6 +289,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -1970,7 +1982,7 @@ index fe7c394efa..211f5577f1 100644
  import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
  import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
  import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
-@@ -2138,6 +2139,7 @@ export const layerWsRpc = (
+@@ -2156,6 +2157,7 @@ export const layerWsRpc = (
        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
        const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
@@ -1978,7 +1990,7 @@ index fe7c394efa..211f5577f1 100644
        const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
        yield* Effect.addFinalizer(() =>
          Ref.get(rpcClientIds).pipe(
-@@ -3710,6 +3712,18 @@ export const layerWsRpc = (
+@@ -3734,6 +3736,18 @@ export const layerWsRpc = (
                ),
              ),
            ),

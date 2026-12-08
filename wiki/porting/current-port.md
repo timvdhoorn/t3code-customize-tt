@@ -1,20 +1,29 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-06
+> Updated: 2026-12-09
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.15-nightly.20261206.5825 (`7e868f3029e5`).
+- Shared patches: `patches-port/` targets nightly 0.1.16-nightly.20261208.5927 (`8a2ae443ffc0`).
 - `patches/` is upstream's and stays untouched.
-- Own patches: `patches-tt/` (18) and `patches-ios/` (11); a port applies 2 shared commits (`patches-port/`, minus the skips) + 18 + 11 = 31 commits. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
-- `covered-nightly.txt`: 0.1.15-nightly.20261206.5825.
+- Own patches: `patches-tt/` (19) and `patches-ios/` (11); a port applies 2 shared + 19 + 11 = 32 commits.
+- `patches-tt/0019` is the Activity heatmap on the new-thread screen. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
+- `covered-nightly.txt`: 0.1.16-nightly.20261208.5927.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` leaves nothing out. `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
 
 ## Gotchas
+- 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test (`patches-tt/0002`, `0013`), not a later iOS one.
+- 5927: grouped rows (`outline`) come from `threadGroupRows`; `patches-ios/0004`'s `pushFamilies` passes them on.
+- 5927: settled group members stay adjacent (`adjacentGroupMembers` over `settledPage.visible`); Pinned takes `pinned` per head, since an unpinned group member sits there too.
+- 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
+- 5927: `contextMenuFallback.ts` ships `list-tree` upstream; `patches-tt/0002` no longer adds it.
+- 5927: `AgentElapsed` formats with `useFormattingLocale` (no server snapshot); a `renderToStaticMarkup` test mocks `~/i18n/I18nProvider`.
+- 5927: the model fallback label is `formatModelSlugName` (`Claude Opus 5.5`, not the slug).
+- 5927: `checks` needs about 14 GB free on devbox1; under memory pressure systemd-oomd kills it (exit 137) and the worktree stays at `HEAD~<ios count>`: check it out at the tip before rerunning.
 - 5825: the compact shell wire (#48467) needs a `THREAD_SHELL_WIRE_POLICY` entry and an `OrchestrationV2ThreadShellPatch` field for every shell field; `patches-tt/0002` adds its four as `keep`.
 - 5825: the opening socket subscription also sends `compactShell`, `compactIds` and `acceptShellDeltas` (`SHELL_WIRE_FLAGS` in `shell-sync.test.ts`), beside `SUBSCRIBE_FLAGS`.
 - 5825: usage access (`needsUsageAccess`, #48546) wins in `applyUsageLimits` and `resolveUsageLimitsAfterProbe`; the shared usage-limits patch checks it before its merge.
@@ -34,9 +43,6 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5799: row subagent badges count `thread.runningSubagentCount` (#48852, provider subagents); `patches-ios/0004` keeps `workerChips` beside it.
 - 5766: upstream deleted about 21k tests (#49319), whole files and single tests; a patch's edit to a deleted upstream test goes with it, a patch's own test stays.
 - 5766: an own test from a deleted file or test moves to a patch-owned file: `ProviderModelPicker.singleColumn.browser.test.tsx` (`patches-tt/0016`).
-- 5766: the compaction case of `patches-ios/0003` moved to `apps/web/src/lib/contextWindow.composerStats.test.ts`.
-- 5766: deleted upstream files leave the check lists: `modelPickerKeys.test.ts`, `Sidebar.drag.browser.test.tsx`, `Sidebar.folderRow.browser.test.tsx`, `mobileThemeRuntime.test.ts`, `generate-uniwind-themes.test.ts`.
-- 5766: `checks` stops on a listed file that no longer exists; `checks.json` still names the skipped stats tests, which it ignores.
 - 5766: `formatContextWindowTokens` rounds with `Math.round` (#49207); `patches-ios/0003` moved it to `packages/client-runtime/src/state/contextWindow.ts` and carries that change there.
 - 5766: `PendingBackgroundWorkTurnItem` gained `origin?: string` and `subagentId` (f9785f114f); `patches-tt/0006` narrows `origin` to the subagent union.
 - 5766: iOS thread search is `useThreadListSearchMatches({ threads, projects, ... })` (#47191); `ThreadNavigationSidebar` no longer imports `useThreadSearch`.

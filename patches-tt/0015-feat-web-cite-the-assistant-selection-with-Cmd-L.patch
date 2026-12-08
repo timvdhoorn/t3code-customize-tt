@@ -1,12 +1,12 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: x <a@b.c>
 Date: Fri, 27 Nov 2026 17:22:21 +0100
-Subject: [PATCH 15/18] feat(web): cite the assistant selection with Cmd+L
+Subject: [PATCH 15/19] feat(web): cite the assistant selection with Cmd+L
 
 ---
  apps/web/src/components/ChatView.tsx          |   3 +
  ...ctionToolbar.citeShortcut.browser.test.tsx | 239 ++++++++++++++++++
- .../chat/AssistantSelectionToolbar.tsx        |  99 +++++---
+ .../chat/AssistantSelectionToolbar.tsx        | 107 +++++---
  .../components/chat/CiteSelectionShortcut.tsx |   8 +
  .../src/components/chat/useChatShortcuts.ts   |   1 +
  .../settings/KeybindingsSettings.logic.ts     |   1 +
@@ -14,16 +14,16 @@ Subject: [PATCH 15/18] feat(web): cite the assistant selection with Cmd+L
  apps/web/src/lib/assistantSelectionCite.ts    |  28 ++
  packages/contracts/src/keybindings.ts         |   1 +
  packages/shared/src/keybindings.ts            |   1 +
- 10 files changed, 352 insertions(+), 37 deletions(-)
+ 10 files changed, 355 insertions(+), 42 deletions(-)
  create mode 100644 apps/web/src/components/chat/AssistantSelectionToolbar.citeShortcut.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/CiteSelectionShortcut.tsx
  create mode 100644 apps/web/src/lib/assistantSelectionCite.ts
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 2a53d4a984..6632e83bb1 100644
+index 3385c645af..bf22062679 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -242,6 +242,7 @@ import { isEditableFocused } from "../lib/editableFocus";
+@@ -240,6 +240,7 @@ import { isEditableFocused } from "../lib/editableFocus";
  import { hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
  import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
  import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
@@ -31,7 +31,7 @@ index 2a53d4a984..6632e83bb1 100644
  import { cn } from "~/lib/utils";
  import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
  import { toastManager } from "./ui/toast";
-@@ -3153,6 +3154,8 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3158,6 +3159,8 @@ export default function ChatView(props: ChatViewProps) {
            return false;
          openThreadFind(activeThreadKey);
        },
@@ -286,7 +286,7 @@ index 0000000000..1b8a0e7a74
 +  });
 +});
 diff --git a/apps/web/src/components/chat/AssistantSelectionToolbar.tsx b/apps/web/src/components/chat/AssistantSelectionToolbar.tsx
-index 6798587ab3..ec0dfc98b2 100644
+index 0848a4f02d..9e1c737fb1 100644
 --- a/apps/web/src/components/chat/AssistantSelectionToolbar.tsx
 +++ b/apps/web/src/components/chat/AssistantSelectionToolbar.tsx
 @@ -4,6 +4,7 @@ import {
@@ -295,11 +295,11 @@ index 6798587ab3..ec0dfc98b2 100644
  } from "@t3tools/contracts";
 +import { useAtomValue } from "@effect/atom-react";
  import { useGT } from "gt-react";
- import { QuoteIcon, Volume2Icon } from "lucide-react";
+ import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
  import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 @@ -18,8 +19,12 @@ import {
-   resolveSelectionActionPosition,
-   type SelectionActionPoint,
+   resolveSelectionToolbarMaxWidth,
+   resolveSelectionToolbarPosition,
  } from "~/lib/selectionActions";
 +import { shortcutLabelForCommand } from "~/keybindings";
 +import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -310,7 +310,7 @@ index 6798587ab3..ec0dfc98b2 100644
  
  export function AssistantSelectionToolbar({
    viewport,
-@@ -45,6 +50,10 @@ export function AssistantSelectionToolbar({
+@@ -51,6 +56,10 @@ export function AssistantSelectionToolbar({
    const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
    const backgroundThread = use(BackgroundThreadContext);
    const gt = useGT();
@@ -319,18 +319,17 @@ index 6798587ab3..ec0dfc98b2 100644
 +    "chat.citeSelection",
 +  );
  
-   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
    useLayoutEffect(() => {
-@@ -208,43 +217,59 @@ export function AssistantSelectionToolbar({
+@@ -219,48 +228,62 @@ export function AssistantSelectionToolbar({
    };
-   if (!onCite && !readable) return null;
+   if (!onCite && !onAskInSideChat && !readable) return null;
    return createPortal(
 -    <div
 -      ref={toolbarRef}
 -      role="toolbar"
 -      aria-label={gt`Selection actions`}
--      className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
--      style={{ left: selection.position.x, top: selection.position.y }}
+-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
 -      onPointerDown={(event) => event.preventDefault()}
 -      onKeyDown={(event) => {
 -        event.stopPropagation();
@@ -343,21 +342,27 @@ index 6798587ab3..ec0dfc98b2 100644
 -      {onCite ? (
 -        <Button
 -          type="button"
--          size="xs"
--          variant="glass"
+-          size="sm"
+-          variant="ghost"
 -          disabled={tooLong}
 -          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
 -          onClick={cite}
 -        >
--          <QuoteIcon aria-hidden="true" className="size-3.5" />
+-          <QuoteIcon aria-hidden="true" />
 -          {tooLong
 -            ? gt`Shorten selection`
 -            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
 -        </Button>
 -      ) : null}
+-      {onAskInSideChat ? (
+-        <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
+-          <MessagesSquareIcon aria-hidden="true" />
+-          {gt`Ask in side chat`}
+-        </Button>
+-      ) : null}
 -      {readable ? (
--        <Button type="button" size="xs" variant="glass" onClick={read}>
--          <Volume2Icon aria-hidden="true" className="size-3.5" />
+-        <Button type="button" size="sm" variant="ghost" onClick={read}>
+-          <Volume2Icon aria-hidden="true" />
 -          {gt`Read from here`}
 -        </Button>
 -      ) : null}
@@ -368,8 +373,7 @@ index 6798587ab3..ec0dfc98b2 100644
 +        ref={toolbarRef}
 +        role="toolbar"
 +        aria-label={gt`Selection actions`}
-+        className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
-+        style={{ left: selection.position.x, top: selection.position.y }}
++        className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
 +        onPointerDown={(event) => event.preventDefault()}
 +        onKeyDown={(event) => {
 +          event.stopPropagation();
@@ -390,26 +394,30 @@ index 6798587ab3..ec0dfc98b2 100644
 +            render={
 +              <Button
 +                type="button"
-+                size="xs"
-+                variant="glass"
++                size="sm"
++                variant="ghost"
 +                disabled={tooLong}
-+                aria-label={
-+                  tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
-+                }
++                aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
 +                aria-keyshortcuts={tooLong ? undefined : (citeShortcut ?? undefined)}
 +                onClick={cite}
 +              />
 +            }
 +          >
-+            <QuoteIcon aria-hidden="true" className="size-3.5" />
++            <QuoteIcon aria-hidden="true" />
 +            {tooLong
 +              ? gt`Shorten selection`
 +              : gt({ context: "verb, button that quotes the selected text" })`Cite`}
 +          </SharedTooltipTrigger>
 +        ) : null}
++        {onAskInSideChat ? (
++          <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
++            <MessagesSquareIcon aria-hidden="true" />
++            {gt`Ask in side chat`}
++          </Button>
++        ) : null}
 +        {readable ? (
-+          <Button type="button" size="xs" variant="glass" onClick={read}>
-+            <Volume2Icon aria-hidden="true" className="size-3.5" />
++          <Button type="button" size="sm" variant="ghost" onClick={read}>
++            <Volume2Icon aria-hidden="true" />
 +            {gt`Read from here`}
 +          </Button>
 +        ) : null}
@@ -433,7 +441,7 @@ index 0000000000..2ef05f284f
 +  return null;
 +}
 diff --git a/apps/web/src/components/chat/useChatShortcuts.ts b/apps/web/src/components/chat/useChatShortcuts.ts
-index a01be01d93..1434d8264a 100644
+index feb52049d7..9c3ab23924 100644
 --- a/apps/web/src/components/chat/useChatShortcuts.ts
 +++ b/apps/web/src/components/chat/useChatShortcuts.ts
 @@ -35,6 +35,7 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
@@ -457,7 +465,7 @@ index dabe55dd8b..4f47d3049a 100644
  
  export function commandLabel(command: KeybindingCommand, resolve: MessageResolver = m): string {
 diff --git a/apps/web/src/keybindings.test.ts b/apps/web/src/keybindings.test.ts
-index 6e0fc75415..bf3fd1a395 100644
+index b2b955a0d7..ec9c86c5ab 100644
 --- a/apps/web/src/keybindings.test.ts
 +++ b/apps/web/src/keybindings.test.ts
 @@ -157,6 +157,14 @@ const DEFAULT_BINDINGS = compile([
@@ -522,10 +530,10 @@ index 4bfc047af6..e21c10656d 100644
    "usage.cost",
    "usage.tokens",
 diff --git a/packages/shared/src/keybindings.ts b/packages/shared/src/keybindings.ts
-index 34b76acd98..b5b2a552bb 100644
+index 3a35c5a3f5..970acab157 100644
 --- a/packages/shared/src/keybindings.ts
 +++ b/packages/shared/src/keybindings.ts
-@@ -130,6 +130,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
+@@ -131,6 +131,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
    { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
    { key: "mod+alt+n", command: "chat.newWithoutProject", when: "!terminalFocus" },
    { key: "mod+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
