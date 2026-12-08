@@ -9,7 +9,7 @@ has no stats line in this fork. It includes the context-window fixes
 the stats read: compaction counts only once completed, and whether a
 thread compacts automatically comes from the provider thread.
 ---
- .../settings/SettingsFollowUpRouteScreen.tsx  |  18 +
+ .../settings/SettingsFollowUpRouteScreen.tsx  |  17 +
  .../src/features/settings/settings-search.ts  |   2 +
  .../src/features/threads/ComposerStats.tsx    | 624 ++++++++++++++++
  .../features/threads/NewTaskDraftScreen.tsx   |   1 +
@@ -30,7 +30,7 @@ thread compacts automatically comes from the provider thread.
  .../client-runtime/src/state/composerStats.ts | 416 +++++++++++
  .../state/contextWindow.composerStats.test.ts |  18 +
  .../client-runtime/src/state/contextWindow.ts |  56 +-
- 21 files changed, 2432 insertions(+), 48 deletions(-)
+ 21 files changed, 2431 insertions(+), 48 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/ComposerStats.tsx
  create mode 100644 apps/mobile/src/features/threads/composerStatsRow.test.ts
  create mode 100644 apps/mobile/src/features/threads/composerStatsRow.ts
@@ -42,31 +42,23 @@ thread compacts automatically comes from the provider thread.
  create mode 100644 packages/client-runtime/src/state/contextWindow.composerStats.test.ts
 
 diff --git a/apps/mobile/src/features/settings/SettingsFollowUpRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsFollowUpRouteScreen.tsx
-index 2d7c93fff3..8332b4be10 100644
+index 43eda7d791..910d174d91 100644
 --- a/apps/mobile/src/features/settings/SettingsFollowUpRouteScreen.tsx
 +++ b/apps/mobile/src/features/settings/SettingsFollowUpRouteScreen.tsx
-@@ -12,6 +12,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
- import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
- import { SettingsSection } from "./components/SettingsSection";
- import { SettingsScreen } from "./components/SettingsScreen";
-+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
- 
- const FOLLOW_UP_OPTIONS: ReadonlyArray<{
-   readonly behavior: FollowUpBehavior;
-@@ -40,6 +41,9 @@ export function SettingsFollowUpRouteScreen() {
-   const selectedBehavior = AsyncResult.isSuccess(preferencesResult)
-     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
-     : null;
+@@ -44,6 +44,9 @@ export function SettingsFollowUpRouteScreen() {
+   const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
+     ? preferencesResult.value.streamingHapticsEnabled === true
+     : false;
 +  const statsForNerdsEnabled =
 +    AsyncResult.isSuccess(preferencesResult) &&
 +    preferencesResult.value.statsForNerdsEnabled === true;
  
    const content = (
      <ScrollView
-@@ -70,6 +74,20 @@ export function SettingsFollowUpRouteScreen() {
-           keyboard, hold <Var>{Platform.OS === "android" ? "Ctrl" : "Command"}</Var> while sending.
-         </T>
-       </Text>
+@@ -88,6 +91,20 @@ export function SettingsFollowUpRouteScreen() {
+           }}
+         />
+       </SettingsSection>
 +      <SettingsSection title={gt`Composer`}>
 +        <SettingsSwitchRow
 +          icon="chart.bar.xaxis"
@@ -85,13 +77,13 @@ index 2d7c93fff3..8332b4be10 100644
    );
  
 diff --git a/apps/mobile/src/features/settings/settings-search.ts b/apps/mobile/src/features/settings/settings-search.ts
-index 8834492a31..56c56bf02b 100644
+index 4707527b4d..652785d926 100644
 --- a/apps/mobile/src/features/settings/settings-search.ts
 +++ b/apps/mobile/src/features/settings/settings-search.ts
-@@ -141,6 +141,8 @@ const SETTINGS_SEARCH_TERMS = {
-     msg({ context: "settings search keyword" })`queue`,
-     msg({ context: "settings search keyword" })`steer`,
-     msg({ context: "settings search keyword" })`while the agent is running`,
+@@ -148,6 +148,8 @@ const SETTINGS_SEARCH_TERMS = {
+     msg({ context: "settings search keyword" })`streaming haptics`,
+     msg({ context: "settings search keyword" })`vibration`,
+     msg({ context: "settings search keyword" })`vibrate`,
 +    msg({ context: "settings search keyword" })`stats for nerds`,
 +    msg({ context: "settings search keyword" })`composer`,
    ],
@@ -740,10 +732,10 @@ index db2c318917..d9f8e62162 100644
          onSendMessage={handleStart}
          offersSideChat={false}
 diff --git a/apps/mobile/src/features/threads/ThreadComposer.tsx b/apps/mobile/src/features/threads/ThreadComposer.tsx
-index 6f2bc47a16..37da3b7dff 100644
+index 26e57b70ed..594217e499 100644
 --- a/apps/mobile/src/features/threads/ThreadComposer.tsx
 +++ b/apps/mobile/src/features/threads/ThreadComposer.tsx
-@@ -159,6 +159,7 @@ export interface ThreadComposerProps {
+@@ -160,6 +160,7 @@ export interface ThreadComposerProps {
    /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
    readonly onFreshSession?: () => void;
    readonly offersSideChat?: boolean;
@@ -751,7 +743,7 @@ index 6f2bc47a16..37da3b7dff 100644
    readonly serverConfig: T3ServerConfig | null;
    readonly queueCount: number;
    readonly activeThreadBusy: boolean;
-@@ -1188,6 +1189,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
+@@ -1189,6 +1190,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
              <T>This connection cannot control this task. You can still edit your draft.</T>
            </Text>
          ) : null}
@@ -760,10 +752,10 @@ index 6f2bc47a16..37da3b7dff 100644
  
        <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
 diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-index 01fd356d16..08ac6e651e 100644
+index 4a480d53ea..52fce55e35 100644
 --- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
-@@ -100,7 +100,7 @@ import {
+@@ -107,7 +107,7 @@ import {
    useState,
    useSyncExternalStore,
  } from "react";
@@ -772,7 +764,7 @@ index 01fd356d16..08ac6e651e 100644
  import { m } from "../../i18n/messages";
  import {
    AppState,
-@@ -224,6 +224,9 @@ import {
+@@ -233,6 +233,9 @@ import {
    type ThreadComposerProps,
  } from "./ThreadComposer";
  import { ComposerPopoverHost } from "./ComposerPopoverHost";
@@ -782,7 +774,7 @@ index 01fd356d16..08ac6e651e 100644
  import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
  import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
  import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
-@@ -333,6 +336,7 @@ export interface ThreadDetailScreenProps {
+@@ -344,6 +347,7 @@ export interface ThreadDetailScreenProps {
    ) => Promise<MessageId | null>;
    /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
    readonly onSendCommand: (text: string) => Promise<MessageId | null>;
@@ -790,7 +782,7 @@ index 01fd356d16..08ac6e651e 100644
    readonly onReconnectEnvironment: () => void;
    readonly canSwitchThreadProvider: boolean;
    readonly onRespondToApproval: ApprovalResponder;
-@@ -1024,10 +1028,17 @@ function ThreadDetailBody(
+@@ -1091,10 +1095,17 @@ function ThreadDetailBody(
      ) ||
      (props.historyControls?.hasMoreHistory === true &&
        props.selectedThread.latestUserMessageAt !== null);
@@ -808,7 +800,7 @@ index 01fd356d16..08ac6e651e 100644
        composerBottomInset;
    // The last collapse toggle; it only applies to the request it was made on.
    const [userInputToggle, setUserInputToggle] = useState<{
-@@ -2033,6 +2044,33 @@ function ThreadDetailBody(
+@@ -2138,6 +2149,33 @@ function ThreadDetailBody(
                            props.activePendingApproval === null &&
                            props.activePendingUserInput === null
                          }
@@ -843,10 +835,10 @@ index 01fd356d16..08ac6e651e 100644
                          queueCount={props.selectedThreadQueueCount}
                          activeThreadBusy={props.activeThreadBusy}
 diff --git a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
-index d2598aff9b..8d3fd0b702 100644
+index 6a1dfab8d2..681e150a4f 100644
 --- a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
 +++ b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
-@@ -1532,6 +1532,7 @@ function ThreadRouteContent(
+@@ -1564,6 +1564,7 @@ function ThreadRouteContent(
          onSendMessage={composer.onSendMessage}
          offersSideChat={composer.sideChatUnavailableReason === null}
          onSendCommand={composer.onSendCommand}
@@ -1226,10 +1218,10 @@ index 94b40e3609..e5b51275b0 100644
      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
      await mocks.setItemAsync("t3code.preferences", JSON.stringify({ baseFontSize: 19 }));
 diff --git a/apps/mobile/src/persistence/mobile-preferences.ts b/apps/mobile/src/persistence/mobile-preferences.ts
-index 8b4d752ee2..c211d485db 100644
+index 827139bf15..d75081f940 100644
 --- a/apps/mobile/src/persistence/mobile-preferences.ts
 +++ b/apps/mobile/src/persistence/mobile-preferences.ts
-@@ -178,6 +178,7 @@ export interface Preferences {
+@@ -180,6 +180,7 @@ export interface Preferences {
    readonly workflowQuestionKind?: string;
    readonly useLastProjectForNewThreads?: boolean;
    readonly lastThreadProject?: typeof ThreadProject.Type;
@@ -1237,7 +1229,7 @@ index 8b4d752ee2..c211d485db 100644
    readonly modelFavorites?: ReadonlyArray<{
      readonly provider: ProviderInstanceId;
      readonly model: string;
-@@ -281,6 +282,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -284,6 +285,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
      workflowQuestionKind?: string;
      useLastProjectForNewThreads?: boolean;
      lastThreadProject?: typeof ThreadProject.Type;
@@ -1245,7 +1237,7 @@ index 8b4d752ee2..c211d485db 100644
      modelFavorites?: Preferences["modelFavorites"];
      threadListSettledShelfExpanded?: boolean;
      threadListSnoozedShelfExpanded?: boolean;
-@@ -472,6 +474,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
+@@ -478,6 +480,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
    if (isThreadProject(parsed.lastThreadProject)) {
      preferences.lastThreadProject = parsed.lastThreadProject;
    }
@@ -1539,7 +1531,7 @@ index 9b1e697efc..b4e8bb5647 100644
 -}
 +export * from "@t3tools/client-runtime/state/context-window";
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index 860e5d45f6..4d87e6ec42 100644
+index 111abc9c41..b70ce0e060 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
 @@ -260,6 +260,10 @@
@@ -2709,10 +2701,10 @@ index 0000000000..e4fa6a8771
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/contextWindow.ts b/packages/client-runtime/src/state/contextWindow.ts
-index dff3293a96..c7ba01563b 100644
+index a6cd361251..e6e19ecc29 100644
 --- a/packages/client-runtime/src/state/contextWindow.ts
 +++ b/packages/client-runtime/src/state/contextWindow.ts
-@@ -149,7 +149,13 @@ export function deriveLatestContextWindowSnapshot(
+@@ -167,7 +167,13 @@ export function deriveLatestContextWindowSnapshot(
      );
      // Usage reported before the compaction describes the context it just discarded; usage at
      // the same instant is the provider's own post-compaction report.
@@ -2727,7 +2719,7 @@ index dff3293a96..c7ba01563b 100644
        return compactionSnapshot(
          latestCompletedCompaction,
          liveUsage?.maxTokens ?? asFiniteNumber(providerThread?.contextUsage?.maxTokens),
-@@ -184,8 +190,11 @@ export function deriveLatestContextWindowSnapshot(
+@@ -202,8 +208,11 @@ export function deriveLatestContextWindowSnapshot(
        lastReasoningOutputTokens: null,
        toolUses: null,
        durationMs: null,
@@ -2741,7 +2733,7 @@ index dff3293a96..c7ba01563b 100644
        categories: liveUsage.categories ?? null,
        cost: null,
        updatedAt: liveUsage.updatedAt,
-@@ -227,19 +236,6 @@ export function deriveLatestContextWindowSnapshot(
+@@ -245,19 +254,6 @@ export function deriveLatestContextWindowSnapshot(
        updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
      };
    }
@@ -2761,7 +2753,7 @@ index dff3293a96..c7ba01563b 100644
    return null;
  }
  
-@@ -369,3 +365,31 @@ export function compactBeforeSendTokens(input: {
+@@ -390,3 +386,31 @@ export function compactBeforeSendTokens(input: {
      ? contextWindow.usedTokens
      : null;
  }

@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-09 change | Patches ported to nightly 5927 (thread groups); Activity heatmap on the new-thread screen as patches-tt/0019 | porting/current-port.md | patches-port/, patches-tt/, patches-ios/
 - 2026-12-06 change | Patches ported to nightly 5825; child-thread fields ride the compact shell wire (PR open) | porting/current-port.md | patches-port/, patches-tt/0002
 - 2026-12-06 change | iOS stats row and limits sheet show the Antigravity quota group of the thread's model (PR open) | status.md | docs/fork-changes.md, patches-ios/0003
 - 2026-12-06 change | iOS pins sit at the top of their folder on upstream's folders; old 0011 replaced, skip-own.json empty | porting/current-port.md | patches-ios/0011, patches-ios/0004
