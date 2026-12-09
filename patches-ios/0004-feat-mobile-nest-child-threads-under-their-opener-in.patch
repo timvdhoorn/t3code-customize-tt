@@ -16,7 +16,7 @@ Subject: [PATCH 04/11] feat(mobile): nest child threads under their opener in
  .../features/threads/thread-list-v2-items.tsx | 564 +++++++++++++++-
  .../threads/threadListV2.childThreads.test.ts | 610 ++++++++++++++++++
  .../threads/threadListV2.childThreads.ts      | 109 ++++
- .../src/features/threads/threadListV2.ts      | 585 ++++++++++++++---
+ .../src/features/threads/threadListV2.ts      | 581 ++++++++++++++---
  .../features/threads/threadRowWorkers.test.ts |  41 ++
  .../use-thread-list-v2-shelf-preferences.ts   | 109 +++-
  .../src/features/threads/useThreadListV2.ts   |  12 +-
@@ -25,7 +25,7 @@ Subject: [PATCH 04/11] feat(mobile): nest child threads under their opener in
  apps/mobile/src/state/threads.ts              |   1 +
  .../state/threadShell.childThreads.test.ts    |  72 ++-
  .../client-runtime/src/state/threadShell.ts   |  36 ++
- 20 files changed, 2370 insertions(+), 146 deletions(-)
+ 20 files changed, 2370 insertions(+), 142 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/thread-list-v2-items.childThreads.tsx
  create mode 100644 apps/mobile/src/features/threads/threadListV2.childThreads.test.ts
  create mode 100644 apps/mobile/src/features/threads/threadListV2.childThreads.ts
@@ -2313,21 +2313,18 @@ index 0000000000..17a9bb99d6
 +  );
 +}
 diff --git a/apps/mobile/src/features/threads/threadListV2.ts b/apps/mobile/src/features/threads/threadListV2.ts
-index 507dd0daac..730f3debf4 100644
+index 419e8f37cc..d00b74dbfa 100644
 --- a/apps/mobile/src/features/threads/threadListV2.ts
 +++ b/apps/mobile/src/features/threads/threadListV2.ts
-@@ -28,10 +28,8 @@ import {
-   buildProjectFolderSections,
-   createMemoizedSettledThreadSorter,
-   deriveThreadListShelves,
--  filterVisibleThreadListThreads,
+@@ -31,7 +31,6 @@ import {
+   filterVisibleThreadListThreads,
    partitionThreadList,
    projectFolderListItemsAreEqual,
 -  resolveThreadListSection,
    searchThreadList,
    spliceProjectFolderListItems,
    THREAD_LIST_SETTLED_INITIAL_COUNT,
-@@ -48,15 +46,49 @@ import {
+@@ -48,15 +47,49 @@ import {
    resolveThreadListStatus,
    type ThreadListStatus,
  } from "@t3tools/client-runtime/state/thread-status";
@@ -2378,7 +2375,7 @@ index 507dd0daac..730f3debf4 100644
  
  import type { ThreadListProvider } from "../../state/thread-list-environments";
  import type { ThreadMoveAvailability } from "./threadOrder";
-@@ -344,6 +376,76 @@ export function threadListV2RowAccessibilityLabel(
+@@ -344,6 +377,76 @@ export function threadListV2RowAccessibilityLabel(
  
  export const resolveThreadListV2RowStatus = resolveThreadListRowStatus;
  
@@ -2455,14 +2452,14 @@ index 507dd0daac..730f3debf4 100644
  export function getThreadListV2OrderedSection(input: {
    readonly threads: readonly EnvironmentThreadShell[];
    readonly section: "pinned" | "active";
-@@ -354,23 +456,7 @@ export function getThreadListV2OrderedSection(input: {
+@@ -354,23 +457,10 @@ export function getThreadListV2OrderedSection(input: {
    readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
    readonly queuedThreadKeys?: ReadonlySet<string>;
  }): EnvironmentThreadShell[] {
 -  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
--  const visible = filterVisibleThreadListThreads(input.threads, {
--    delegatedUnderParent: input.delegatedUnderParent,
--  });
+   const visible = filterVisibleThreadListThreads(input.threads, {
+     delegatedUnderParent: input.delegatedUnderParent,
+   });
 -  const threads = visible.filter((thread) => {
 -    const snoozed =
 -      (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
@@ -2480,8 +2477,8 @@ index 507dd0daac..730f3debf4 100644
    const ordered =
      input.section === "pinned"
        ? sortPinnedThreadsByOrderKey(threads)
-@@ -382,6 +468,8 @@ export function getThreadListV2OrderedSection(input: {
-   return applyPendingThreadOrder(ordered, input.section, pending);
+@@ -383,6 +473,8 @@ export function getThreadListV2OrderedSection(input: {
+   return [...adjacentGroupMembers(applyPendingThreadOrder(ordered, input.section, pending))];
  }
  
 +const NO_CHILD_THREAD_FOLDS: ChildThreadFolds = { collapsed: [], expandedInSettled: [] };
@@ -2489,7 +2486,7 @@ index 507dd0daac..730f3debf4 100644
  export interface ThreadListV2Item {
    readonly outline?: ThreadGroupRow | undefined;
    readonly thread: EnvironmentThreadShell;
-@@ -390,6 +478,71 @@ export interface ThreadListV2Item {
+@@ -391,6 +483,71 @@ export interface ThreadListV2Item {
    readonly pinned: boolean;
    readonly wokeAt: string | null;
    readonly isLast: boolean;
@@ -2561,7 +2558,7 @@ index 507dd0daac..730f3debf4 100644
  }
  
  export interface ThreadListV2Layout {
-@@ -398,6 +551,7 @@ export interface ThreadListV2Layout {
+@@ -399,6 +556,7 @@ export interface ThreadListV2Layout {
    readonly hiddenSettledCount: number;
    /** The settled rows the shelf may list, before its visible limit. */
    readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
@@ -2569,7 +2566,7 @@ index 507dd0daac..730f3debf4 100644
    readonly workingCount: number;
    readonly workingShelfHeaderIndex: number | null;
    readonly snoozedCount: number;
-@@ -425,6 +579,22 @@ export interface ThreadListV2ThreadListItem {
+@@ -426,6 +584,22 @@ export interface ThreadListV2ThreadListItem {
    readonly canMoveDown: boolean;
  }
  
@@ -2592,7 +2589,7 @@ index 507dd0daac..730f3debf4 100644
  export interface ThreadListV2PendingListItem {
    readonly type: "v2-pending";
    readonly key: string;
-@@ -460,6 +630,7 @@ export interface ThreadListV2SettledShelfListItem {
+@@ -461,6 +635,7 @@ export interface ThreadListV2SettledShelfListItem {
  
  export type ThreadListV2ListItem =
    | ThreadListV2ThreadListItem
@@ -2600,7 +2597,7 @@ index 507dd0daac..730f3debf4 100644
    | ThreadListV2PendingListItem
    | ThreadListV2ProjectFolderListItem
    | ThreadListV2ProjectFolderMoreListItem
-@@ -472,6 +643,7 @@ export function isThreadListV2ListItem(value: {
+@@ -473,6 +648,7 @@ export function isThreadListV2ListItem(value: {
  }): value is ThreadListV2ListItem {
    return (
      value.type === "v2-thread" ||
@@ -2608,7 +2605,7 @@ index 507dd0daac..730f3debf4 100644
      value.type === "v2-pending" ||
      value.type === "v2-project-folder" ||
      value.type === "v2-project-folder-more" ||
-@@ -481,6 +653,8 @@ export function isThreadListV2ListItem(value: {
+@@ -482,6 +658,8 @@ export function isThreadListV2ListItem(value: {
    );
  }
  
@@ -2617,7 +2614,7 @@ index 507dd0daac..730f3debf4 100644
  /** Compare rebuilt items by content so minute ticks and partition runs do not re-render every mounted row. */
  export function threadListV2ListItemsAreEqual(
    previous: ThreadListV2ListItem,
-@@ -497,6 +671,16 @@ export function threadListV2ListItemsAreEqual(
+@@ -498,6 +676,16 @@ export function threadListV2ListItemsAreEqual(
          previous.item.snoozed === item.item.snoozed &&
          previous.item.pinned === item.item.pinned &&
          previous.item.wokeAt === item.item.wokeAt &&
@@ -2634,7 +2631,7 @@ index 507dd0daac..730f3debf4 100644
          previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
          previous.timeLabel === item.timeLabel &&
          previous.snoozePresetMinute === item.snoozePresetMinute &&
-@@ -506,6 +690,23 @@ export function threadListV2ListItemsAreEqual(
+@@ -507,6 +695,23 @@ export function threadListV2ListItemsAreEqual(
          previous.canMoveUp === item.canMoveUp &&
          previous.canMoveDown === item.canMoveDown
        );
@@ -2658,7 +2655,7 @@ index 507dd0daac..730f3debf4 100644
      case "v2-pending":
        return (
          previous.type === "v2-pending" &&
-@@ -564,6 +765,10 @@ function resolveThreadListV2ItemTimeLabel(
+@@ -565,6 +770,10 @@ function resolveThreadListV2ItemTimeLabel(
    );
  }
  
@@ -2669,7 +2666,7 @@ index 507dd0daac..730f3debf4 100644
  export function buildThreadListV2ListItems(input: {
    readonly items: ReadonlyArray<ThreadListV2Item>;
    readonly pendingTasks: ReadonlyArray<PendingNewTask>;
-@@ -589,7 +794,7 @@ export function buildThreadListV2ListItems(input: {
+@@ -590,7 +799,7 @@ export function buildThreadListV2ListItems(input: {
  }): ThreadListV2ListItem[] {
    const resolve = input.resolve ?? m;
    const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
@@ -2678,7 +2675,7 @@ index 507dd0daac..730f3debf4 100644
      const snoozeWakeLabelText =
        item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
          ? snoozeWakeLabel(item.thread.snoozedUntil, { now: input.snoozeLabelNow }, resolve)
-@@ -612,7 +817,7 @@ export function buildThreadListV2ListItems(input: {
+@@ -613,7 +822,7 @@ export function buildThreadListV2ListItems(input: {
          ? input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
          : input.workingShelfEnabled !== true &&
            input.activeReorderEnvironmentIds?.has(item.thread.environmentId) === true);
@@ -2687,7 +2684,7 @@ index 507dd0daac..730f3debf4 100644
        type: "v2-thread",
        key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
        item,
-@@ -626,7 +831,57 @@ export function buildThreadListV2ListItems(input: {
+@@ -627,7 +836,57 @@ export function buildThreadListV2ListItems(input: {
        canMoveUp: move?.canMoveUp === true,
        canMoveDown: move?.canMoveDown === true,
      };
@@ -2745,7 +2742,7 @@ index 507dd0daac..730f3debf4 100644
    const pendingItems = input.pendingTasks.map((pendingTask, index): ThreadListV2ListItem => ({
      type: "v2-pending",
      key: `v2-${pendingTask.key}`,
-@@ -640,15 +895,20 @@ export function buildThreadListV2ListItems(input: {
+@@ -641,15 +900,20 @@ export function buildThreadListV2ListItems(input: {
    const snoozedShelfHeaderIndex = input.snoozedShelfHeaderIndex ?? null;
    const settledCount = input.settledCount ?? 0;
    const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
@@ -2769,7 +2766,7 @@ index 507dd0daac..730f3debf4 100644
    ];
    if (workingShelfHeaderIndex !== null && workingCount > 0) {
      result.push({
-@@ -658,7 +918,7 @@ export function buildThreadListV2ListItems(input: {
+@@ -659,7 +923,7 @@ export function buildThreadListV2ListItems(input: {
        expanded: input.workingShelfExpanded === true,
        disabled: shelfDisabled,
      });
@@ -2778,7 +2775,7 @@ index 507dd0daac..730f3debf4 100644
    }
    if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
      result.push({
-@@ -668,7 +928,7 @@ export function buildThreadListV2ListItems(input: {
+@@ -669,7 +933,7 @@ export function buildThreadListV2ListItems(input: {
        expanded: input.snoozedShelfExpanded === true,
        disabled: shelfDisabled,
      });
@@ -2787,7 +2784,7 @@ index 507dd0daac..730f3debf4 100644
    }
    if (settledShelfHeaderIndex !== null && settledCount > 0) {
      result.push({
-@@ -678,13 +938,23 @@ export function buildThreadListV2ListItems(input: {
+@@ -679,13 +943,23 @@ export function buildThreadListV2ListItems(input: {
        expanded: input.settledShelfExpanded !== false,
        disabled: shelfDisabled,
      });
@@ -2814,7 +2811,7 @@ index 507dd0daac..730f3debf4 100644
      return showTrailingDivider === entry.showTrailingDivider
        ? entry
        : { ...entry, showTrailingDivider };
-@@ -723,6 +993,9 @@ export function buildThreadListV2Items(input: {
+@@ -724,6 +998,9 @@ export function buildThreadListV2Items(input: {
    readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
    /** Settled threads in scope that are not local (older settled threads not loaded). */
    readonly unloadedSettledCount?: number;
@@ -2824,7 +2821,7 @@ index 507dd0daac..730f3debf4 100644
  }): ThreadListV2Layout {
    const now = input.now;
    const pending =
-@@ -741,15 +1014,38 @@ export function buildThreadListV2Items(input: {
+@@ -742,15 +1019,38 @@ export function buildThreadListV2Items(input: {
      : null;
    const projectFolders = input.projectFolders ?? null;
    const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
@@ -2865,7 +2862,7 @@ index 507dd0daac..730f3debf4 100644
      workingShelfEnabled,
      sortActiveBySend: projectFolders !== null,
      isWorking: input.isWorking,
-@@ -798,8 +1094,10 @@ export function buildThreadListV2Items(input: {
+@@ -799,8 +1099,10 @@ export function buildThreadListV2Items(input: {
          pinned: pinnedThreads.has(thread),
          wokeAt: slim.has(thread) ? null : resolveThreadListV2WokeAt(thread, { now }),
          isLast: index === results.length - 1,
@@ -2876,7 +2873,7 @@ index 507dd0daac..730f3debf4 100644
        listedSettledThreads: [],
        workingCount: 0,
        workingShelfHeaderIndex: null,
-@@ -834,91 +1132,186 @@ export function buildThreadListV2Items(input: {
+@@ -835,91 +1137,186 @@ export function buildThreadListV2Items(input: {
      isListedSettled: input.isListedSettled,
      unloadedSettledCount: input.unloadedSettledCount,
    });
@@ -3562,12 +3559,12 @@ index e0173d5bba..c7b23de82f 100644
      const { registry, threads, snapshotAtom } = makeHarness();
      const root = v2ThreadShell;
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index 9971f19354..608f3d4dfe 100644
+index 1fb8bd289a..d96d0dd356 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
-@@ -1053,6 +1053,41 @@ export function createEnvironmentThreadShellAtoms(input: {
-     return next;
-   }).pipe(Atom.withLabel("environment-navigation-thread-shells"));
+@@ -1128,6 +1128,41 @@ export function createEnvironmentThreadShellAtoms(input: {
+     }).pipe(Atom.withLabel(`environment-descendant-subagents:${key}`));
+   });
  
 +  let previousRosterShells: ReadonlyArray<EnvironmentThreadShell> = [];
 +  const rosterThreadShellsAtom = Atom.make((get) => {
@@ -3607,7 +3604,7 @@ index 9971f19354..608f3d4dfe 100644
    return {
      environmentThreadsAtom,
      environmentThreadIndexAtom,
-@@ -1068,6 +1103,7 @@ export function createEnvironmentThreadShellAtoms(input: {
+@@ -1143,6 +1178,7 @@ export function createEnvironmentThreadShellAtoms(input: {
      navigationThreadShellsAtom,
      delegatedUnderParentAtom,
      pendingSubagentRequestsAtom,

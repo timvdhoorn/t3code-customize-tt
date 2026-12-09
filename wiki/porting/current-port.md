@@ -6,23 +6,24 @@
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.16-nightly.20261208.5927 (`8a2ae443ffc0`).
+- Shared patches: `patches-port/` targets nightly 0.1.16-nightly.20261209.5967 (`561a03aee5f1`).
 - `patches/` is upstream's and stays untouched.
 - Own patches: `patches-tt/` (19) and `patches-ios/` (11); a port applies 2 shared + 19 + 11 = 32 commits.
 - `patches-tt/0019` is the Activity heatmap on the new-thread screen. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
-- `covered-nightly.txt`: 0.1.16-nightly.20261208.5927.
+- `covered-nightly.txt`: 0.1.16-nightly.20261209.5967.
 - Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` leaves nothing out. `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
 
 ## Gotchas
+- 5967: Subagents panel (#49751) is subagents only; `patches-tt/0002`, `0006` stay. Its mobile `ThreadAgentsSheet` omits `origin`: optional in `SubagentRow` (`patches-ios/0007`).
+- 5967: mobile ordered section passes `visible` to `sortActiveThreadsByOrderKey` (#51571), kept in `patches-ios/0004`.
+- 5967: Cite toolbar (`0015`) portals into `portalContainer ?? document.body` (pop-outs, #49694).
 - 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test (`patches-tt/0002`, `0013`), not a later iOS one.
 - 5927: grouped rows (`outline`) come from `threadGroupRows`; `patches-ios/0004`'s `pushFamilies` passes them on.
 - 5927: settled group members stay adjacent (`adjacentGroupMembers` over `settledPage.visible`); Pinned takes `pinned` per head, since an unpinned group member sits there too.
 - 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
-- 5927: `contextMenuFallback.ts` ships `list-tree` upstream; `patches-tt/0002` no longer adds it.
 - 5927: `AgentElapsed` formats with `useFormattingLocale` (no server snapshot); a `renderToStaticMarkup` test mocks `~/i18n/I18nProvider`.
-- 5927: the model fallback label is `formatModelSlugName` (`Claude Opus 5.5`, not the slug).
 - 5927: `checks` needs about 14 GB free on devbox1; under memory pressure systemd-oomd kills it (exit 137) and the worktree stays at `HEAD~<ios count>`: check it out at the tip before rerunning.
 - 5825: the compact shell wire (#48467) needs a `THREAD_SHELL_WIRE_POLICY` entry and an `OrchestrationV2ThreadShellPatch` field for every shell field; `patches-tt/0002` adds its four as `keep`.
 - 5825: the opening socket subscription also sends `compactShell`, `compactIds` and `acceptShellDeltas` (`SHELL_WIRE_FLAGS` in `shell-sync.test.ts`), beside `SUBSCRIBE_FLAGS`.
@@ -88,7 +89,6 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 4749 conflict: upstream sized the swipe actions from the measured row (`compactActions`, `rowHeight`, label constants) in `thread-swipe-actions.tsx`; `patches-ios/0004` keeps both and adds `iconOnlyActions`.
 - Upstream PRs named in `docs/fork-changes.md`: #16699 closed unmerged 2026-11-27 and upstream has no opener provenance; the child-threads patch stays (Tim, 2026-11-27).
 - 4838: upstream dropped `resolveSidebarRowThreadId`; `patches-tt/0002` keeps `resolveSidebarRowThreadKey`, iOS keeps `resolveThreadListV2RowKey` over upstream's `useSidebarRowThreadKey`.
-- 4838: upstream refreshes the update check before a download (#37476, `downloadAvailableUpdate(refresh)`); the automatic covered download in `patches-tt/0005` passes `false` so it never fetches an uncovered nightly.
 - 5009: upstream translated the app with gt-react (#37893); the `no-untranslated-copy` lint in `checks` fails on bare copy.
 - Patch copy goes through `msg()` (resolved with `m`/a `MessageResolver`), `useGT()` (`gt("…")`) or `<T>`/`<Var>`. Call `useGT()` before an early return.
 - A web unit test rendering a `useGT` component needs `initializeGT` from `gt-react` plus `<GTProvider locale="en">`.

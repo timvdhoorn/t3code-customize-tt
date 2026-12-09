@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-09 change | Patches ported to nightly 5967 (subagents panel, pop-out windows); #47233 head b6114ef ported | porting/current-port.md | patches-port/, patches-tt/, patches-ios/, ported-prs.json
 - 2026-12-09 change | Activity heatmap counts all threads on the server (getThreadActivity), scrolls sideways, updates live (PR open) | porting/current-port.md | patches-tt/0019, docs/fork-changes.md
 - 2026-12-09 change | Patches ported to nightly 5927 (thread groups); Activity heatmap on the new-thread screen as patches-tt/0019 | porting/current-port.md | patches-port/, patches-tt/, patches-ios/
 - 2026-12-06 change | Patches ported to nightly 5825; child-thread fields ride the compact shell wire (PR open) | porting/current-port.md | patches-port/, patches-tt/0002
