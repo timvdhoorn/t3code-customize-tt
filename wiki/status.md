@@ -6,11 +6,10 @@
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
 ## Live
-- Patches on `main` cover nightly 0.1.16-nightly.20261209.5967 (after PR merge) (`covered-nightly.txt`).
+- Patches on `main` cover nightly 0.1.16-nightly.20261209.5980 (`covered-nightly.txt`).
   See [Current port](porting/current-port.md).
 
 ## In progress
-- devbox1 runs stock 0.1.16-nightly.20261209.5954 until `fleet` builds 5967 with the patches.
 
 ## Open
 - Topic folders in the sidebar (Tim, 2026-12-04: wait for upstream's sidebar
