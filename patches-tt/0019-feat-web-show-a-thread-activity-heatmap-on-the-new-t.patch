@@ -5,20 +5,20 @@ Subject: [PATCH 19/19] feat(web): show a thread activity heatmap on the
  new-thread screen
 
 ---
- apps/web/src/components/ChatView.tsx          |  4 +
- .../ThreadActivityHeatmap.browser.test.tsx    | 64 +++++++++++++
- .../components/chat/ThreadActivityHeatmap.tsx | 95 +++++++++++++++++++
- apps/web/src/components/chat/activity.test.ts | 81 ++++++++++++++++
- apps/web/src/components/chat/activity.ts      | 82 ++++++++++++++++
- apps/web/src/i18n/translations/en.json        | 28 +++++-
- 6 files changed, 353 insertions(+), 1 deletion(-)
+ apps/web/src/components/ChatView.tsx          |   4 +
+ .../ThreadActivityHeatmap.browser.test.tsx    | 183 ++++++++++++++++++
+ .../components/chat/ThreadActivityHeatmap.tsx | 167 ++++++++++++++++
+ apps/web/src/components/chat/activity.test.ts | 140 ++++++++++++++
+ apps/web/src/components/chat/activity.ts      | 103 ++++++++++
+ apps/web/src/i18n/translations/en.json        |  27 ++-
+ 6 files changed, 623 insertions(+), 1 deletion(-)
  create mode 100644 apps/web/src/components/chat/ThreadActivityHeatmap.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadActivityHeatmap.tsx
  create mode 100644 apps/web/src/components/chat/activity.test.ts
  create mode 100644 apps/web/src/components/chat/activity.ts
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index bf22062679..b4700d9849 100644
+index 557a784a83..c83481b40c 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -333,6 +333,7 @@ import {
@@ -41,30 +41,50 @@ index bf22062679..b4700d9849 100644
                          // Short windows keep the notice in flow so it can use the space above.
 diff --git a/apps/web/src/components/chat/ThreadActivityHeatmap.browser.test.tsx b/apps/web/src/components/chat/ThreadActivityHeatmap.browser.test.tsx
 new file mode 100644
-index 0000000000..53a6f1d731
+index 0000000000..1da8ccb9f2
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivityHeatmap.browser.test.tsx
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,183 @@
 +import { expect, it, vi } from "vite-plus/test";
 +import { page } from "vite-plus/test/browser";
 +
 +import "~/index.css";
 +
-+const shells = vi.hoisted(() => ({ createdAt: [] as string[] }));
-+vi.mock(import("~/state/entities"), async (importOriginal) => ({
-+  ...(await importOriginal()),
-+  useThreadShells: (() => shells.createdAt.map((createdAt) => ({ createdAt }))) as never,
-+}));
++const shells = vi.hoisted(() => {
++  const listeners = new Set<() => void>();
++  let snapshot: ReadonlyArray<{ createdAt: string }> = [];
++  return {
++    set(createdAt: ReadonlyArray<string>) {
++      snapshot = createdAt.map((value) => ({ createdAt: value }));
++      listeners.forEach((listener) => listener());
++    },
++    add(createdAt: string) {
++      this.set([...snapshot.map((shell) => shell.createdAt), createdAt]);
++    },
++    subscribe(listener: () => void) {
++      listeners.add(listener);
++      return () => void listeners.delete(listener);
++    },
++    get: () => snapshot,
++  };
++});
++vi.mock(import("~/state/entities"), async (importOriginal) => {
++  const { useSyncExternalStore } = await import("react");
++  return {
++    ...(await importOriginal()),
++    useThreadShells: (() => useSyncExternalStore(shells.subscribe, shells.get)) as never,
++  };
++});
 +
-+import { render } from "../../../test/render";
++import { act, fakeTimers, render } from "../../../test/render";
 +import { ThreadActivityHeatmap } from "./ThreadActivityHeatmap";
 +
 +const FIXED_NOW = new Date(2026, 11, 9, 12);
++const SINCE_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 +
-+function seed() {
-+  const now = FIXED_NOW;
++function seed(days: number, now = FIXED_NOW) {
 +  const createdAt: string[] = [];
-+  for (let daysAgo = 0; daysAgo < 130; daysAgo += 1) {
++  for (let daysAgo = 0; daysAgo < days; daysAgo += 1) {
 +    const count = (daysAgo * 7) % 11 < 3 ? 0 : ((daysAgo * 5) % 9) + 1;
 +    for (let index = 0; index < count; index += 1) {
 +      createdAt.push(
@@ -77,53 +97,155 @@ index 0000000000..53a6f1d731
 +      );
 +    }
 +  }
-+  shells.createdAt = createdAt;
-+  return createdAt.length;
++  shells.set(createdAt);
++  return createdAt;
 +}
 +
-+function frame() {
++function oldestOf(createdAt: ReadonlyArray<string>) {
++  return new Date(Math.min(...createdAt.map((value) => new Date(value).getTime())));
++}
++
++function frame(now: Date | null = FIXED_NOW) {
 +  return (
 +    <div className="relative mx-auto h-48 w-full max-w-lg bg-background p-4 text-foreground">
 +      <div className="relative h-8">
-+        <ThreadActivityHeatmap now={FIXED_NOW} />
++        <ThreadActivityHeatmap {...(now ? { now } : {})} />
 +      </div>
 +    </div>
 +  );
 +}
 +
-+it.each([
++function scrollerOf(container: HTMLElement) {
++  return container.querySelector<HTMLElement>("[data-activity-scroller]")!;
++}
++
++function distanceFromRight(scroller: HTMLElement) {
++  return scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft;
++}
++
++const VIEWPORTS = [
 +  { name: "phone", width: 390, height: 844 },
 +  { name: "tablet", width: 1280, height: 800 },
-+])("renders the activity heatmap at $name width", async ({ width, height }) => {
-+  const total = seed();
-+  await page.viewport(width, height);
++];
++
++it.each(VIEWPORTS)(
++  "shows every week since the oldest thread and opens at the current week at $name width",
++  async ({ width, height }) => {
++    const createdAt = seed(365);
++    await page.viewport(width, height);
++    await using screen = await render(frame());
++    await expect.element(screen.getByText("Activity", { exact: true })).toBeVisible();
++    await expect
++      .element(
++        screen.getByText(
++          `${createdAt.length} threads · since ${SINCE_FORMAT.format(oldestOf(createdAt))}`,
++        ),
++      )
++      .toBeVisible();
++    const scroller = scrollerOf(screen.container);
++    expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth);
++    expect(distanceFromRight(scroller)).toBeLessThanOrEqual(2);
++    expect(scroller.scrollLeft).toBeGreaterThan(0);
++    const today = screen.container.querySelectorAll(".ring-1");
++    expect(today).toHaveLength(1);
++    const scrollerBox = scroller.getBoundingClientRect();
++    const todayBox = today[0]!.getBoundingClientRect();
++    expect(todayBox.right).toBeLessThanOrEqual(scrollerBox.right + 1);
++    expect(todayBox.width).toBeGreaterThanOrEqual(9.5);
++    const section = screen.container.querySelector<HTMLElement>("[data-thread-activity-heatmap]")!;
++    expect(section.getBoundingClientRect().right).toBeLessThanOrEqual(width);
++    const oldestCell = screen.container.querySelector<HTMLElement>("[data-activity-day]")!;
++    expect(new Date(oldestCell.dataset.activityDay! + "T00:00").getDay()).toBeLessThanOrEqual(1);
++  },
++);
++
++it.each(VIEWPORTS)(
++  "stretches 20 weeks to the width without scrolling at $name width",
++  async ({ width, height }) => {
++    const createdAt = seed(30);
++    await page.viewport(width, height);
++    await using screen = await render(frame());
++    await expect
++      .element(
++        screen.getByText(
++          `${createdAt.length} threads · since ${SINCE_FORMAT.format(oldestOf(createdAt))}`,
++        ),
++      )
++      .toBeVisible();
++    const scroller = scrollerOf(screen.container);
++    expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
++    expect(scroller.scrollLeft).toBe(0);
++    const cells = screen.container.querySelectorAll<HTMLElement>("[data-activity-day]");
++    expect(cells.length).toBeGreaterThan(30);
++    expect(cells[0]!.getBoundingClientRect().width).toBeGreaterThan(11);
++    expect(screen.container.querySelectorAll("[data-activity-level='4']").length).toBeGreaterThan(
++      0,
++    );
++    expect(screen.container.querySelectorAll(".ring-1")).toHaveLength(1);
++  },
++);
++
++it("updates the count live and keeps the right edge when columns are added", async () => {
++  seed(365);
++  await page.viewport(390, 844);
 +  await using screen = await render(frame());
-+  await expect.element(screen.getByText("Activity", { exact: true })).toBeVisible();
-+  await expect.element(screen.getByText(`${total} threads · 20 weeks`)).toBeVisible();
-+  const cells = screen.container.querySelectorAll("[data-activity-day]");
-+  expect(cells.length).toBeGreaterThan(130);
-+  expect(cells.length).toBeLessThanOrEqual(140);
-+  expect(screen.container.querySelectorAll("[data-activity-level='4']").length).toBeGreaterThan(0);
-+  const today = screen.container.querySelectorAll(".ring-1");
-+  expect(today).toHaveLength(1);
-+  const section = screen.container.querySelector<HTMLElement>("[data-thread-activity-heatmap]")!;
-+  expect(section.getBoundingClientRect().right).toBeLessThanOrEqual(width);
++  const scroller = scrollerOf(screen.container);
++  const before = screen.container.querySelectorAll("[data-activity-day]").length;
++  expect(screen.container.textContent).toContain(`${shells.get().length} threads`);
++  expect(distanceFromRight(scroller)).toBeLessThanOrEqual(2);
++
++  await act(() => shells.add(new Date(2026, 11, 9, 11).toISOString()));
++  await expect
++    .element(screen.getByText(new RegExp(`^${shells.get().length} threads · since`)))
++    .toBeVisible();
++  expect(screen.container.querySelectorAll("[data-activity-day]").length).toBe(before);
++
++  const older = new Date(2025, 0, 15, 9).toISOString();
++  await act(() => shells.add(older));
++  await expect.element(screen.getByText(/December 2026|January 2025/)).toBeVisible();
++  expect(screen.container.textContent).toContain(`since ${SINCE_FORMAT.format(new Date(older))}`);
++  expect(screen.container.querySelectorAll("[data-activity-day]").length).toBeGreaterThan(before);
++  expect(distanceFromRight(scroller)).toBeLessThanOrEqual(2);
++});
++
++it("moves the today ring at local midnight and stops its timer on unmount", async () => {
++  using _timers = fakeTimers({ now: new Date(2026, 11, 9, 23, 59, 30) });
++  seed(30, new Date(2026, 11, 9));
++  await page.viewport(390, 844);
++  await using screen = await render(frame(null));
++  const ringedDay = () =>
++    screen.container.querySelector<HTMLElement>(".ring-1")?.dataset.activityDay;
++  expect(ringedDay()).toBe("2026-12-09");
++  const weeksBefore = screen.container.querySelectorAll("[data-activity-day]").length;
++
++  await act(() => vi.advanceTimersByTimeAsync(29_000));
++  expect(ringedDay()).toBe("2026-12-09");
++  await act(() => vi.advanceTimersByTimeAsync(2_000));
++  expect(ringedDay()).toBe("2026-12-10");
++  expect(screen.container.querySelectorAll("[data-activity-day]").length).toBe(weeksBefore + 1);
++
++  const pendingBefore = vi.getTimerCount();
++  await screen.unmount();
++  expect(vi.getTimerCount()).toBeLessThan(pendingBefore);
 +});
 diff --git a/apps/web/src/components/chat/ThreadActivityHeatmap.tsx b/apps/web/src/components/chat/ThreadActivityHeatmap.tsx
 new file mode 100644
-index 0000000000..f5bbee7ea5
+index 0000000000..b12d0965d2
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivityHeatmap.tsx
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,167 @@
 +import { part, plural, useGT } from "gt-react";
++import { useEffect, useLayoutEffect, useRef, useState } from "react";
 +
++import { getFormattingLocale } from "~/i18n/runtime";
++import { observeResize } from "~/lib/observeResize";
 +import { cn } from "~/lib/utils";
 +import { useThreadShells } from "~/state/entities";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +import {
 +  ACTIVITY_MAX_LEVEL,
-+  ACTIVITY_WEEKS,
 +  buildActivityGrid,
++  nextLocalMidnight,
 +  type ActivityLevel,
 +} from "./activity";
 +
@@ -139,14 +261,70 @@ index 0000000000..f5bbee7ea5
 +
 +const CELL_CLASS = "aspect-square w-full rounded-xs";
 +
++const MIN_CELL_PX = 10;
++const CELL_GAP_PX = 3;
++const PINNED_TOLERANCE_PX = 2;
++
++function useCurrentDay(initial: Date | undefined): Date {
++  const [now, setNow] = useState(() => initial ?? new Date());
++  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer to the next local midnight so the grid's today moves while the screen stays open
++  useEffect(() => {
++    const midnight = nextLocalMidnight(new Date(dayStart)).getTime();
++    const timer = setTimeout(
++      () => setNow(new Date(Math.max(Date.now(), midnight))),
++      Math.max(0, midnight - now.getTime()),
++    );
++    return () => clearTimeout(timer);
++  }, [dayStart, now]);
++  return now;
++}
++
++function scrollToEnd(scroller: HTMLElement | null) {
++  if (scroller) scroller.scrollLeft = scroller.scrollWidth;
++}
++
++function useStickToEnd() {
++  const scrollerRef = useRef<HTMLDivElement>(null);
++  const pinnedRef = useRef(true);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the scroll container at its right edge while columns are added
++  useLayoutEffect(() => {
++    if (pinnedRef.current) scrollToEnd(scrollerRef.current);
++  });
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the scroll container at its right edge while its width changes
++  useEffect(() => {
++    const scroller = scrollerRef.current;
++    if (!scroller) return;
++    return observeResize([scroller], () => {
++      if (pinnedRef.current) scrollToEnd(scroller);
++    });
++  }, []);
++
++  const onScroll = () => {
++    const scroller = scrollerRef.current;
++    if (!scroller) return;
++    pinnedRef.current =
++      scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft <= PINNED_TOLERANCE_PX;
++  };
++
++  return { scrollerRef, onScroll };
++}
++
 +export function ThreadActivityHeatmap({ now }: { readonly now?: Date }) {
 +  const gt = useGT();
 +  const shells = useThreadShells();
++  const today = useCurrentDay(now);
 +  const grid = buildActivityGrid(
 +    shells.map((shell) => shell.createdAt),
-+    now,
++    today,
 +  );
-+  const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
++  const weekCount = grid.weeks.length;
++  const { scrollerRef, onScroll } = useStickToEnd();
++  const locale = getFormattingLocale();
++  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
++  const sinceFormat = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" });
 +
 +  return (
 +    <section
@@ -163,42 +341,55 @@ index 0000000000..f5bbee7ea5
 +              one: part`${{ count: grid.total }} thread`,
 +              other: part`${{ count: grid.total }} threads`,
 +            },
-+          )} · ${{ weeks: ACTIVITY_WEEKS }} weeks`}
++          )} · since ${{ since: sinceFormat.format(grid.since) }}`}
 +        </span>
 +      </div>
-+      <div className="grid grid-flow-col grid-cols-[repeat(20,minmax(0,1fr))] grid-rows-7 gap-0.75">
-+        {grid.weeks.flatMap((week) =>
-+          week.map((cell) =>
-+            cell.isFuture ? (
-+              <span key={cell.dayKey} aria-hidden className={CELL_CLASS} />
-+            ) : (
-+              <Tooltip key={cell.dayKey}>
-+                <TooltipTrigger
-+                  render={
-+                    <span
-+                      data-activity-day={cell.dayKey}
-+                      data-activity-level={cell.level}
-+                      className={cn(
-+                        CELL_CLASS,
-+                        LEVEL_CLASS[cell.level],
-+                        cell.isToday && "ring-1 ring-foreground/60",
-+                      )}
-+                    />
-+                  }
-+                />
-+                <TooltipPopup side="top">
-+                  {gt`${plural(
-+                    { count: cell.count },
-+                    {
-+                      one: part`${{ count: cell.count }} thread`,
-+                      other: part`${{ count: cell.count }} threads`,
-+                    },
-+                  )} on ${{ date: dateFormat.format(cell.date) }}`}
-+                </TooltipPopup>
-+              </Tooltip>
++      <div
++        ref={scrollerRef}
++        onScroll={onScroll}
++        data-activity-scroller="true"
++        className="overflow-x-auto p-px"
++      >
++        <div
++          className="grid grid-flow-col grid-rows-7 gap-0.75"
++          style={{
++            gridTemplateColumns: `repeat(${weekCount}, minmax(${MIN_CELL_PX}px, 1fr))`,
++            minWidth: `${weekCount * MIN_CELL_PX + (weekCount - 1) * CELL_GAP_PX}px`,
++          }}
++        >
++          {grid.weeks.flatMap((week) =>
++            week.map((cell) =>
++              cell.isFuture ? (
++                <span key={cell.dayKey} aria-hidden className={CELL_CLASS} />
++              ) : (
++                <Tooltip key={cell.dayKey}>
++                  <TooltipTrigger
++                    render={
++                      <span
++                        data-activity-day={cell.dayKey}
++                        data-activity-level={cell.level}
++                        className={cn(
++                          CELL_CLASS,
++                          LEVEL_CLASS[cell.level],
++                          cell.isToday && "ring-1 ring-foreground/60",
++                        )}
++                      />
++                    }
++                  />
++                  <TooltipPopup side="top">
++                    {gt`${plural(
++                      { count: cell.count },
++                      {
++                        one: part`${{ count: cell.count }} thread`,
++                        other: part`${{ count: cell.count }} threads`,
++                      },
++                    )} on ${{ date: dateFormat.format(cell.date) }}`}
++                  </TooltipPopup>
++                </Tooltip>
++              ),
 +            ),
-+          ),
-+        )}
++          )}
++        </div>
 +      </div>
 +      <div className="mt-2 flex items-center justify-end gap-1 text-3xs text-muted-foreground">
 +        <span>{gt`Less`}</span>
@@ -212,13 +403,19 @@ index 0000000000..f5bbee7ea5
 +}
 diff --git a/apps/web/src/components/chat/activity.test.ts b/apps/web/src/components/chat/activity.test.ts
 new file mode 100644
-index 0000000000..5a1c8487f9
+index 0000000000..8d7f103e3f
 --- /dev/null
 +++ b/apps/web/src/components/chat/activity.test.ts
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,140 @@
 +import { expect, it } from "vite-plus/test";
 +
-+import { activityLevel, ACTIVITY_WEEKS, buildActivityGrid, localDayKey } from "./activity";
++import {
++  activityLevel,
++  ACTIVITY_MIN_WEEKS,
++  buildActivityGrid,
++  localDayKey,
++  nextLocalMidnight,
++} from "./activity";
 +
 +const NOW = new Date(2026, 11, 9, 15, 30);
 +
@@ -230,9 +427,9 @@ index 0000000000..5a1c8487f9
 +  return grid.weeks.flat().filter((cell) => !cell.isFuture);
 +}
 +
-+it("lays out 20 Monday-first weeks of 7 days ending in the current week", () => {
++it("lays out at least 20 Monday-first weeks of 7 days ending in the current week", () => {
 +  const grid = buildActivityGrid([], NOW);
-+  expect(grid.weeks).toHaveLength(ACTIVITY_WEEKS);
++  expect(grid.weeks).toHaveLength(ACTIVITY_MIN_WEEKS);
 +  expect(grid.weeks.every((week) => week.length === 7)).toBe(true);
 +  expect(grid.weeks[0]![0]?.dayKey).toBe("2026-07-27");
 +  const lastWeek = grid.weeks.at(-1)!;
@@ -243,14 +440,13 @@ index 0000000000..5a1c8487f9
 +  expect(cells(grid).filter((cell) => cell.isToday)).toHaveLength(1);
 +});
 +
-+it("counts threads per local day and ignores threads outside the window", () => {
++it("counts threads per local day and ignores future and invalid dates", () => {
 +  const grid = buildActivityGrid(
 +    [
 +      at(2026, 12, 9, 0, 5),
 +      at(2026, 12, 9, 23, 55),
 +      at(2026, 12, 8),
 +      at(2026, 7, 27, 0, 1),
-+      at(2026, 7, 26, 23, 59),
 +      at(2026, 12, 10),
 +      "not a date",
 +    ],
@@ -260,9 +456,63 @@ index 0000000000..5a1c8487f9
 +  expect(byKey.get("2026-12-09")).toBe(2);
 +  expect(byKey.get("2026-12-08")).toBe(1);
 +  expect(byKey.get("2026-07-27")).toBe(1);
-+  expect(byKey.has("2026-07-26")).toBe(false);
 +  expect(byKey.has("2026-12-10")).toBe(false);
 +  expect(grid.total).toBe(4);
++});
++
++it("starts at the Monday of the oldest thread and ends in the current week", () => {
++  const grid = buildActivityGrid([at(2025, 12, 10), at(2026, 12, 8)], NOW);
++  expect(grid.weeks[0]![0]?.dayKey).toBe("2025-12-08");
++  expect(grid.weeks[0]![0]?.date.getDay()).toBe(1);
++  expect(grid.weeks).toHaveLength(53);
++  expect(grid.weeks.at(-1)![0]?.dayKey).toBe("2026-12-07");
++  expect(grid.weeks.every((week) => week.length === 7)).toBe(true);
++  expect(grid.total).toBe(2);
++});
++
++it("keeps the 20 week minimum when the oldest thread is recent", () => {
++  const grid = buildActivityGrid([at(2026, 12, 8)], NOW);
++  expect(grid.weeks).toHaveLength(ACTIVITY_MIN_WEEKS);
++  expect(grid.weeks[0]![0]?.dayKey).toBe("2026-07-27");
++});
++
++it("keeps a thread on the 20 week edge in the minimum grid", () => {
++  const grid = buildActivityGrid([at(2026, 7, 27, 0, 1)], NOW);
++  expect(grid.weeks).toHaveLength(ACTIVITY_MIN_WEEKS);
++  expect(grid.total).toBe(1);
++});
++
++it("adds a week for a thread one day before the 20 week edge", () => {
++  const grid = buildActivityGrid([at(2026, 7, 26, 23, 59)], NOW);
++  expect(grid.weeks).toHaveLength(ACTIVITY_MIN_WEEKS + 1);
++  expect(grid.weeks[0]![0]?.dayKey).toBe("2026-07-20");
++  expect(grid.weeks[0]![6]?.dayKey).toBe("2026-07-26");
++  expect(grid.weeks[0]![6]?.count).toBe(1);
++});
++
++it("keeps weeks Monday-first across a daylight saving change", () => {
++  const grid = buildActivityGrid([at(2025, 3, 1)], new Date(2026, 2, 30, 12));
++  expect(grid.weeks.every((week) => week[0]?.date.getDay() === 1)).toBe(true);
++  expect(grid.weeks[0]![0]?.dayKey).toBe("2025-02-24");
++});
++
++it("reports the day of the oldest thread as the start", () => {
++  const grid = buildActivityGrid([at(2025, 12, 10, 18), at(2026, 12, 8)], NOW);
++  expect(localDayKey(grid.since)).toBe("2025-12-10");
++  expect(
++    new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(grid.since),
++  ).toBe("December 2025");
++});
++
++it("starts today when there are no threads", () => {
++  expect(localDayKey(buildActivityGrid([], NOW).since)).toBe("2026-12-09");
++});
++
++it("finds the next local midnight", () => {
++  expect(nextLocalMidnight(NOW).getTime()).toBe(new Date(2026, 11, 10).getTime());
++  expect(nextLocalMidnight(new Date(2026, 11, 31, 23, 59)).getTime()).toBe(
++    new Date(2027, 0, 1).getTime(),
++  );
 +});
 +
 +it("buckets by local midnight rather than UTC", () => {
@@ -299,12 +549,13 @@ index 0000000000..5a1c8487f9
 +});
 diff --git a/apps/web/src/components/chat/activity.ts b/apps/web/src/components/chat/activity.ts
 new file mode 100644
-index 0000000000..2e9e837362
+index 0000000000..c1e1bb69be
 --- /dev/null
 +++ b/apps/web/src/components/chat/activity.ts
-@@ -0,0 +1,82 @@
-+export const ACTIVITY_WEEKS = 20;
+@@ -0,0 +1,103 @@
++export const ACTIVITY_MIN_WEEKS = 20;
 +export const ACTIVITY_DAYS_PER_WEEK = 7;
++const MS_PER_WEEK = 7 * 24 * 60 * 60 * 1000;
 +export const ACTIVITY_MAX_LEVEL = 4;
 +
 +export type ActivityLevel = 0 | 1 | 2 | 3 | 4;
@@ -321,6 +572,7 @@ index 0000000000..2e9e837362
 +export interface ActivityGrid {
 +  readonly weeks: ReadonlyArray<ReadonlyArray<ActivityCell>>;
 +  readonly total: number;
++  readonly since: Date;
 +}
 +
 +export function localDayKey(date: Date): string {
@@ -331,6 +583,14 @@ index 0000000000..2e9e837362
 +
 +function addLocalDays(date: Date, days: number): Date {
 +  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
++}
++
++function startOfLocalDay(date: Date): Date {
++  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
++}
++
++export function nextLocalMidnight(now: Date): Date {
++  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
 +}
 +
 +function mondayBasedWeekday(date: Date): number {
@@ -347,23 +607,34 @@ index 0000000000..2e9e837362
 +  createdAts: ReadonlyArray<string>,
 +  now: Date = new Date(),
 +): ActivityGrid {
-+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
++  const today = startOfLocalDay(now);
 +  const currentWeekStart = addLocalDays(today, -mondayBasedWeekday(today));
-+  const firstDay = addLocalDays(currentWeekStart, -(ACTIVITY_WEEKS - 1) * ACTIVITY_DAYS_PER_WEEK);
 +  const todayKey = localDayKey(today);
 +
 +  const countsByDay = new Map<string, number>();
++  let oldest: Date | null = null;
 +  for (const createdAt of createdAts) {
 +    const created = new Date(createdAt);
 +    if (Number.isNaN(created.getTime())) continue;
-+    const key = localDayKey(created);
++    const day = startOfLocalDay(created);
++    if (day > today) continue;
++    const key = localDayKey(day);
 +    countsByDay.set(key, (countsByDay.get(key) ?? 0) + 1);
++    if (oldest === null || day < oldest) oldest = day;
 +  }
++
++  const oldestWeekStart =
++    oldest === null ? currentWeekStart : addLocalDays(oldest, -mondayBasedWeekday(oldest));
++  const weekCount = Math.max(
++    ACTIVITY_MIN_WEEKS,
++    Math.round((currentWeekStart.getTime() - oldestWeekStart.getTime()) / MS_PER_WEEK) + 1,
++  );
++  const firstDay = addLocalDays(currentWeekStart, -(weekCount - 1) * ACTIVITY_DAYS_PER_WEEK);
 +
 +  let total = 0;
 +  let max = 0;
 +  const days: Array<{ date: Date; dayKey: string; count: number; isFuture: boolean }> = [];
-+  for (let index = 0; index < ACTIVITY_WEEKS * ACTIVITY_DAYS_PER_WEEK; index += 1) {
++  for (let index = 0; index < weekCount * ACTIVITY_DAYS_PER_WEEK; index += 1) {
 +    const date = addLocalDays(firstDay, index);
 +    const dayKey = localDayKey(date);
 +    if (date > today) {
@@ -376,26 +647,26 @@ index 0000000000..2e9e837362
 +    days.push({ date, dayKey, count, isFuture: false });
 +  }
 +
-+  const weeks = Array.from({ length: ACTIVITY_WEEKS }, (_, week) =>
++  const weeks = Array.from({ length: weekCount }, (_, week) =>
 +    days.slice(week * ACTIVITY_DAYS_PER_WEEK, (week + 1) * ACTIVITY_DAYS_PER_WEEK).map((day) => ({
 +      ...day,
 +      level: activityLevel(day.count, max),
 +      isToday: day.dayKey === todayKey,
 +    })),
 +  );
-+  return { weeks, total };
++  return { weeks, total, since: oldest ?? today };
 +}
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index d7e3c59c8a..78f01ca968 100644
+index 658e7cb01d..7247a48937 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -22788,5 +22788,31 @@
+@@ -22792,5 +22792,30 @@
    "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
    "d26940b4c84bc412": "Could not pair directly",
    "cf60d69dc03bf548": "This route changed or was removed while pairing.",
 -  "7fb949a3145125c8": "Pairing…"
 +  "7fb949a3145125c8": "Pairing…",
-+  "7e4ce480295159eb": [
++  "c301665d3007de1a": [
 +    [
 +      "count",
 +      "plural",
@@ -404,9 +675,8 @@ index d7e3c59c8a..78f01ca968 100644
 +        "other": [["count"], " threads"]
 +      }
 +    ],
-+    " · ",
-+    ["weeks"],
-+    " weeks"
++    " · since ",
++    ["since"]
 +  ],
 +  "e68437524b89f78c": [
 +    [
