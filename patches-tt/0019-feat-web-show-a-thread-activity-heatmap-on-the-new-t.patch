@@ -5,20 +5,281 @@ Subject: [PATCH 19/19] feat(web): show a thread activity heatmap on the
  new-thread screen
 
 ---
- apps/web/src/components/ChatView.tsx          |  4 +
- .../ThreadActivityHeatmap.browser.test.tsx    | 64 +++++++++++++
- .../components/chat/ThreadActivityHeatmap.tsx | 95 +++++++++++++++++++
- apps/web/src/components/chat/activity.test.ts | 81 ++++++++++++++++
- apps/web/src/components/chat/activity.ts      | 82 ++++++++++++++++
- apps/web/src/i18n/translations/en.json        | 28 +++++-
- 6 files changed, 353 insertions(+), 1 deletion(-)
+ apps/server/src/auth/RpcAuthorization.ts      |   1 +
+ .../src/environment/ServerEnvironment.ts      |   1 +
+ .../src/observability/RpcInstrumentation.ts   |   1 +
+ .../orchestration-v2/ThreadActivity.test.ts   | 107 +++++++
+ .../src/orchestration-v2/ThreadActivity.ts    |  52 ++++
+ apps/server/src/ws.ts                         |  12 +
+ apps/web/src/components/ChatView.tsx          |   4 +
+ .../ThreadActivityHeatmap.browser.test.tsx    | 264 ++++++++++++++++++
+ .../components/chat/ThreadActivityHeatmap.tsx | 172 ++++++++++++
+ apps/web/src/components/chat/activity.test.ts | 226 +++++++++++++++
+ apps/web/src/components/chat/activity.ts      | 152 ++++++++++
+ apps/web/src/i18n/translations/en.json        |  27 +-
+ apps/web/src/state/threadActivity.ts          |  39 +++
+ packages/contracts/src/environment.ts         |   1 +
+ packages/contracts/src/index.ts               |   1 +
+ packages/contracts/src/orchestrationV2.ts     |   9 +
+ packages/contracts/src/rpc.ts                 |  10 +
+ packages/contracts/src/server.ts              |   1 +
+ packages/contracts/src/threadActivity.ts      |  15 +
+ 19 files changed, 1094 insertions(+), 1 deletion(-)
+ create mode 100644 apps/server/src/orchestration-v2/ThreadActivity.test.ts
+ create mode 100644 apps/server/src/orchestration-v2/ThreadActivity.ts
  create mode 100644 apps/web/src/components/chat/ThreadActivityHeatmap.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadActivityHeatmap.tsx
  create mode 100644 apps/web/src/components/chat/activity.test.ts
  create mode 100644 apps/web/src/components/chat/activity.ts
+ create mode 100644 apps/web/src/state/threadActivity.ts
+ create mode 100644 packages/contracts/src/threadActivity.ts
 
+diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
+index 67a1e69015..804abbd34b 100644
+--- a/apps/server/src/auth/RpcAuthorization.ts
++++ b/apps/server/src/auth/RpcAuthorization.ts
+@@ -60,6 +60,7 @@ export const RPC_REQUIRED_SCOPES = {
+   [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: AuthOrchestrationReadScope,
++  [ORCHESTRATION_V2_WS_METHODS.getThreadActivity]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.launchThread]: AuthOrchestrationOperateScope,
+diff --git a/apps/server/src/environment/ServerEnvironment.ts b/apps/server/src/environment/ServerEnvironment.ts
+index 8a8c8ffb5f..e1c2456425 100644
+--- a/apps/server/src/environment/ServerEnvironment.ts
++++ b/apps/server/src/environment/ServerEnvironment.ts
+@@ -321,6 +321,7 @@ export const make = Effect.gen(function* () {
+       mcpHostedApproval: true,
+       shellThreadFamilies: true,
+       shellOlderSettled: true,
++      threadActivity: true,
+       htmlPreviewTheme: true,
+       agentFeedback: true,
+       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
+diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
+index 175ac94ebd..aa822b8c36 100644
+--- a/apps/server/src/observability/RpcInstrumentation.ts
++++ b/apps/server/src/observability/RpcInstrumentation.ts
+@@ -29,6 +29,7 @@ const RPC_AGGREGATES = {
+   [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: "orchestration",
+   [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: "orchestration",
+   [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: "orchestration",
++  [ORCHESTRATION_V2_WS_METHODS.getThreadActivity]: "orchestration",
+   [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: "orchestrationV2",
+   [ORCHESTRATION_V2_WS_METHODS.launchThread]: "orchestration",
+   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: "orchestrationV2",
+diff --git a/apps/server/src/orchestration-v2/ThreadActivity.test.ts b/apps/server/src/orchestration-v2/ThreadActivity.test.ts
+new file mode 100644
+index 0000000000..abc2618b3b
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/ThreadActivity.test.ts
+@@ -0,0 +1,107 @@
++import { THREAD_ACTIVITY_BUCKET_SECONDS } from "@t3tools/contracts";
++import { assert, it } from "@effect/vitest";
++import * as Effect from "effect/Effect";
++import * as SqlClient from "effect/sql/SqlClient";
++
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import { readThreadActivity } from "./ThreadActivity.ts";
++
++interface Fixture {
++  readonly id: string;
++  readonly createdAt: string;
++  readonly lineage?: Record<string, unknown>;
++  readonly payload?: string;
++  readonly archivedAt?: string;
++  readonly deletedAt?: string;
++}
++
++const insert = (sql: SqlClient.SqlClient, fixture: Fixture) =>
++  sql`
++    INSERT INTO orchestration_v2_projection_threads (
++      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
++      created_at, updated_at, archived_at, deleted_at, payload_json
++    ) VALUES (
++      ${fixture.id}, 'project-1', ${fixture.id}, 'codex', 'full-access', 'default',
++      ${fixture.createdAt}, ${fixture.createdAt}, ${fixture.archivedAt ?? null},
++      ${fixture.deletedAt ?? null},
++      ${fixture.payload ?? JSON.stringify({ lineage: fixture.lineage ?? {} })}
++    )
++  `;
++
++const bucketStart = (iso: string) =>
++  Math.floor(Date.parse(iso) / 1000 / THREAD_ACTIVITY_BUCKET_SECONDS) *
++  THREAD_ACTIVITY_BUCKET_SECONDS;
++
++it.effect(
++  "counts listed threads per UTC bucket, archived and settled included, subagents and deleted left out",
++  () =>
++    Effect.gen(function* () {
++      const sql = yield* SqlClient.SqlClient;
++      const fixtures: ReadonlyArray<Fixture> = [
++        { id: "first", createdAt: "2026-08-14T21:16:42.770Z" },
++        { id: "same-bucket", createdAt: "2026-08-14T21:29:59.000Z" },
++        { id: "next-bucket", createdAt: "2026-08-14T21:30:00.000Z" },
++        {
++          id: "settled",
++          createdAt: "2026-08-15T09:00:00.000Z",
++          payload: JSON.stringify({ lineage: {}, settledOverride: "settled", settledAt: "x" }),
++        },
++        {
++          id: "archived",
++          createdAt: "2026-12-09T09:52:41.238Z",
++          archivedAt: "2026-12-09T10:00:00.000Z",
++        },
++        {
++          id: "subagent",
++          createdAt: "2026-08-10T00:00:00.000Z",
++          lineage: { relationshipToParent: "subagent", parentThreadId: "first" },
++        },
++        { id: "side-chat", createdAt: "2026-08-11T00:00:00.000Z", lineage: { sideChat: true } },
++        {
++          id: "workflow-step",
++          createdAt: "2026-08-12T00:00:00.000Z",
++          lineage: { workflowStep: true },
++        },
++        {
++          id: "forked",
++          createdAt: "2026-08-16T00:00:00.000Z",
++          lineage: { relationshipToParent: "fork" },
++        },
++        {
++          id: "deleted",
++          createdAt: "2026-08-01T00:00:00.000Z",
++          deletedAt: "2026-08-02T00:00:00.000Z",
++        },
++        { id: "broken", createdAt: "2026-08-02T00:00:00.000Z", payload: "not json" },
++      ];
++      for (const fixture of fixtures) yield* insert(sql, fixture);
++
++      const activity = yield* readThreadActivity(sql);
++
++      assert.equal(activity.bucketSeconds, 900);
++      assert.deepEqual(activity.buckets, [
++        [bucketStart("2026-08-14T21:16:42.770Z"), 2],
++        [bucketStart("2026-08-14T21:30:00.000Z"), 1],
++        [bucketStart("2026-08-15T09:00:00.000Z"), 1],
++        [bucketStart("2026-08-16T00:00:00.000Z"), 1],
++        [bucketStart("2026-12-09T09:52:41.238Z"), 1],
++      ]);
++      assert.equal(activity.oldestCreatedAt, "2026-08-14T21:16:42.770Z");
++      assert.equal(activity.latestCreatedAt, "2026-12-09T09:52:41.238Z");
++    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
++);
++
++it.effect("reports no buckets and no bounds without threads", () =>
++  Effect.gen(function* () {
++    const sql = yield* SqlClient.SqlClient;
++    const activity = yield* readThreadActivity(sql);
++    assert.deepEqual(activity.buckets, []);
++    assert.equal(activity.oldestCreatedAt, null);
++    assert.equal(activity.latestCreatedAt, null);
++  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
++);
++
++it("uses a bucket length every real UTC offset is a multiple of", () => {
++  assert.equal((5 * 3600 + 45 * 60) % THREAD_ACTIVITY_BUCKET_SECONDS, 0);
++  assert.equal((12 * 3600 + 45 * 60) % THREAD_ACTIVITY_BUCKET_SECONDS, 0);
++});
+diff --git a/apps/server/src/orchestration-v2/ThreadActivity.ts b/apps/server/src/orchestration-v2/ThreadActivity.ts
+new file mode 100644
+index 0000000000..6494d29ee8
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/ThreadActivity.ts
+@@ -0,0 +1,52 @@
++import {
++  THREAD_ACTIVITY_BUCKET_SECONDS,
++  type OrchestrationV2ThreadActivity,
++} from "@t3tools/contracts";
++import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
++import * as Effect from "effect/Effect";
++import * as SqlClient from "effect/sql/SqlClient";
++
++export const readThreadActivity = Effect.fn("ThreadActivity.readThreadActivity")(function* (
++  sql: SqlClient.SqlClient,
++) {
++  const bucketSeconds = sql.literal(String(THREAD_ACTIVITY_BUCKET_SECONDS));
++  const rows = yield* sql<{
++    readonly bucket_start: number | null;
++    readonly thread_count: number;
++    readonly oldest_created_at: string;
++    readonly latest_created_at: string;
++  }>`
++    SELECT
++      CAST(strftime('%s', created_at) AS INTEGER) / ${bucketSeconds}
++        * ${bucketSeconds} AS bucket_start,
++      COUNT(*) AS thread_count,
++      MIN(created_at) AS oldest_created_at,
++      MAX(created_at) AS latest_created_at
++    FROM orchestration_v2_projection_threads
++    WHERE deleted_at IS NULL
++      AND CASE WHEN json_valid(payload_json)
++        THEN json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
++          AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1
++          AND json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1
++        ELSE 0 END
++    GROUP BY bucket_start
++    ORDER BY bucket_start
++  `.pipe(NodeSqliteClient.readOnly);
++  const dated = rows.filter(
++    (row): row is typeof row & { readonly bucket_start: number } => row.bucket_start !== null,
++  );
++  return {
++    bucketSeconds: THREAD_ACTIVITY_BUCKET_SECONDS,
++    buckets: dated.map((row) => [row.bucket_start, row.thread_count] as const),
++    oldestCreatedAt: dated.reduce<string | null>(
++      (oldest, row) =>
++        oldest === null || row.oldest_created_at < oldest ? row.oldest_created_at : oldest,
++      null,
++    ),
++    latestCreatedAt: dated.reduce<string | null>(
++      (latest, row) =>
++        latest === null || row.latest_created_at > latest ? row.latest_created_at : latest,
++      null,
++    ),
++  } satisfies OrchestrationV2ThreadActivity;
++});
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 35b3f1247b..0289e1ee92 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -187,6 +187,7 @@ import {
+   toShellApplicationEvent,
+   type ShellApplicationEvent,
+ } from "./orchestration-v2/ShellStream.ts";
++import { readThreadActivity } from "./orchestration-v2/ThreadActivity.ts";
+ import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
+ import {
+   ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+@@ -2545,6 +2546,7 @@ export const layerWsRpc = (
+           shellThreadFamilies: true,
+           threadLinkMetadata: true,
+           shellOlderSettled: true,
++          threadActivity: true,
+           threadResumeCompletionMarker: true,
+           threadSnapshotPagination: true,
+           threadFind: true,
+@@ -2856,6 +2858,16 @@ export const layerWsRpc = (
+                 }),
+             ),
+           ),
++        [ORCHESTRATION_V2_WS_METHODS.getThreadActivity]: () =>
++          readThreadActivity(sql).pipe(
++            Effect.mapError(
++              (cause) =>
++                new OrchestrationV2GetShellSnapshotError({
++                  message: "Failed to load thread activity",
++                  cause,
++                }),
++            ),
++          ),
+         [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
+           // Archived threads still own their checkout, so they keep the worktree too.
+           readOmittableShellRows(
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index bf22062679..b4700d9849 100644
+index 557a784a83..c83481b40c 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -333,6 +333,7 @@ import {
@@ -41,30 +302,62 @@ index bf22062679..b4700d9849 100644
                          // Short windows keep the notice in flow so it can use the space above.
 diff --git a/apps/web/src/components/chat/ThreadActivityHeatmap.browser.test.tsx b/apps/web/src/components/chat/ThreadActivityHeatmap.browser.test.tsx
 new file mode 100644
-index 0000000000..53a6f1d731
+index 0000000000..3587c468ad
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivityHeatmap.browser.test.tsx
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,264 @@
 +import { expect, it, vi } from "vite-plus/test";
 +import { page } from "vite-plus/test/browser";
 +
 +import "~/index.css";
 +
-+const shells = vi.hoisted(() => ({ createdAt: [] as string[] }));
-+vi.mock(import("~/state/entities"), async (importOriginal) => ({
-+  ...(await importOriginal()),
-+  useThreadShells: (() => shells.createdAt.map((createdAt) => ({ createdAt }))) as never,
++const shells = vi.hoisted(() => {
++  const listeners = new Set<() => void>();
++  let snapshot: ReadonlyArray<{ environmentId: string; createdAt: string; lineage: object }> = [];
++  const publish = () => listeners.forEach((listener) => listener());
++  return {
++    set(createdAt: ReadonlyArray<string>, environmentId = "env-a") {
++      snapshot = createdAt.map((value) => ({ environmentId, createdAt: value, lineage: {} }));
++      publish();
++    },
++    add(createdAt: string, environmentId = "env-a", lineage: object = {}) {
++      snapshot = [...snapshot, { environmentId, createdAt, lineage }];
++      publish();
++    },
++    subscribe(listener: () => void) {
++      listeners.add(listener);
++      return () => void listeners.delete(listener);
++    },
++    get: () => snapshot,
++  };
++});
++const serverActivity = vi.hoisted(() => ({
++  configs: new Map<string, { threadActivity?: boolean }>(),
++  counts: new Map<string, unknown>(),
++}));
++vi.mock(import("~/state/entities"), async (importOriginal) => {
++  const { useSyncExternalStore } = await import("react");
++  return {
++    ...(await importOriginal()),
++    useThreadShells: (() => useSyncExternalStore(shells.subscribe, shells.get)) as never,
++    useServerConfigs: (() => serverActivity.configs) as never,
++  };
++});
++vi.mock(import("~/state/threadActivity"), () => ({
++  useThreadActivityByEnvironment: (() => serverActivity.counts) as never,
 +}));
 +
-+import { render } from "../../../test/render";
++import { act, fakeTimers, render } from "../../../test/render";
 +import { ThreadActivityHeatmap } from "./ThreadActivityHeatmap";
 +
 +const FIXED_NOW = new Date(2026, 11, 9, 12);
++const SINCE_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 +
-+function seed() {
-+  const now = FIXED_NOW;
++function seed(days: number, now = FIXED_NOW) {
++  serverActivity.configs = new Map();
++  serverActivity.counts = new Map();
 +  const createdAt: string[] = [];
-+  for (let daysAgo = 0; daysAgo < 130; daysAgo += 1) {
++  for (let daysAgo = 0; daysAgo < days; daysAgo += 1) {
 +    const count = (daysAgo * 7) % 11 < 3 ? 0 : ((daysAgo * 5) % 9) + 1;
 +    for (let index = 0; index < count; index += 1) {
 +      createdAt.push(
@@ -77,53 +370,226 @@ index 0000000000..53a6f1d731
 +      );
 +    }
 +  }
-+  shells.createdAt = createdAt;
-+  return createdAt.length;
++  shells.set(createdAt);
++  return createdAt;
 +}
 +
-+function frame() {
++function oldestOf(createdAt: ReadonlyArray<string>) {
++  return new Date(Math.min(...createdAt.map((value) => new Date(value).getTime())));
++}
++
++function frame(now: Date | null = FIXED_NOW) {
 +  return (
 +    <div className="relative mx-auto h-48 w-full max-w-lg bg-background p-4 text-foreground">
 +      <div className="relative h-8">
-+        <ThreadActivityHeatmap now={FIXED_NOW} />
++        <ThreadActivityHeatmap {...(now ? { now } : {})} />
 +      </div>
 +    </div>
 +  );
 +}
 +
-+it.each([
++function scrollerOf(container: HTMLElement) {
++  return container.querySelector<HTMLElement>("[data-activity-scroller]")!;
++}
++
++function distanceFromRight(scroller: HTMLElement) {
++  return scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft;
++}
++
++const VIEWPORTS = [
 +  { name: "phone", width: 390, height: 844 },
 +  { name: "tablet", width: 1280, height: 800 },
-+])("renders the activity heatmap at $name width", async ({ width, height }) => {
-+  const total = seed();
-+  await page.viewport(width, height);
++];
++
++it.each(VIEWPORTS)(
++  "shows every week since the oldest thread and opens at the current week at $name width",
++  async ({ width, height }) => {
++    const createdAt = seed(365);
++    await page.viewport(width, height);
++    await using screen = await render(frame());
++    await expect.element(screen.getByText("Activity", { exact: true })).toBeVisible();
++    await expect
++      .element(
++        screen.getByText(
++          `${createdAt.length} threads · since ${SINCE_FORMAT.format(oldestOf(createdAt))}`,
++        ),
++      )
++      .toBeVisible();
++    const scroller = scrollerOf(screen.container);
++    expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth);
++    expect(distanceFromRight(scroller)).toBeLessThanOrEqual(2);
++    expect(scroller.scrollLeft).toBeGreaterThan(0);
++    const today = screen.container.querySelectorAll(".ring-1");
++    expect(today).toHaveLength(1);
++    const scrollerBox = scroller.getBoundingClientRect();
++    const todayBox = today[0]!.getBoundingClientRect();
++    expect(todayBox.right).toBeLessThanOrEqual(scrollerBox.right + 1);
++    expect(todayBox.width).toBeGreaterThanOrEqual(9.5);
++    const section = screen.container.querySelector<HTMLElement>("[data-thread-activity-heatmap]")!;
++    expect(section.getBoundingClientRect().right).toBeLessThanOrEqual(width);
++    const oldestCell = screen.container.querySelector<HTMLElement>("[data-activity-day]")!;
++    expect(new Date(oldestCell.dataset.activityDay! + "T00:00").getDay()).toBeLessThanOrEqual(1);
++  },
++);
++
++it.each(VIEWPORTS)(
++  "stretches 20 weeks to the width without scrolling at $name width",
++  async ({ width, height }) => {
++    const createdAt = seed(30);
++    await page.viewport(width, height);
++    await using screen = await render(frame());
++    await expect
++      .element(
++        screen.getByText(
++          `${createdAt.length} threads · since ${SINCE_FORMAT.format(oldestOf(createdAt))}`,
++        ),
++      )
++      .toBeVisible();
++    const scroller = scrollerOf(screen.container);
++    expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
++    expect(scroller.scrollLeft).toBe(0);
++    const cells = screen.container.querySelectorAll<HTMLElement>("[data-activity-day]");
++    expect(cells.length).toBeGreaterThan(30);
++    expect(cells[0]!.getBoundingClientRect().width).toBeGreaterThan(11);
++    expect(screen.container.querySelectorAll("[data-activity-level='4']").length).toBeGreaterThan(
++      0,
++    );
++    expect(screen.container.querySelectorAll(".ring-1")).toHaveLength(1);
++  },
++);
++
++it("updates the count live and keeps the right edge when columns are added", async () => {
++  seed(365);
++  await page.viewport(390, 844);
 +  await using screen = await render(frame());
-+  await expect.element(screen.getByText("Activity", { exact: true })).toBeVisible();
-+  await expect.element(screen.getByText(`${total} threads · 20 weeks`)).toBeVisible();
-+  const cells = screen.container.querySelectorAll("[data-activity-day]");
-+  expect(cells.length).toBeGreaterThan(130);
-+  expect(cells.length).toBeLessThanOrEqual(140);
-+  expect(screen.container.querySelectorAll("[data-activity-level='4']").length).toBeGreaterThan(0);
-+  const today = screen.container.querySelectorAll(".ring-1");
-+  expect(today).toHaveLength(1);
-+  const section = screen.container.querySelector<HTMLElement>("[data-thread-activity-heatmap]")!;
-+  expect(section.getBoundingClientRect().right).toBeLessThanOrEqual(width);
++  const scroller = scrollerOf(screen.container);
++  const before = screen.container.querySelectorAll("[data-activity-day]").length;
++  expect(screen.container.textContent).toContain(`${shells.get().length} threads`);
++  expect(distanceFromRight(scroller)).toBeLessThanOrEqual(2);
++
++  await act(() => shells.add(new Date(2026, 11, 9, 11).toISOString()));
++  await expect
++    .element(screen.getByText(new RegExp(`^${shells.get().length} threads · since`)))
++    .toBeVisible();
++  expect(screen.container.querySelectorAll("[data-activity-day]").length).toBe(before);
++
++  const older = new Date(2025, 0, 15, 9).toISOString();
++  await act(() => shells.add(older));
++  await expect.element(screen.getByText(/December 2026|January 2025/)).toBeVisible();
++  expect(screen.container.textContent).toContain(`since ${SINCE_FORMAT.format(new Date(older))}`);
++  expect(screen.container.querySelectorAll("[data-activity-day]").length).toBeGreaterThan(before);
++  expect(distanceFromRight(scroller)).toBeLessThanOrEqual(2);
++});
++
++it("moves the today ring at local midnight and stops its timer on unmount", async () => {
++  using _timers = fakeTimers({ now: new Date(2026, 11, 9, 23, 59, 30) });
++  seed(30, new Date(2026, 11, 9));
++  await page.viewport(390, 844);
++  await using screen = await render(frame(null));
++  const ringedDay = () =>
++    screen.container.querySelector<HTMLElement>(".ring-1")?.dataset.activityDay;
++  expect(ringedDay()).toBe("2026-12-09");
++  const weeksBefore = screen.container.querySelectorAll("[data-activity-day]").length;
++
++  await act(() => vi.advanceTimersByTimeAsync(29_000));
++  expect(ringedDay()).toBe("2026-12-09");
++  await act(() => vi.advanceTimersByTimeAsync(2_000));
++  expect(ringedDay()).toBe("2026-12-10");
++  expect(screen.container.querySelectorAll("[data-activity-day]").length).toBe(weeksBefore + 1);
++
++  const pendingBefore = vi.getTimerCount();
++  await screen.unmount();
++  expect(vi.getTimerCount()).toBeLessThan(pendingBefore);
++});
++
++function bucketsOf(createdAt: ReadonlyArray<string>) {
++  const byBucket = new Map<number, number>();
++  for (const value of createdAt) {
++    const start = Math.floor(Date.parse(value) / 900_000) * 900;
++    byBucket.set(start, (byBucket.get(start) ?? 0) + 1);
++  }
++  return {
++    bucketSeconds: 900,
++    buckets: [...byBucket].toSorted(([left], [right]) => left - right),
++    oldestCreatedAt: createdAt.toSorted()[0] ?? null,
++    latestCreatedAt: createdAt.toSorted().at(-1) ?? null,
++  };
++}
++
++function serveCounts(byEnvironment: Record<string, ReadonlyArray<string>>) {
++  serverActivity.configs = new Map(
++    Object.keys(byEnvironment).map((id) => [id, { threadActivity: true }]),
++  );
++  serverActivity.counts = new Map(
++    Object.entries(byEnvironment).map(([id, createdAt]) => [id, bucketsOf(createdAt)]),
++  );
++}
++
++it("sums the server counts of every environment and takes since from the oldest thread", async () => {
++  const older = seed(365);
++  shells.set([]);
++  const second = [new Date(2025, 2, 3, 9).toISOString(), new Date(2026, 11, 8, 9).toISOString()];
++  serveCounts({ "env-a": older, "env-b": second });
++  await page.viewport(390, 844);
++  await using screen = await render(frame());
++  await expect
++    .element(
++      screen.getByText(
++        `${older.length + second.length} threads · since ${SINCE_FORMAT.format(new Date(second[0]!))}`,
++      ),
++    )
++    .toBeVisible();
++});
++
++it("adds threads created after the server counts without counting known ones twice", async () => {
++  const known = seed(40);
++  serveCounts({ "env-a": known });
++  await page.viewport(390, 844);
++  await using screen = await render(frame());
++  expect(screen.container.textContent).toContain(`${known.length} threads`);
++
++  await act(() => shells.add(known[0]!));
++  expect(screen.container.textContent).toContain(`${known.length} threads`);
++
++  await act(() => shells.add(new Date(2026, 11, 9, 11, 59).toISOString()));
++  await expect.element(screen.getByText(new RegExp(`^${known.length + 1} threads`))).toBeVisible();
++
++  await act(() =>
++    shells.add(new Date(2026, 11, 9, 11, 58).toISOString(), "env-a", {
++      relationshipToParent: "subagent",
++    }),
++  );
++  expect(screen.container.textContent).toContain(`${known.length + 1} threads`);
++});
++
++it("counts the shell threads of an environment that serves no counts", async () => {
++  const known = seed(30);
++  serverActivity.configs = new Map([["env-b", { threadActivity: true }]]);
++  serverActivity.counts = new Map([["env-b", bucketsOf([new Date(2026, 11, 9, 8).toISOString()])]]);
++  await page.viewport(390, 844);
++  await using screen = await render(frame());
++  expect(screen.container.textContent).toContain(`${known.length + 1} threads`);
 +});
 diff --git a/apps/web/src/components/chat/ThreadActivityHeatmap.tsx b/apps/web/src/components/chat/ThreadActivityHeatmap.tsx
 new file mode 100644
-index 0000000000..f5bbee7ea5
+index 0000000000..34cba3aaaf
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivityHeatmap.tsx
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,172 @@
 +import { part, plural, useGT } from "gt-react";
++import { useEffect, useLayoutEffect, useRef, useState } from "react";
 +
++import { getFormattingLocale } from "~/i18n/runtime";
++import { observeResize } from "~/lib/observeResize";
 +import { cn } from "~/lib/utils";
-+import { useThreadShells } from "~/state/entities";
++import { useServerConfigs, useThreadShells } from "~/state/entities";
++import { useThreadActivityByEnvironment } from "~/state/threadActivity";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +import {
 +  ACTIVITY_MAX_LEVEL,
-+  ACTIVITY_WEEKS,
-+  buildActivityGrid,
++  activityEntries,
++  buildActivityGridFromEntries,
++  nextLocalMidnight,
 +  type ActivityLevel,
 +} from "./activity";
 +
@@ -139,14 +605,73 @@ index 0000000000..f5bbee7ea5
 +
 +const CELL_CLASS = "aspect-square w-full rounded-xs";
 +
++const MIN_CELL_PX = 10;
++const CELL_GAP_PX = 3;
++const PINNED_TOLERANCE_PX = 2;
++
++function useCurrentDay(initial: Date | undefined): Date {
++  const [now, setNow] = useState(() => initial ?? new Date());
++  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer to the next local midnight so the grid's today moves while the screen stays open
++  useEffect(() => {
++    const midnight = nextLocalMidnight(new Date(dayStart)).getTime();
++    const timer = setTimeout(
++      () => setNow(new Date(Math.max(Date.now(), midnight))),
++      Math.max(0, midnight - now.getTime()),
++    );
++    return () => clearTimeout(timer);
++  }, [dayStart, now]);
++  return now;
++}
++
++function scrollToEnd(scroller: HTMLElement | null) {
++  if (scroller) scroller.scrollLeft = scroller.scrollWidth;
++}
++
++function useStickToEnd() {
++  const scrollerRef = useRef<HTMLDivElement>(null);
++  const pinnedRef = useRef(true);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the scroll container at its right edge while columns are added
++  useLayoutEffect(() => {
++    if (pinnedRef.current) scrollToEnd(scrollerRef.current);
++  });
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the scroll container at its right edge while its width changes
++  useEffect(() => {
++    const scroller = scrollerRef.current;
++    if (!scroller) return;
++    return observeResize([scroller], () => {
++      if (pinnedRef.current) scrollToEnd(scroller);
++    });
++  }, []);
++
++  const onScroll = () => {
++    const scroller = scrollerRef.current;
++    if (!scroller) return;
++    pinnedRef.current =
++      scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft <= PINNED_TOLERANCE_PX;
++  };
++
++  return { scrollerRef, onScroll };
++}
++
 +export function ThreadActivityHeatmap({ now }: { readonly now?: Date }) {
 +  const gt = useGT();
 +  const shells = useThreadShells();
-+  const grid = buildActivityGrid(
-+    shells.map((shell) => shell.createdAt),
-+    now,
-+  );
-+  const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
++  const serverConfigs = useServerConfigs();
++  const countingEnvironmentIds = [...serverConfigs]
++    .filter(([, config]) => config.threadActivity === true)
++    .map(([environmentId]) => environmentId)
++    .sort();
++  const serverCounts = useThreadActivityByEnvironment(countingEnvironmentIds);
++  const today = useCurrentDay(now);
++  const grid = buildActivityGridFromEntries(activityEntries(shells, serverCounts), today);
++  const weekCount = grid.weeks.length;
++  const { scrollerRef, onScroll } = useStickToEnd();
++  const locale = getFormattingLocale();
++  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
++  const sinceFormat = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" });
 +
 +  return (
 +    <section
@@ -163,42 +688,55 @@ index 0000000000..f5bbee7ea5
 +              one: part`${{ count: grid.total }} thread`,
 +              other: part`${{ count: grid.total }} threads`,
 +            },
-+          )} · ${{ weeks: ACTIVITY_WEEKS }} weeks`}
++          )} · since ${{ since: sinceFormat.format(grid.since) }}`}
 +        </span>
 +      </div>
-+      <div className="grid grid-flow-col grid-cols-[repeat(20,minmax(0,1fr))] grid-rows-7 gap-0.75">
-+        {grid.weeks.flatMap((week) =>
-+          week.map((cell) =>
-+            cell.isFuture ? (
-+              <span key={cell.dayKey} aria-hidden className={CELL_CLASS} />
-+            ) : (
-+              <Tooltip key={cell.dayKey}>
-+                <TooltipTrigger
-+                  render={
-+                    <span
-+                      data-activity-day={cell.dayKey}
-+                      data-activity-level={cell.level}
-+                      className={cn(
-+                        CELL_CLASS,
-+                        LEVEL_CLASS[cell.level],
-+                        cell.isToday && "ring-1 ring-foreground/60",
-+                      )}
-+                    />
-+                  }
-+                />
-+                <TooltipPopup side="top">
-+                  {gt`${plural(
-+                    { count: cell.count },
-+                    {
-+                      one: part`${{ count: cell.count }} thread`,
-+                      other: part`${{ count: cell.count }} threads`,
-+                    },
-+                  )} on ${{ date: dateFormat.format(cell.date) }}`}
-+                </TooltipPopup>
-+              </Tooltip>
++      <div
++        ref={scrollerRef}
++        onScroll={onScroll}
++        data-activity-scroller="true"
++        className="overflow-x-auto p-px"
++      >
++        <div
++          className="grid grid-flow-col grid-rows-7 gap-0.75"
++          style={{
++            gridTemplateColumns: `repeat(${weekCount}, minmax(${MIN_CELL_PX}px, 1fr))`,
++            minWidth: `${weekCount * MIN_CELL_PX + (weekCount - 1) * CELL_GAP_PX}px`,
++          }}
++        >
++          {grid.weeks.flatMap((week) =>
++            week.map((cell) =>
++              cell.isFuture ? (
++                <span key={cell.dayKey} aria-hidden className={CELL_CLASS} />
++              ) : (
++                <Tooltip key={cell.dayKey}>
++                  <TooltipTrigger
++                    render={
++                      <span
++                        data-activity-day={cell.dayKey}
++                        data-activity-level={cell.level}
++                        className={cn(
++                          CELL_CLASS,
++                          LEVEL_CLASS[cell.level],
++                          cell.isToday && "ring-1 ring-foreground/60",
++                        )}
++                      />
++                    }
++                  />
++                  <TooltipPopup side="top">
++                    {gt`${plural(
++                      { count: cell.count },
++                      {
++                        one: part`${{ count: cell.count }} thread`,
++                        other: part`${{ count: cell.count }} threads`,
++                      },
++                    )} on ${{ date: dateFormat.format(cell.date) }}`}
++                  </TooltipPopup>
++                </Tooltip>
++              ),
 +            ),
-+          ),
-+        )}
++          )}
++        </div>
 +      </div>
 +      <div className="mt-2 flex items-center justify-end gap-1 text-3xs text-muted-foreground">
 +        <span>{gt`Less`}</span>
@@ -212,13 +750,21 @@ index 0000000000..f5bbee7ea5
 +}
 diff --git a/apps/web/src/components/chat/activity.test.ts b/apps/web/src/components/chat/activity.test.ts
 new file mode 100644
-index 0000000000..5a1c8487f9
+index 0000000000..ad9ee5f832
 --- /dev/null
 +++ b/apps/web/src/components/chat/activity.test.ts
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,226 @@
 +import { expect, it } from "vite-plus/test";
 +
-+import { activityLevel, ACTIVITY_WEEKS, buildActivityGrid, localDayKey } from "./activity";
++import {
++  activityEntries,
++  activityLevel,
++  ACTIVITY_MIN_WEEKS,
++  buildActivityGrid,
++  buildActivityGridFromEntries,
++  localDayKey,
++  nextLocalMidnight,
++} from "./activity";
 +
 +const NOW = new Date(2026, 11, 9, 15, 30);
 +
@@ -230,9 +776,9 @@ index 0000000000..5a1c8487f9
 +  return grid.weeks.flat().filter((cell) => !cell.isFuture);
 +}
 +
-+it("lays out 20 Monday-first weeks of 7 days ending in the current week", () => {
++it("lays out at least 20 Monday-first weeks of 7 days ending in the current week", () => {
 +  const grid = buildActivityGrid([], NOW);
-+  expect(grid.weeks).toHaveLength(ACTIVITY_WEEKS);
++  expect(grid.weeks).toHaveLength(ACTIVITY_MIN_WEEKS);
 +  expect(grid.weeks.every((week) => week.length === 7)).toBe(true);
 +  expect(grid.weeks[0]![0]?.dayKey).toBe("2026-07-27");
 +  const lastWeek = grid.weeks.at(-1)!;
@@ -243,14 +789,13 @@ index 0000000000..5a1c8487f9
 +  expect(cells(grid).filter((cell) => cell.isToday)).toHaveLength(1);
 +});
 +
-+it("counts threads per local day and ignores threads outside the window", () => {
++it("counts threads per local day and ignores future and invalid dates", () => {
 +  const grid = buildActivityGrid(
 +    [
 +      at(2026, 12, 9, 0, 5),
 +      at(2026, 12, 9, 23, 55),
 +      at(2026, 12, 8),
 +      at(2026, 7, 27, 0, 1),
-+      at(2026, 7, 26, 23, 59),
 +      at(2026, 12, 10),
 +      "not a date",
 +    ],
@@ -260,9 +805,63 @@ index 0000000000..5a1c8487f9
 +  expect(byKey.get("2026-12-09")).toBe(2);
 +  expect(byKey.get("2026-12-08")).toBe(1);
 +  expect(byKey.get("2026-07-27")).toBe(1);
-+  expect(byKey.has("2026-07-26")).toBe(false);
 +  expect(byKey.has("2026-12-10")).toBe(false);
 +  expect(grid.total).toBe(4);
++});
++
++it("starts at the Monday of the oldest thread and ends in the current week", () => {
++  const grid = buildActivityGrid([at(2025, 12, 10), at(2026, 12, 8)], NOW);
++  expect(grid.weeks[0]![0]?.dayKey).toBe("2025-12-08");
++  expect(grid.weeks[0]![0]?.date.getDay()).toBe(1);
++  expect(grid.weeks).toHaveLength(53);
++  expect(grid.weeks.at(-1)![0]?.dayKey).toBe("2026-12-07");
++  expect(grid.weeks.every((week) => week.length === 7)).toBe(true);
++  expect(grid.total).toBe(2);
++});
++
++it("keeps the 20 week minimum when the oldest thread is recent", () => {
++  const grid = buildActivityGrid([at(2026, 12, 8)], NOW);
++  expect(grid.weeks).toHaveLength(ACTIVITY_MIN_WEEKS);
++  expect(grid.weeks[0]![0]?.dayKey).toBe("2026-07-27");
++});
++
++it("keeps a thread on the 20 week edge in the minimum grid", () => {
++  const grid = buildActivityGrid([at(2026, 7, 27, 0, 1)], NOW);
++  expect(grid.weeks).toHaveLength(ACTIVITY_MIN_WEEKS);
++  expect(grid.total).toBe(1);
++});
++
++it("adds a week for a thread one day before the 20 week edge", () => {
++  const grid = buildActivityGrid([at(2026, 7, 26, 23, 59)], NOW);
++  expect(grid.weeks).toHaveLength(ACTIVITY_MIN_WEEKS + 1);
++  expect(grid.weeks[0]![0]?.dayKey).toBe("2026-07-20");
++  expect(grid.weeks[0]![6]?.dayKey).toBe("2026-07-26");
++  expect(grid.weeks[0]![6]?.count).toBe(1);
++});
++
++it("keeps weeks Monday-first across a daylight saving change", () => {
++  const grid = buildActivityGrid([at(2025, 3, 1)], new Date(2026, 2, 30, 12));
++  expect(grid.weeks.every((week) => week[0]?.date.getDay() === 1)).toBe(true);
++  expect(grid.weeks[0]![0]?.dayKey).toBe("2025-02-24");
++});
++
++it("reports the day of the oldest thread as the start", () => {
++  const grid = buildActivityGrid([at(2025, 12, 10, 18), at(2026, 12, 8)], NOW);
++  expect(localDayKey(grid.since)).toBe("2025-12-10");
++  expect(
++    new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(grid.since),
++  ).toBe("December 2025");
++});
++
++it("starts today when there are no threads", () => {
++  expect(localDayKey(buildActivityGrid([], NOW).since)).toBe("2026-12-09");
++});
++
++it("finds the next local midnight", () => {
++  expect(nextLocalMidnight(NOW).getTime()).toBe(new Date(2026, 11, 10).getTime());
++  expect(nextLocalMidnight(new Date(2026, 11, 31, 23, 59)).getTime()).toBe(
++    new Date(2027, 0, 1).getTime(),
++  );
 +});
 +
 +it("buckets by local midnight rather than UTC", () => {
@@ -297,14 +896,101 @@ index 0000000000..5a1c8487f9
 +  expect(byKey.get("2026-12-07")).toBe(1);
 +  expect(byKey.get("2026-12-06")).toBe(0);
 +});
++
++function bucketOf(iso: string) {
++  return Math.floor(Date.parse(iso) / 900_000) * 900;
++}
++
++function serverCounts(createdAts: ReadonlyArray<string>) {
++  const sorted = createdAts.toSorted();
++  const byBucket = new Map<number, number>();
++  for (const createdAt of createdAts) {
++    byBucket.set(bucketOf(createdAt), (byBucket.get(bucketOf(createdAt)) ?? 0) + 1);
++  }
++  return {
++    bucketSeconds: 900,
++    buckets: [...byBucket],
++    oldestCreatedAt: sorted[0] ?? null,
++    latestCreatedAt: sorted.at(-1) ?? null,
++  };
++}
++
++it("places a server bucket on the local day of its threads, whatever the offset", () => {
++  const late = at(2026, 12, 8, 23, 50);
++  const early = at(2026, 12, 9, 0, 10);
++  const grid = buildActivityGridFromEntries(
++    activityEntries([], new Map([["a", serverCounts([late, early])]])),
++    NOW,
++  );
++  const byKey = new Map(cells(grid).map((cell) => [cell.dayKey, cell.count]));
++  expect(byKey.get("2026-12-08")).toBe(1);
++  expect(byKey.get("2026-12-09")).toBe(1);
++  expect(grid.total).toBe(2);
++});
++
++it("sums environments and keeps the oldest server thread as the start", () => {
++  const grid = buildActivityGridFromEntries(
++    activityEntries(
++      [],
++      new Map([
++        ["a", serverCounts([at(2026, 12, 8), at(2026, 12, 8, 13)])],
++        ["b", serverCounts([at(2025, 12, 10, 18), at(2026, 12, 8, 9)])],
++      ]),
++    ),
++    NOW,
++  );
++  expect(grid.total).toBe(4);
++  expect(localDayKey(grid.since)).toBe("2025-12-10");
++  expect(grid.weeks).toHaveLength(53);
++});
++
++it("adds only listed shell threads created after the server's latest thread", () => {
++  const listed = {};
++  const shell = (environmentId: string, createdAt: string, lineage: object = listed) => ({
++    environmentId,
++    createdAt,
++    lineage: lineage as never,
++  });
++  const counts = new Map([["a", serverCounts([at(2026, 12, 8, 10)])]]);
++  const entries = activityEntries(
++    [
++      shell("a", at(2026, 12, 8, 10)),
++      shell("a", at(2026, 12, 8, 9)),
++      shell("a", at(2026, 12, 9, 8)),
++      shell("a", at(2026, 12, 9, 9), { relationshipToParent: "subagent" }),
++      shell("a", at(2026, 12, 9, 10), { sideChat: true }),
++      shell("b", at(2026, 12, 9, 7)),
++      shell("b", at(2020, 1, 1)),
++    ],
++    counts,
++  );
++  expect(buildActivityGridFromEntries(entries, NOW).total).toBe(4);
++});
++
++it("counts every shell thread of an environment without server counts, and all after an empty server", () => {
++  const shell = (environmentId: string, createdAt: string) => ({
++    environmentId,
++    createdAt,
++    lineage: {} as never,
++  });
++  const shells = [shell("a", at(2026, 12, 9, 8)), shell("b", at(2026, 12, 8, 8))];
++  expect(buildActivityGridFromEntries(activityEntries(shells, new Map()), NOW).total).toBe(2);
++  expect(
++    buildActivityGridFromEntries(activityEntries(shells, new Map([["a", serverCounts([])]])), NOW)
++      .total,
++  ).toBe(2);
++});
 diff --git a/apps/web/src/components/chat/activity.ts b/apps/web/src/components/chat/activity.ts
 new file mode 100644
-index 0000000000..2e9e837362
+index 0000000000..a63a875493
 --- /dev/null
 +++ b/apps/web/src/components/chat/activity.ts
-@@ -0,0 +1,82 @@
-+export const ACTIVITY_WEEKS = 20;
+@@ -0,0 +1,152 @@
++import { isListedThreadLineage, type OrchestrationV2ThreadActivity } from "@t3tools/contracts";
++
++export const ACTIVITY_MIN_WEEKS = 20;
 +export const ACTIVITY_DAYS_PER_WEEK = 7;
++const MS_PER_WEEK = 7 * 24 * 60 * 60 * 1000;
 +export const ACTIVITY_MAX_LEVEL = 4;
 +
 +export type ActivityLevel = 0 | 1 | 2 | 3 | 4;
@@ -321,6 +1007,18 @@ index 0000000000..2e9e837362
 +export interface ActivityGrid {
 +  readonly weeks: ReadonlyArray<ReadonlyArray<ActivityCell>>;
 +  readonly total: number;
++  readonly since: Date;
++}
++
++export interface ActivityEntry {
++  readonly atMs: number;
++  readonly count: number;
++}
++
++export interface ActivityShell {
++  readonly environmentId: string;
++  readonly createdAt: string;
++  readonly lineage: Parameters<typeof isListedThreadLineage>[0];
 +}
 +
 +export function localDayKey(date: Date): string {
@@ -333,6 +1031,14 @@ index 0000000000..2e9e837362
 +  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 +}
 +
++function startOfLocalDay(date: Date): Date {
++  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
++}
++
++export function nextLocalMidnight(now: Date): Date {
++  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
++}
++
 +function mondayBasedWeekday(date: Date): number {
 +  return (date.getDay() + 6) % 7;
 +}
@@ -343,27 +1049,74 @@ index 0000000000..2e9e837362
 +  return Math.min(ACTIVITY_MAX_LEVEL, Math.max(1, level)) as ActivityLevel;
 +}
 +
++export function activityEntries(
++  shells: ReadonlyArray<ActivityShell>,
++  serverCounts: ReadonlyMap<string, OrchestrationV2ThreadActivity>,
++): ReadonlyArray<ActivityEntry> {
++  const entries: ActivityEntry[] = [];
++  const countedThrough = new Map<string, number>();
++  for (const [environmentId, activity] of serverCounts) {
++    for (const [startSeconds, count] of activity.buckets) {
++      entries.push({ atMs: startSeconds * 1000, count });
++    }
++    if (activity.oldestCreatedAt !== null) {
++      entries.push({ atMs: Date.parse(activity.oldestCreatedAt), count: 0 });
++    }
++    countedThrough.set(
++      environmentId,
++      activity.latestCreatedAt === null ? -Infinity : Date.parse(activity.latestCreatedAt),
++    );
++  }
++  for (const shell of shells) {
++    if (!isListedThreadLineage(shell.lineage)) continue;
++    const atMs = Date.parse(shell.createdAt);
++    if (atMs <= (countedThrough.get(shell.environmentId) ?? -Infinity)) continue;
++    entries.push({ atMs, count: 1 });
++  }
++  return entries;
++}
++
 +export function buildActivityGrid(
 +  createdAts: ReadonlyArray<string>,
 +  now: Date = new Date(),
 +): ActivityGrid {
-+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
++  return buildActivityGridFromEntries(
++    createdAts.map((createdAt) => ({ atMs: Date.parse(createdAt), count: 1 })),
++    now,
++  );
++}
++
++export function buildActivityGridFromEntries(
++  entries: ReadonlyArray<ActivityEntry>,
++  now: Date = new Date(),
++): ActivityGrid {
++  const today = startOfLocalDay(now);
 +  const currentWeekStart = addLocalDays(today, -mondayBasedWeekday(today));
-+  const firstDay = addLocalDays(currentWeekStart, -(ACTIVITY_WEEKS - 1) * ACTIVITY_DAYS_PER_WEEK);
 +  const todayKey = localDayKey(today);
 +
 +  const countsByDay = new Map<string, number>();
-+  for (const createdAt of createdAts) {
-+    const created = new Date(createdAt);
-+    if (Number.isNaN(created.getTime())) continue;
-+    const key = localDayKey(created);
-+    countsByDay.set(key, (countsByDay.get(key) ?? 0) + 1);
++  let oldest: Date | null = null;
++  for (const entry of entries) {
++    if (Number.isNaN(entry.atMs)) continue;
++    const day = startOfLocalDay(new Date(entry.atMs));
++    if (day > today) continue;
++    const key = localDayKey(day);
++    countsByDay.set(key, (countsByDay.get(key) ?? 0) + entry.count);
++    if (oldest === null || day < oldest) oldest = day;
 +  }
++
++  const oldestWeekStart =
++    oldest === null ? currentWeekStart : addLocalDays(oldest, -mondayBasedWeekday(oldest));
++  const weekCount = Math.max(
++    ACTIVITY_MIN_WEEKS,
++    Math.round((currentWeekStart.getTime() - oldestWeekStart.getTime()) / MS_PER_WEEK) + 1,
++  );
++  const firstDay = addLocalDays(currentWeekStart, -(weekCount - 1) * ACTIVITY_DAYS_PER_WEEK);
 +
 +  let total = 0;
 +  let max = 0;
 +  const days: Array<{ date: Date; dayKey: string; count: number; isFuture: boolean }> = [];
-+  for (let index = 0; index < ACTIVITY_WEEKS * ACTIVITY_DAYS_PER_WEEK; index += 1) {
++  for (let index = 0; index < weekCount * ACTIVITY_DAYS_PER_WEEK; index += 1) {
 +    const date = addLocalDays(firstDay, index);
 +    const dayKey = localDayKey(date);
 +    if (date > today) {
@@ -376,26 +1129,26 @@ index 0000000000..2e9e837362
 +    days.push({ date, dayKey, count, isFuture: false });
 +  }
 +
-+  const weeks = Array.from({ length: ACTIVITY_WEEKS }, (_, week) =>
++  const weeks = Array.from({ length: weekCount }, (_, week) =>
 +    days.slice(week * ACTIVITY_DAYS_PER_WEEK, (week + 1) * ACTIVITY_DAYS_PER_WEEK).map((day) => ({
 +      ...day,
 +      level: activityLevel(day.count, max),
 +      isToday: day.dayKey === todayKey,
 +    })),
 +  );
-+  return { weeks, total };
++  return { weeks, total, since: oldest ?? today };
 +}
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index d7e3c59c8a..78f01ca968 100644
+index 658e7cb01d..7247a48937 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -22788,5 +22788,31 @@
+@@ -22792,5 +22792,30 @@
    "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
    "d26940b4c84bc412": "Could not pair directly",
    "cf60d69dc03bf548": "This route changed or was removed while pairing.",
 -  "7fb949a3145125c8": "Pairing…"
 +  "7fb949a3145125c8": "Pairing…",
-+  "7e4ce480295159eb": [
++  "c301665d3007de1a": [
 +    [
 +      "count",
 +      "plural",
@@ -404,9 +1157,8 @@ index d7e3c59c8a..78f01ca968 100644
 +        "other": [["count"], " threads"]
 +      }
 +    ],
-+    " · ",
-+    ["weeks"],
-+    " weeks"
++    " · since ",
++    ["since"]
 +  ],
 +  "e68437524b89f78c": [
 +    [
@@ -422,3 +1174,167 @@ index d7e3c59c8a..78f01ca968 100644
 +  ],
 +  "09cdd20ef79e5ff3": "Less"
  }
+diff --git a/apps/web/src/state/threadActivity.ts b/apps/web/src/state/threadActivity.ts
+new file mode 100644
+index 0000000000..35a3b8c459
+--- /dev/null
++++ b/apps/web/src/state/threadActivity.ts
+@@ -0,0 +1,39 @@
++import { useAtomValue } from "@effect/atom-react";
++import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
++import {
++  ORCHESTRATION_V2_WS_METHODS,
++  type EnvironmentId,
++  type OrchestrationV2ThreadActivity,
++} from "@t3tools/contracts";
++import { Atom } from "effect/reactivity";
++
++import { connectionAtomRuntime } from "../connection/runtime";
++import { environmentQueryDataAtom } from "./query";
++
++const THREAD_ACTIVITY_CACHE_MS = 10 * 60_000;
++
++const threadActivityQuery = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
++  label: "environment-data:orchestration:thread-activity",
++  tag: ORCHESTRATION_V2_WS_METHODS.getThreadActivity,
++  staleTimeMs: THREAD_ACTIVITY_CACHE_MS,
++  idleTtlMs: THREAD_ACTIVITY_CACHE_MS,
++});
++
++const threadActivityByEnvironmentAtom = Atom.family((environmentIdsKey: string) =>
++  Atom.make((get) => {
++    const byEnvironment = new Map<EnvironmentId, OrchestrationV2ThreadActivity>();
++    for (const environmentId of JSON.parse(environmentIdsKey) as ReadonlyArray<EnvironmentId>) {
++      const activity = get(
++        environmentQueryDataAtom(threadActivityQuery({ environmentId, input: {} })),
++      );
++      if (activity !== null) byEnvironment.set(environmentId, activity);
++    }
++    return byEnvironment;
++  }).pipe(Atom.withLabel(`web:thread-activity:${environmentIdsKey}`)),
++);
++
++export function useThreadActivityByEnvironment(
++  environmentIds: ReadonlyArray<EnvironmentId>,
++): ReadonlyMap<EnvironmentId, OrchestrationV2ThreadActivity> {
++  return useAtomValue(threadActivityByEnvironmentAtom(JSON.stringify(environmentIds)));
++}
+diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
+index 77bd029ce7..845579dc4e 100644
+--- a/packages/contracts/src/environment.ts
++++ b/packages/contracts/src/environment.ts
+@@ -240,6 +240,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+    */
+   shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
+   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
++  threadActivity: Schema.optionalKey(Schema.Boolean),
+   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),
+   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */
+   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index 4f66988d03..40460e4aee 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -42,6 +42,7 @@ export * from "./issue.ts";
+ export * from "./orchestrationDispatch.ts";
+ export * from "./orchestrationProject.ts";
+ export * from "./orchestrationV2.ts";
++export * from "./threadActivity.ts";
+ export * from "./guestShare.ts";
+ export * from "./guestStream.ts";
+ export * from "./applicationEvent.ts";
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index b63cefcef3..77e6ec7e53 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -51,6 +51,10 @@ import {
+ import { AuthMcpClientAccess } from "./auth.ts";
+ import { ChatAttachment } from "./chatAttachment.ts";
+ import { ThreadGuestShare } from "./guestShare.ts";
++import {
++  OrchestrationV2GetThreadActivityInput,
++  OrchestrationV2ThreadActivity,
++} from "./threadActivity.ts";
+ import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+ import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
+ import { ThreadToolOverrides } from "./agentTools.ts";
+@@ -4560,6 +4564,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
+   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
+   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
+   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
++  getThreadActivity: "orchestration.getThreadActivity",
+   getThreadProjection: "orchestration.getThreadProjection",
+   getWorkflowScript: "orchestration.getWorkflowScript",
+   getNativeChildWork: "orchestration.getNativeChildWork",
+@@ -5381,6 +5386,10 @@ export const OrchestrationV2RpcSchemas = {
+     input: OrchestrationV2GetOlderSettledThreadsInput,
+     output: OrchestrationV2OlderSettledThreadsPage,
+   },
++  getThreadActivity: {
++    input: OrchestrationV2GetThreadActivityInput,
++    output: OrchestrationV2ThreadActivity,
++  },
+   getThreadProjection: {
+     input: OrchestrationV2GetThreadProjectionInput,
+     output: OrchestrationV2ThreadProjection,
+diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
+index 47109f4c30..ea58af767b 100644
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -2420,6 +2420,15 @@ const WsOrchestrationV2GetOlderSettledThreadsRpc = Rpc.make(
+   },
+ );
+ 
++const WsOrchestrationV2GetThreadActivityRpc = Rpc.make(
++  ORCHESTRATION_V2_WS_METHODS.getThreadActivity,
++  {
++    payload: OrchestrationV2RpcSchemas.getThreadActivity.input,
++    success: OrchestrationV2RpcSchemas.getThreadActivity.output,
++    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
++  },
++);
++
+ const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
+   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+   {
+@@ -2990,6 +2999,7 @@ export const WsRpcGroup = RpcGroup.make(
+   WsOrchestrationV2GetThreadLinkMetadataRpc,
+   WsOrchestrationV2GetWorktreeThreadIdsRpc,
+   WsOrchestrationV2GetOlderSettledThreadsRpc,
++  WsOrchestrationV2GetThreadActivityRpc,
+   WsOrchestrationV2GetThreadProjectionRpc,
+   WsOrchestrationV2LaunchThreadRpc,
+   WsOrchestrationV2SubscribeShellRpc,
+diff --git a/packages/contracts/src/server.ts b/packages/contracts/src/server.ts
+index 46a1f5039b..0788208164 100644
+--- a/packages/contracts/src/server.ts
++++ b/packages/contracts/src/server.ts
+@@ -1112,6 +1112,7 @@ export const ServerConfig = Schema.Struct({
+    * `getOlderSettledThreads` serves them. Only servers that also advertise `shellThreadFamilies`.
+    */
+   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
++  threadActivity: Schema.optionalKey(Schema.Boolean),
+   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
+   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
+   threadResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
+diff --git a/packages/contracts/src/threadActivity.ts b/packages/contracts/src/threadActivity.ts
+new file mode 100644
+index 0000000000..80edcf7e56
+--- /dev/null
++++ b/packages/contracts/src/threadActivity.ts
+@@ -0,0 +1,15 @@
++import * as Schema from "effect/Schema";
++
++import { IsoDateTime } from "./baseSchemas.ts";
++
++export const THREAD_ACTIVITY_BUCKET_SECONDS = 900;
++
++export const OrchestrationV2GetThreadActivityInput = Schema.Struct({});
++
++export const OrchestrationV2ThreadActivity = Schema.Struct({
++  bucketSeconds: Schema.Int,
++  buckets: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])),
++  oldestCreatedAt: Schema.NullOr(IsoDateTime),
++  latestCreatedAt: Schema.NullOr(IsoDateTime),
++});
++export type OrchestrationV2ThreadActivity = typeof OrchestrationV2ThreadActivity.Type;
