@@ -1,0 +1,228 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Thu, 10 Dec 2026 10:33:03 +0100
+Subject: [PATCH] feat(web): show clone paths from the home folder in full and
+ copy them
+
+---
+ ...AddProjectToMachineDialog.browser.test.tsx | 22 ++++++
+ .../components/AddProjectToMachineDialog.tsx  | 10 +--
+ .../src/components/MachinePath.logic.test.ts  | 32 +++++++++
+ apps/web/src/components/MachinePath.logic.ts  | 16 +++++
+ apps/web/src/components/MachinePath.tsx       | 72 +++++++++++++++++++
+ 5 files changed, 145 insertions(+), 7 deletions(-)
+ create mode 100644 apps/web/src/components/MachinePath.logic.test.ts
+ create mode 100644 apps/web/src/components/MachinePath.logic.ts
+ create mode 100644 apps/web/src/components/MachinePath.tsx
+
+diff --git a/apps/web/src/components/AddProjectToMachineDialog.browser.test.tsx b/apps/web/src/components/AddProjectToMachineDialog.browser.test.tsx
+index 3034d25532..18ce426d67 100644
+--- a/apps/web/src/components/AddProjectToMachineDialog.browser.test.tsx
++++ b/apps/web/src/components/AddProjectToMachineDialog.browser.test.tsx
+@@ -133,4 +133,26 @@ describe("AddProjectToMachineDialog", () => {
+     await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
+   });
++
++  it("shows both checkouts from the home folder and copies that path", async () => {
++    project.setup({ ...PROJECT, workspaceRoot: "/home/tim/Devops/Logidirect/Linsboer-Print" });
++    await using screen = await render(<AddProjectToMachineDialogHost />);
++
++    await act(() =>
++      openAddProjectToMachine({
++        projectRef,
++        targetEnvironmentId: EnvironmentId.make("environment-2"),
++      }),
++    );
++    await screen
++      .getByRole("textbox", { name: /^Folder on/ })
++      .fill("/Users/timvdhoorn/Devops/Logidirect/Linsboer-Print");
++    await expect
++      .poll(() => screen.getByText("~/Devops/Logidirect/Linsboer-Print", { exact: true }).all())
++      .toHaveLength(2);
++
++    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
++    await screen.getByRole("button", { name: "Copy path" }).first().click();
++    expect(write).toHaveBeenCalledWith("~/Devops/Logidirect/Linsboer-Print");
++  });
+ });
+diff --git a/apps/web/src/components/AddProjectToMachineDialog.tsx b/apps/web/src/components/AddProjectToMachineDialog.tsx
+index bcd76ff017..7a21c8ea34 100644
+--- a/apps/web/src/components/AddProjectToMachineDialog.tsx
++++ b/apps/web/src/components/AddProjectToMachineDialog.tsx
+@@ -45,6 +45,7 @@ import { projectEnvironment } from "../state/projects";
+ import { useDebouncedValue } from "../state/queries";
+ import { useEnvironmentQuery } from "../state/query";
+ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
++import { MachinePath } from "./MachinePath";
+ import { Button } from "./ui/button";
+ import { Checkbox } from "./ui/checkbox";
+ import {
+@@ -58,7 +59,6 @@ import {
+ } from "./ui/dialog";
+ import { Input } from "./ui/input";
+ import { Label } from "./ui/label";
+-import { MiddleTruncate } from "./ui/middle-truncate";
+ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+ import { Toggle, ToggleGroup } from "./ui/toggle-group";
+ 
+@@ -307,9 +307,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
+                   />
+                   <span className="truncate">{source?.label ?? gt`This machine`}</span>
+                 </span>
+-                <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
+-                  <MiddleTruncate value={project?.workspaceRoot ?? ""} />
+-                </span>
++                <MachinePath path={project?.workspaceRoot ?? ""} />
+               </div>
+               <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
+                 {/* oxlint-disable-next-line t3code/no-untranslated-copy -- git command name */}
+@@ -366,9 +364,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
+                     <span className="truncate">{target?.label ?? gt`No machine available`}</span>
+                   </span>
+                 )}
+-                <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
+-                  <MiddleTruncate value={destinationPath} />
+-                </span>
++                <MachinePath path={destinationPath} />
+               </div>
+             </div>
+ 
+diff --git a/apps/web/src/components/MachinePath.logic.test.ts b/apps/web/src/components/MachinePath.logic.test.ts
+new file mode 100644
+index 0000000000..cd1943124c
+--- /dev/null
++++ b/apps/web/src/components/MachinePath.logic.test.ts
+@@ -0,0 +1,32 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { homeRelativePath, pathSegments } from "./MachinePath.logic";
++
++describe("homeRelativePath", () => {
++  it.each([
++    ["/Users/timvdhoorn/Devops/Logidirect/Linsboer-Print", "~/Devops/Logidirect/Linsboer-Print"],
++    ["/home/tim/Devops/Logidirect/Linsboer-Print", "~/Devops/Logidirect/Linsboer-Print"],
++    ["/root/repo", "~/repo"],
++    ["/home/tim", "~"],
++    ["C:\\Users\\tim\\Devops\\repo", "~\\Devops\\repo"],
++  ])("writes %s from the home folder", (path, expected) => {
++    expect(homeRelativePath(path)).toBe(expected);
++  });
++
++  it.each(["/srv/repos/app", "/home", "/Users", "/homestead/repo", "D:\\work\\repo", ""])(
++    "keeps %s as it is",
++    (path) => {
++      expect(homeRelativePath(path)).toBe(path);
++    },
++  );
++});
++
++describe("pathSegments", () => {
++  it("splits on slashes and keys each segment by where it starts", () => {
++    expect(pathSegments("~/Devops/a")).toEqual([
++      { start: 0, text: "~" },
++      { start: 2, text: "Devops" },
++      { start: 9, text: "a" },
++    ]);
++  });
++});
+diff --git a/apps/web/src/components/MachinePath.logic.ts b/apps/web/src/components/MachinePath.logic.ts
+new file mode 100644
+index 0000000000..e185b77e05
+--- /dev/null
++++ b/apps/web/src/components/MachinePath.logic.ts
+@@ -0,0 +1,16 @@
++const HOME_PREFIX =
++  /^(?:\/Users\/[^/]+|\/home\/[^/]+|\/root|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/;
++
++export function homeRelativePath(path: string): string {
++  const home = HOME_PREFIX.exec(path);
++  return home ? `~${path.slice(home[0].length)}` : path;
++}
++
++export function pathSegments(path: string): ReadonlyArray<{ start: number; text: string }> {
++  let start = 0;
++  return path.split("/").map((text) => {
++    const segment = { start, text };
++    start += text.length + 1;
++    return segment;
++  });
++}
+diff --git a/apps/web/src/components/MachinePath.tsx b/apps/web/src/components/MachinePath.tsx
+new file mode 100644
+index 0000000000..bcf6d9a6cf
+--- /dev/null
++++ b/apps/web/src/components/MachinePath.tsx
+@@ -0,0 +1,72 @@
++import { useGT } from "gt-react";
++import { CheckIcon, CopyIcon } from "lucide-react";
++import { Fragment, useRef } from "react";
++
++import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
++import { homeRelativePath, pathSegments } from "./MachinePath.logic";
++import { ANCHORED_COPY_TOAST_TIMEOUT_MS, showAnchoredCopyErrorToast } from "./ui/anchoredCopyToast";
++import { Button } from "./ui/button";
++import { SharedTooltipTrigger } from "./ui/shared-tooltip";
++
++export function MachinePath({ path }: { path: string }) {
++  const gt = useGT();
++  const ref = useRef<HTMLButtonElement>(null);
++  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
++    onError: (error) => showAnchoredCopyErrorToast(ref, error),
++    timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
++  });
++  const shown = homeRelativePath(path.trim());
++
++  return (
++    <span className="flex min-w-0 items-start gap-0.5 font-mono text-muted-foreground text-xs">
++      <span className="min-w-0 py-0.5">
++        <SlashBreaks path={shown} />
++      </span>
++      {shown.length > 0 ? (
++        <SharedTooltipTrigger
++          render={
++            <Button
++              ref={ref}
++              size="icon-micro"
++              variant="ghost-muted"
++              className="shrink-0"
++              aria-label={gt`Copy path`}
++              onClick={() => copyToClipboard(shown, undefined)}
++            />
++          }
++          label={
++            <>
++              <p>{isCopied ? gt`Copied` : gt`Copy path`}</p>
++              <p className="font-mono text-muted-foreground">
++                <SlashBreaks path={path.trim()} />
++              </p>
++            </>
++          }
++        >
++          {isCopied ? (
++            <CheckIcon className="size-3 text-success" />
++          ) : (
++            <CopyIcon className="size-3" />
++          )}
++        </SharedTooltipTrigger>
++      ) : null}
++    </span>
++  );
++}
++
++function SlashBreaks({ path }: { path: string }) {
++  return (
++    <span className="[overflow-wrap:anywhere]">
++      {pathSegments(path).map(({ start, text }) => (
++        <Fragment key={start}>
++          {start > 0 ? (
++            <>
++              /<wbr />
++            </>
++          ) : null}
++          {text}
++        </Fragment>
++      ))}
++    </span>
++  );
++}
