@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-10 fix | Clone fills a non-empty folder without `.git` (Syncthing `.env` files blocked "Add to another machine") | porting/current-port.md | patches-tt/0020, checks-tt.json, docs/fork-changes.md
 - 2026-12-09 change | Patches ported to nightly 5980 (subagent card markdown, mobile preview rename) | porting/current-port.md | patches-port/, patches-tt/0006, patches-ios/0007
 - 2026-12-09 change | Patches ported to nightly 5967 (subagents panel, pop-out windows); #47233 head b6114ef ported | porting/current-port.md | patches-port/, patches-tt/, patches-ios/, ported-prs.json
 - 2026-12-09 change | Activity heatmap counts all threads on the server (getThreadActivity), scrolls sideways, updates live (PR open) | porting/current-port.md | patches-tt/0019, docs/fork-changes.md

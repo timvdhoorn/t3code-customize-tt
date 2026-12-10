@@ -1,0 +1,434 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Thu, 10 Dec 2026 10:09:58 +0100
+Subject: [PATCH] feat(server): clone into a folder that already holds files
+
+---
+ .../SourceControlRepositoryService.test.ts    | 164 +++++++++++++++++-
+ .../SourceControlRepositoryService.ts         | 156 +++++++++++++----
+ 2 files changed, 280 insertions(+), 40 deletions(-)
+
+diff --git a/apps/server/src/sourceControl/SourceControlRepositoryService.test.ts b/apps/server/src/sourceControl/SourceControlRepositoryService.test.ts
+index a695ef3509..351b5462ad 100644
+--- a/apps/server/src/sourceControl/SourceControlRepositoryService.test.ts
++++ b/apps/server/src/sourceControl/SourceControlRepositoryService.test.ts
+@@ -505,7 +505,7 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
+   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+ );
+ 
+-it.effect("discards only a directory git wrote to", () =>
++it.effect("discards only what the clone wrote", () =>
+   Effect.gen(function* () {
+     const fs = yield* FileSystem.FileSystem;
+     const path = yield* Path.Path;
+@@ -523,8 +523,7 @@ it.effect("discards only a directory git wrote to", () =>
+     yield* Effect.gen(function* () {
+       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+       yield* service.discardClone(partial);
+-      const error = yield* Effect.flip(service.discardClone(foreign));
+-      assert.include(error.detail, "not from the clone");
++      yield* service.discardClone(foreign);
+       const replacedError = yield* Effect.flip(service.discardClone(replaced));
+       assert.include(replacedError.detail, "could not be inspected");
+       yield* service.discardClone(path.join(parent, "missing"));
+@@ -752,3 +751,162 @@ it.effect("publish succeeds with status remote_added when the local repo has no
+     ),
+   );
+ });
++
++const writeFakeClone = (fs: FileSystem.FileSystem, path: Path.Path, clonePath: string) =>
++  Effect.gen(function* () {
++    yield* fs.makeDirectory(path.join(clonePath, ".git"), { recursive: true });
++    yield* fs.writeFileString(path.join(clonePath, ".git", "HEAD"), "ref: refs/heads/main\n");
++    yield* fs.writeFileString(path.join(clonePath, "README.md"), "from the repository");
++    yield* fs.makeDirectory(path.join(clonePath, "app", "templates"), { recursive: true });
++    yield* fs.writeFileString(path.join(clonePath, "app", "main.py"), "from the repository");
++    yield* fs.writeFileString(path.join(clonePath, "app", "templates", "a.prn"), "template");
++  }).pipe(Effect.orDie);
++
++it.effect("clones into a folder that already holds files and keeps them", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-fill-" });
++    const destinationPath = path.join(parent, "t3code");
++    yield* fs.makeDirectory(path.join(destinationPath, "app"), { recursive: true });
++    yield* fs.writeFileString(path.join(destinationPath, ".env"), "SECRET=1");
++    yield* fs.writeFileString(path.join(destinationPath, "README.md"), "local copy");
++    yield* fs.writeFileString(path.join(destinationPath, "app", "local.txt"), "mine");
++    const cloneCalls: Array<{ cwd: string; args: ReadonlyArray<string> }> = [];
++
++    const result = yield* Effect.gen(function* () {
++      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
++      return yield* service.cloneRepository({ remoteUrl: CLONE_URLS.url, destinationPath });
++    }).pipe(
++      Effect.provide(
++        layer({
++          git: {
++            execute: (input) =>
++              Effect.gen(function* () {
++                cloneCalls.push({ cwd: input.cwd, args: input.args });
++                yield* writeFakeClone(fs, path, path.join(input.cwd, input.args.at(-1)!));
++                return processOutput();
++              }),
++          },
++        }),
++      ),
++    );
++
++    assert.strictEqual(result.cwd, destinationPath);
++    assert.deepStrictEqual(cloneCalls, [
++      { cwd: parent, args: ["clone", "--progress", "--", CLONE_URLS.url, ".t3code.t3-clone"] },
++    ]);
++    assert.deepStrictEqual(yield* fs.readDirectory(parent), ["t3code"]);
++    assert.deepStrictEqual([...(yield* fs.readDirectory(destinationPath))].sort(), [
++      ".env",
++      ".git",
++      "README.md",
++      "app",
++    ]);
++    assert.deepStrictEqual(
++      [...(yield* fs.readDirectory(path.join(destinationPath, "app")))].sort(),
++      ["local.txt", "main.py", "templates"],
++    );
++    assert.strictEqual(yield* fs.readFileString(path.join(destinationPath, ".env")), "SECRET=1");
++    assert.strictEqual(
++      yield* fs.readFileString(path.join(destinationPath, "README.md")),
++      "local copy",
++    );
++    assert.strictEqual(
++      yield* fs.readFileString(path.join(destinationPath, "app", "templates", "a.prn")),
++      "template",
++    );
++    assert.isTrue(yield* fs.exists(path.join(destinationPath, ".git", "HEAD")));
++  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
++);
++
++it.effect("leaves an existing folder and no staging clone behind when the clone fails", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-fill-fail-" });
++    const destinationPath = path.join(parent, "t3code");
++    yield* fs.makeDirectory(destinationPath);
++    yield* fs.writeFileString(path.join(destinationPath, ".env"), "SECRET=1");
++
++    yield* Effect.gen(function* () {
++      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
++      yield* Effect.flip(service.cloneRepository({ remoteUrl: CLONE_URLS.url, destinationPath }));
++      yield* service.discardClone(destinationPath);
++    }).pipe(
++      Effect.provide(
++        layer({
++          git: {
++            execute: (input) =>
++              Effect.gen(function* () {
++                yield* writeFakeClone(fs, path, path.join(input.cwd, input.args.at(-1)!));
++                return yield* new GitCommandError({
++                  operation: input.operation,
++                  command: "git",
++                  cwd: input.cwd,
++                  detail: "Git command exited with a non-zero status.",
++                  exitCode: 128,
++                });
++              }),
++          },
++        }),
++      ),
++    );
++
++    assert.deepStrictEqual(yield* fs.readDirectory(parent), ["t3code"]);
++    assert.deepStrictEqual(yield* fs.readDirectory(destinationPath), [".env"]);
++  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
++);
++
++it.effect("discarding a filled folder removes only the clone's git directory", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-fill-discard-" });
++    const destinationPath = path.join(parent, "t3code");
++    yield* fs.makeDirectory(destinationPath);
++    yield* fs.writeFileString(path.join(destinationPath, ".env"), "SECRET=1");
++
++    yield* Effect.gen(function* () {
++      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
++      yield* service.cloneRepository({ remoteUrl: CLONE_URLS.url, destinationPath });
++      yield* service.discardClone(destinationPath);
++    }).pipe(
++      Effect.provide(
++        layer({
++          git: {
++            execute: (input) =>
++              writeFakeClone(fs, path, path.join(input.cwd, input.args.at(-1)!)).pipe(
++                Effect.as(processOutput()),
++              ),
++          },
++        }),
++      ),
++    );
++
++    assert.deepStrictEqual([...(yield* fs.readDirectory(destinationPath))].sort(), [
++      ".env",
++      "README.md",
++      "app",
++    ]);
++  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
++);
++
++it.effect("refuses to clone into a folder that is already a git repository", () =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-fill-git-" });
++    const destinationPath = path.join(parent, "t3code");
++    yield* fs.makeDirectory(path.join(destinationPath, ".git"), { recursive: true });
++
++    const error = yield* Effect.gen(function* () {
++      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
++      return yield* Effect.flip(
++        service.cloneRepository({ remoteUrl: CLONE_URLS.url, destinationPath }),
++      );
++    }).pipe(Effect.provide(layer({})));
++
++    assert.strictEqual(error.detail, "Destination path is already a git repository.");
++  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
++);
+diff --git a/apps/server/src/sourceControl/SourceControlRepositoryService.ts b/apps/server/src/sourceControl/SourceControlRepositoryService.ts
+index 1f7631487b..e897303d0b 100644
+--- a/apps/server/src/sourceControl/SourceControlRepositoryService.ts
++++ b/apps/server/src/sourceControl/SourceControlRepositoryService.ts
+@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Layer from "effect/Layer";
+ import * as Path from "effect/Path";
++import type * as PlatformError from "effect/PlatformError";
+ import * as Schedule from "effect/Schedule";
+ import * as Schema from "effect/Schema";
+ 
+@@ -69,6 +70,7 @@ export interface SourceControlPreparedClone {
+   readonly remoteUrl: string;
+   readonly cloneUrl: string;
+   readonly repository: SourceControlRepositoryInfo | null;
++  readonly fillsExistingFolder?: boolean;
+ }
+ 
+ export interface SourceControlCloneOptions {
+@@ -92,6 +94,7 @@ const SSH_FALLBACK_ENV = {
+   SSH_ASKPASS: "",
+   SSH_ASKPASS_REQUIRE: "never",
+ } satisfies NodeJS.ProcessEnv;
++const FILLED_FOLDER_MARKER = "t3code-filled-existing-folder";
+ // Well inside the tracker's stall window, at about the pace git itself reports.
+ const LFS_DOWNLOAD_POLL_INTERVAL = Duration.seconds(2);
+ 
+@@ -316,6 +319,7 @@ export const make = Effect.gen(function* () {
+   const prepareDestination = Effect.fn("SourceControlRepositoryService.prepareDestination")(
+     function* (destinationPath: string) {
+       const normalizedDestination = yield* normalizeDestinationPath(destinationPath);
++      let fillsExistingFolder = false;
+       if (yield* fileSystem.exists(normalizedDestination)) {
+         const entries = yield* fileSystem
+           .readDirectory(normalizedDestination, { recursive: false })
+@@ -330,13 +334,14 @@ export const make = Effect.gen(function* () {
+                 }),
+             ),
+           );
+-        if (entries.length > 0) {
++        if (entries.includes(".git")) {
+           return yield* new SourceControlRepositoryError({
+             operation: "cloneRepository",
+             provider: SourceControlProviderKind.make("unknown"),
+-            detail: "Destination path already exists and is not empty.",
++            detail: "Destination path is already a git repository.",
+           });
+         }
++        fillsExistingFolder = entries.length > 0;
+       } else {
+         // Skip existing parents: recursive mkdir on a Windows drive root fails with EPERM.
+         const parentPath = path.dirname(normalizedDestination);
+@@ -349,6 +354,7 @@ export const make = Effect.gen(function* () {
+         destinationPath: normalizedDestination,
+         parentPath: path.dirname(normalizedDestination),
+         directoryName: path.basename(normalizedDestination),
++        fillsExistingFolder,
+       };
+     },
+   );
+@@ -385,6 +391,7 @@ export const make = Effect.gen(function* () {
+       remoteUrl: redactRemoteUrl(remoteUrl),
+       cloneUrl: remoteUrl,
+       repository,
++      fillsExistingFolder: preparedDestination.fillsExistingFolder,
+     } satisfies SourceControlPreparedClone;
+   });
+ 
+@@ -499,41 +506,114 @@ export const make = Effect.gen(function* () {
+     );
+   });
+ 
++  const stagingPathFor = (destinationPath: string) =>
++    path.join(path.dirname(destinationPath), `.${path.basename(destinationPath)}.t3-clone`);
++
++  const removeStaging = (destinationPath: string) =>
++    fileSystem
++      .remove(stagingPathFor(destinationPath), { recursive: true, force: true })
++      .pipe(Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 5 }), Effect.ignore);
++
++  const isLink = (target: string) =>
++    fileSystem.readLink(target).pipe(
++      Effect.as(true),
++      Effect.orElseSucceed(() => false),
++    );
++
++  const isPlainDirectory = Effect.fn("SourceControlRepositoryService.isPlainDirectory")(function* (
++    target: string,
++  ) {
++    if (yield* isLink(target)) return false;
++    const info = yield* fileSystem.stat(target);
++    return info.type === "Directory";
++  });
++
++  const moveMissingEntries: (
++    from: string,
++    to: string,
++    skip: ReadonlyArray<string>,
++  ) => Effect.Effect<void, PlatformError.PlatformError> = Effect.fn(
++    "SourceControlRepositoryService.moveMissingEntries",
++  )(function* (from: string, to: string, skip: ReadonlyArray<string>) {
++    for (const name of yield* fileSystem.readDirectory(from)) {
++      if (skip.includes(name)) continue;
++      const source = path.join(from, name);
++      const target = path.join(to, name);
++      if (!(yield* isLink(target)) && !(yield* fileSystem.exists(target))) {
++        yield* fileSystem.rename(source, target);
++      } else if ((yield* isPlainDirectory(source)) && (yield* isPlainDirectory(target))) {
++        yield* moveMissingEntries(source, target, []);
++      }
++    }
++  });
++
++  const moveCloneIntoFolder = Effect.fn("SourceControlRepositoryService.moveCloneIntoFolder")(
++    function* (stagingPath: string, destinationPath: string) {
++      yield* moveMissingEntries(stagingPath, destinationPath, [".git"]).pipe(
++        Effect.andThen(
++          fileSystem.writeFileString(path.join(stagingPath, ".git", FILLED_FOLDER_MARKER), ""),
++        ),
++        Effect.andThen(
++          fileSystem.rename(path.join(stagingPath, ".git"), path.join(destinationPath, ".git")),
++        ),
++        Effect.mapError(
++          (cause) =>
++            new SourceControlRepositoryError({
++              operation: "cloneRepository",
++              provider: SourceControlProviderKind.make("unknown"),
++              detail: "The clone could not be moved into the existing folder.",
++              cause,
++            }),
++        ),
++      );
++    },
++  );
++
+   const cloneRepository = Effect.fn("SourceControlRepositoryService.cloneRepository")(function* (
+     input: SourceControlCloneRepositoryInput,
+     options?: SourceControlCloneOptions,
+   ) {
+     const prepared = yield* prepareClone(input);
++    const stagingPath = stagingPathFor(prepared.destinationPath);
++    const clonePath = prepared.fillsExistingFolder ? stagingPath : prepared.destinationPath;
++    if (prepared.fillsExistingFolder) yield* removeStaging(prepared.destinationPath);
+     const fallback = fallbackClone(input, prepared);
+-    const primary = runClone(input, prepared.destinationPath, prepared.cloneUrl, options).pipe(
++    const primary = runClone(input, clonePath, prepared.cloneUrl, options).pipe(
+       Effect.as(prepared.remoteUrl),
+     );
+-    const remoteUrl = yield* fallback === null
+-      ? primary
+-      : primary.pipe(
+-          Effect.catchIf(
+-            (error) => isRetryableFallbackError(fallback, error),
+-            (primaryError) =>
+-              runClone(
+-                input,
+-                prepared.destinationPath,
+-                fallback.url,
+-                options,
+-                fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
+-              ).pipe(
+-                Effect.as(redactRemoteUrl(fallback.url)),
+-                Effect.mapError(
+-                  (fallbackError) =>
+-                    new SourceControlRepositoryError({
+-                      operation: "cloneRepository",
+-                      provider: primaryError.provider,
+-                      detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
+-                      cause: fallbackError.cause,
+-                    }),
++    const cloned =
++      fallback === null
++        ? primary
++        : primary.pipe(
++            Effect.catchIf(
++              (error) => isRetryableFallbackError(fallback, error),
++              (primaryError) =>
++                runClone(
++                  input,
++                  clonePath,
++                  fallback.url,
++                  options,
++                  fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
++                ).pipe(
++                  Effect.as(redactRemoteUrl(fallback.url)),
++                  Effect.mapError(
++                    (fallbackError) =>
++                      new SourceControlRepositoryError({
++                        operation: "cloneRepository",
++                        provider: primaryError.provider,
++                        detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
++                        cause: fallbackError.cause,
++                      }),
++                  ),
+                 ),
+-              ),
+-          ),
+-        );
++            ),
++          );
++    const remoteUrl = yield* prepared.fillsExistingFolder
++      ? cloned.pipe(
++          Effect.tap(() => moveCloneIntoFolder(stagingPath, prepared.destinationPath)),
++          Effect.ensuring(removeStaging(prepared.destinationPath)),
++        )
++      : cloned;
+ 
+     // A ref list read while the clone ran saw an unborn HEAD and no refs.
+     yield* git.invalidateRefs(prepared.destinationPath);
+@@ -565,16 +645,18 @@ export const make = Effect.gen(function* () {
+           }),
+       ),
+     );
+-    if (entries.length > 0 && !entries.includes(".git")) {
+-      return yield* new SourceControlRepositoryError({
+-        operation: "discardClone",
+-        provider: SourceControlProviderKind.make("unknown"),
+-        detail: "Destination path contains files that are not from the clone.",
+-      });
+-    }
++    yield* removeStaging(normalized);
++    if (entries.length > 0 && !entries.includes(".git")) return;
++    const filledExistingFolder = yield* fileSystem
++      .exists(path.join(normalized, ".git", FILLED_FOLDER_MARKER))
++      .pipe(Effect.orElseSucceed(() => false));
+     // Preserve the workspace directory after removing partial contents; retry while interrupted git closes files.
+-    yield* fileSystem.remove(normalized, { recursive: true, force: true }).pipe(
+-      Effect.andThen(fileSystem.makeDirectory(normalized, { recursive: true })),
++    const removal = filledExistingFolder
++      ? fileSystem.remove(path.join(normalized, ".git"), { recursive: true, force: true })
++      : fileSystem
++          .remove(normalized, { recursive: true, force: true })
++          .pipe(Effect.andThen(fileSystem.makeDirectory(normalized, { recursive: true })));
++    yield* removal.pipe(
+       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 5 }),
+       Effect.mapError(
+         (cause) =>
