@@ -1,22 +1,22 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-09
+> Updated: 2026-12-10
 
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
 - Shared patches: `patches-port/` targets nightly 0.1.16-nightly.20261209.5980 (`c3f945a901`).
-- `patches/` is upstream's and stays untouched.
-- Own patches: `patches-tt/` (19) and `patches-ios/` (11); a port applies 2 shared + 19 + 11 = 32 commits.
-- `patches-tt/0019` is the Activity heatmap on the new-thread screen. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
+- `patches/` is upstream's; untouched.
+- Own patches: `patches-tt/` (20) and `patches-ios/` (11); a port applies 2 shared + 20 + 11 = 33 commits.
+- `patches-tt/0019`: Activity heatmap; `0020`: clone into a non-empty folder. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
 - `covered-nightly.txt`: 0.1.16-nightly.20261209.5980.
-- Left out (`skip-shared.json`): desktop stats line and throughput, compaction settings, subscription switch.
+- Left out (`skip-shared.json`): desktop stats line, throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` leaves nothing out. `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
 
 ## Gotchas
-- 5980: `V2LifecycleRow.kind.test.tsx` (`0006`) mocks `ChatMarkdown`; mobile uses `subagentCardPreview`.
+- 5980: `V2LifecycleRow.kind.test.tsx` (`0006`) mocks `ChatMarkdown`; mobile: `subagentCardPreview`.
 - 5967: Subagents panel (#49751) is subagents only; `patches-tt/0002`, `0006` stay. Its mobile `ThreadAgentsSheet` omits `origin`: optional in `SubagentRow` (`patches-ios/0007`).
 - 5967: mobile ordered section passes `visible` to `sortActiveThreadsByOrderKey` (#51571; `ios/0004`).
 - 5967: Cite toolbar (`0015`) portals into `portalContainer` (pop-outs, #49694).
