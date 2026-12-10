@@ -1,0 +1,377 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Thu, 10 Dec 2026 14:33:52 +0100
+Subject: [PATCH] feat(mobile): show local model output speed in the composer
+ stats line
+
+---
+ .../src/features/threads/ComposerStats.tsx    | 78 ++++++++++++++-----
+ .../features/threads/composerStatsRow.test.ts | 53 +++++++++++--
+ .../src/features/threads/composerStatsRow.ts  | 28 ++++++-
+ apps/mobile/src/state/composer-cache-usage.ts |  2 +
+ apps/mobile/src/state/use-composer-stats.ts   | 11 ++-
+ 5 files changed, 143 insertions(+), 29 deletions(-)
+
+diff --git a/apps/mobile/src/features/threads/ComposerStats.tsx b/apps/mobile/src/features/threads/ComposerStats.tsx
+index 96226ae177..b9e3a63aa4 100644
+--- a/apps/mobile/src/features/threads/ComposerStats.tsx
++++ b/apps/mobile/src/features/threads/ComposerStats.tsx
+@@ -111,24 +111,27 @@ function Meter(props: {
+   readonly percentText: string;
+   readonly dimmed: boolean;
+   readonly compact: boolean;
++  readonly bar: boolean;
+ }) {
+   const tone = toneOf(props.percent);
+   return (
+     <View className={cn("flex-row items-center gap-1.5", props.dimmed && "opacity-50")}>
+       <StatText>{props.label}</StatText>
+-      <View
+-        className={cn(
+-          "h-[3px] overflow-hidden rounded-full bg-foreground/10",
+-          props.compact ? "w-4" : "w-7",
+-        )}
+-      >
++      {props.bar ? (
+         <View
+-          className={cn("h-full", props.dimmed ? "bg-foreground-muted" : TONE_FILL[tone])}
+-          style={{
+-            width: `${props.displayPercent === null ? 0 : Math.max(0, Math.min(100, props.displayPercent))}%`,
+-          }}
+-        />
+-      </View>
++          className={cn(
++            "h-[3px] overflow-hidden rounded-full bg-foreground/10",
++            props.compact ? "w-4" : "w-7",
++          )}
++        >
++          <View
++            className={cn("h-full", props.dimmed ? "bg-foreground-muted" : TONE_FILL[tone])}
++            style={{
++              width: `${props.displayPercent === null ? 0 : Math.max(0, Math.min(100, props.displayPercent))}%`,
++            }}
++          />
++        </View>
++      ) : null}
+       <StatText className={props.dimmed ? undefined : TONE_TEXT[tone]}>
+         {props.percentText}
+       </StatText>
+@@ -530,7 +533,12 @@ function StatsRowContent(props: {
+     <>
+       {row.limits.length > 0 ? (
+         <Chip label={gt`Usage limit details`} onPress={() => onOpen("limits")}>
+-          <View className={cn("flex-row items-center", row.compact ? "gap-x-3" : "gap-x-4")}>
++          <View
++            className={cn(
++              "flex-row items-center",
++              row.tight ? "gap-x-2" : row.compact ? "gap-x-3" : "gap-x-4",
++            )}
++          >
+             {row.limits.map((limit) => (
+               <Meter
+                 key={limit.id}
+@@ -540,12 +548,34 @@ function StatsRowContent(props: {
+                 percentText={limit.percentText}
+                 dimmed={limit.dimmed}
+                 compact={row.compact}
++                bar={!row.tight}
+               />
+             ))}
+           </View>
+         </Chip>
+       ) : null}
+-      <View className="ml-auto flex-row items-center gap-x-2.5">
++      <View className={cn("ml-auto flex-row items-center", row.tight ? "gap-x-2" : "gap-x-2.5")}>
++        {row.speed ? (
++          <Chip
++            label={
++              row.speed.estimated
++                ? gt`Output speed, about ${{ rate: row.speed.value }} tokens per second while the reply streams`
++                : gt`Output speed, ${{ rate: row.speed.value }} tokens per second for the last reply`
++            }
++          >
++            <View>
++              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
++                <StatText className="opacity-0">000</StatText>
++              </View>
++              <View className="absolute inset-y-0 right-0 justify-center">
++                <StatText numberOfLines={1} className="text-foreground">
++                  {row.speed.value}
++                </StatText>
++              </View>
++            </View>
++            <StatText>{row.speed.label}</StatText>
++          </Chip>
++        ) : null}
+         {row.context ? (
+           <Chip label={gt`Context usage details`} onPress={() => onOpen("context")}>
+             <StatText
+@@ -598,7 +628,10 @@ function MeasureRow(props: {
+       style={{ width: 10_000 }}
+     >
+       <View
+-        className="shrink-0 flex-row items-center gap-x-4 px-1 pt-1"
++        className={cn(
++          "shrink-0 flex-row items-center px-1 pt-1",
++          props.row.tight ? "gap-x-3" : "gap-x-4",
++        )}
+         onLayout={(event) => props.onWidth(event.nativeEvent.layout.width)}
+       >
+         <StatsRowContent row={props.row} onOpen={() => {}} />
+@@ -621,20 +654,28 @@ export function ComposerStats(props: {
+   const [available, setAvailable] = useState<number | null>(null);
+   const [fullWidth, setFullWidth] = useState<number | null>(null);
+   const [compactWidth, setCompactWidth] = useState<number | null>(null);
++  const [tightWidth, setTightWidth] = useState<number | null>(null);
+   const now = useStatsClock(turn?.status === "running");
+   const showContext =
+     context !== null || compactions.length > 0 || !props.compactDisabled || props.isCompacting;
+   const fullRow = deriveComposerStatsRow(stats, { showContext, nowMs: now, compact: false });
+   const compactRow = deriveComposerStatsRow(stats, { showContext, nowMs: now, compact: true });
+-  const layout = chooseComposerStatsRowLayout({ available, fullWidth, compactWidth });
+-  const row = layout === "full" ? fullRow : compactRow;
++  const tightRow = deriveComposerStatsRow(stats, {
++    showContext,
++    nowMs: now,
++    compact: true,
++    tight: true,
++  });
++  const layout = chooseComposerStatsRowLayout({ available, fullWidth, compactWidth, tightWidth });
++  const row = layout === "full" ? fullRow : layout === "compact" ? compactRow : tightRow;
+ 
+   return (
+     <>
+       <View
+         accessibilityLabel={gt`Stats for nerds`}
+         className={cn(
+-          "flex-row items-center gap-x-4 overflow-hidden px-1 pt-1",
++          "flex-row items-center overflow-hidden px-1 pt-1",
++          row.tight ? "gap-x-3" : "gap-x-4",
+           layout === "wrap" && "flex-wrap",
+         )}
+         style={{ minHeight: COMPOSER_STATS_ROW_HEIGHT }}
+@@ -643,6 +684,7 @@ export function ComposerStats(props: {
+         <StatsRowContent row={row} onOpen={setSheet} />
+         <MeasureRow row={fullRow} onWidth={setFullWidth} />
+         <MeasureRow row={compactRow} onWidth={setCompactWidth} />
++        <MeasureRow row={tightRow} onWidth={setTightWidth} />
+       </View>
+       {sheet === "limits" && usageLimits ? (
+         <LimitsSheet limits={usageLimits} now={now} onClose={() => setSheet(null)} />
+diff --git a/apps/mobile/src/features/threads/composerStatsRow.test.ts b/apps/mobile/src/features/threads/composerStatsRow.test.ts
+index a0b4f94826..589c2a4bb3 100644
+--- a/apps/mobile/src/features/threads/composerStatsRow.test.ts
++++ b/apps/mobile/src/features/threads/composerStatsRow.test.ts
+@@ -72,10 +72,50 @@ const row = (compact = false) =>
+   deriveComposerStatsRow(stats, { showContext: true, nowMs, compact });
+ 
+ describe("mobile composer stats row", () => {
+-  it("shows limits, context and cache, never the output rate", () => {
++  it("shows limits, context and cache, and no output rate the provider did not measure", () => {
+     const text = composerStatsRowText(row());
+     expect(text).toBe("5h 88% Week 97% 15% context 96% cached");
+-    expect(text).not.toMatch(/tok\/s|Tokens/);
++    expect(text).not.toMatch(/tok\/s|t\/s|Tokens/);
++  });
++
++  it("shows the measured output rate, shorter in the compact and tight forms", () => {
++    const measured = (input: { compact: boolean; tight?: boolean }) =>
++      deriveComposerStatsRow(
++        {
++          ...stats,
++          outputSpeed: {
++            tokensPerSecond: 20.39,
++            outputTokens: 128,
++            elapsedMs: 6_277,
++            estimated: false,
++          },
++        },
++        { showContext: true, nowMs, ...input },
++      );
++    expect(composerStatsRowText(measured({ compact: false }))).toBe(
++      "5h 88% Week 97% 20 tok/s 15% context 96% cached",
++    );
++    expect(composerStatsRowText(measured({ compact: true }))).toBe(
++      "5h 88% Week 97% 20 t/s 15% ctx 96% cached",
++    );
++    const tight = measured({ compact: false, tight: true });
++    expect(tight.tight).toBe(true);
++    expect(tight.compact).toBe(true);
++    expect(tight.speed).toEqual({ value: "20", label: "t/s", estimated: false });
++    expect(
++      deriveComposerStatsRow(
++        {
++          ...stats,
++          outputSpeed: {
++            tokensPerSecond: 8.44,
++            outputTokens: 19,
++            elapsedMs: 2_251,
++            estimated: true,
++          },
++        },
++        { showContext: true, nowMs, compact: false },
++      ).speed,
++    ).toEqual({ value: "8.4", label: "tok/s", estimated: true });
+   });
+ 
+   it("shortens the context label in the compact form and keeps the cache rate", () => {
+@@ -83,19 +123,22 @@ describe("mobile composer stats row", () => {
+     expect(composerStatsRowText(row(true))).toBe("5h 88% Week 97% 15% ctx 96% cached");
+   });
+ 
+-  it("uses the full row while it fits, then the compact one, then wraps", () => {
++  it("uses the full row while it fits, then the compact one, then the tight one, then wraps", () => {
+     const pick = (
+       available: number | null,
+       fullWidth: number | null,
+       compactWidth: number | null,
+-    ) => chooseComposerStatsRowLayout({ available, fullWidth, compactWidth });
++      tightWidth: number | null = null,
++    ) => chooseComposerStatsRowLayout({ available, fullWidth, compactWidth, tightWidth });
+     expect(pick(null, null, null)).toBe("full");
+     expect(pick(370, null, null)).toBe("full");
+     expect(pick(370, 365, 310)).toBe("full");
+     expect(pick(370, 370.4, 310)).toBe("full");
+     expect(pick(370, 402, 345)).toBe("compact");
+     expect(pick(370, 402, null)).toBe("compact");
+-    expect(pick(370, 560, 470)).toBe("wrap");
++    expect(pick(370, 420, 385, 330)).toBe("tight");
++    expect(pick(370, 420, 385, 370.4)).toBe("tight");
++    expect(pick(370, 560, 470, 420)).toBe("wrap");
+   });
+ 
+   it("truncates the cache rate to whole percents", () => {
+diff --git a/apps/mobile/src/features/threads/composerStatsRow.ts b/apps/mobile/src/features/threads/composerStatsRow.ts
+index c30d375ae3..528b7a5061 100644
+--- a/apps/mobile/src/features/threads/composerStatsRow.ts
++++ b/apps/mobile/src/features/threads/composerStatsRow.ts
+@@ -13,19 +13,22 @@ import {
+   contextCategoryPercentText,
+   formatContextWindowTokens,
+ } from "@t3tools/client-runtime/state/context-window";
++import { formatTokensPerSecond } from "@t3tools/client-runtime/state/output-speed";
+ import { m } from "../../i18n/messages";
+ 
+-export type ComposerStatsRowLayout = "full" | "compact" | "wrap";
++export type ComposerStatsRowLayout = "full" | "compact" | "tight" | "wrap";
+ 
+ export function chooseComposerStatsRowLayout(input: {
+   readonly available: number | null;
+   readonly fullWidth: number | null;
+   readonly compactWidth: number | null;
++  readonly tightWidth: number | null;
+ }): ComposerStatsRowLayout {
+-  const { available, fullWidth, compactWidth } = input;
++  const { available, fullWidth, compactWidth, tightWidth } = input;
+   if (available === null || fullWidth === null) return "full";
+   if (fullWidth <= available + 0.5) return "full";
+   if (compactWidth === null || compactWidth <= available + 0.5) return "compact";
++  if (tightWidth === null || tightWidth <= available + 0.5) return "tight";
+   return "wrap";
+ }
+ 
+@@ -50,7 +53,13 @@ export interface ComposerStatsRow {
+     readonly label: string;
+     readonly openable: boolean;
+   };
++  readonly speed: {
++    readonly value: string;
++    readonly label: string;
++    readonly estimated: boolean;
++  } | null;
+   readonly compact: boolean;
++  readonly tight: boolean;
+ }
+ 
+ function formatRowCachePercentage(percentage: number): string {
+@@ -63,10 +72,12 @@ export function deriveComposerStatsRow(
+     readonly showContext: boolean;
+     readonly nowMs: number;
+     readonly compact: boolean;
++    readonly tight?: boolean;
+   },
+ ): ComposerStatsRow {
+-  const { context, turn, usageLimits } = stats;
+-  const { compact } = input;
++  const { context, turn, usageLimits, outputSpeed } = stats;
++  const tight = input.tight === true;
++  const compact = input.compact || tight;
+   const limits = usageLimits
+     ? selectComposerLimitWindows(usageLimits.limits, m).map(({ window, shortLabel }) => {
+         const display = composerLimitDisplay(window, usageLimits.limits.checkedAt, input.nowMs);
+@@ -115,13 +126,22 @@ export function deriveComposerStatsRow(
+       label: "cached",
+       openable: turn !== null && (cache !== null || hasTurnDetails),
+     },
++    speed: outputSpeed
++      ? {
++          value: formatTokensPerSecond(outputSpeed.tokensPerSecond),
++          label: compact ? "t/s" : "tok/s",
++          estimated: outputSpeed.estimated,
++        }
++      : null,
+     compact,
++    tight,
+   };
+ }
+ 
+ export function composerStatsRowText(row: ComposerStatsRow): string {
+   return [
+     ...row.limits.map((limit) => `${limit.label} ${limit.percentText}`),
++    ...(row.speed ? [`${row.speed.value} ${row.speed.label}`] : []),
+     ...(row.context ? [`${row.context.value} ${row.context.label}`] : []),
+     `${row.cache.value} ${row.cache.label}`,
+   ].join(" ");
+diff --git a/apps/mobile/src/state/composer-cache-usage.ts b/apps/mobile/src/state/composer-cache-usage.ts
+index a918abb465..0a2d14dd9d 100644
+--- a/apps/mobile/src/state/composer-cache-usage.ts
++++ b/apps/mobile/src/state/composer-cache-usage.ts
+@@ -2,10 +2,12 @@ import {
+   deriveTurnCachePercentage,
+   type ComposerStatsData,
+ } from "@t3tools/client-runtime/state/composer-stats";
++import type { OutputSpeedSnapshot } from "@t3tools/client-runtime/state/output-speed";
+ import type { OrchestrationV2ProviderTurn, TurnTokenUsage } from "@t3tools/contracts";
+ 
+ export type MobileComposerStats = ComposerStatsData & {
+   readonly lastCacheUsage?: TurnTokenUsage | undefined;
++  readonly outputSpeed?: OutputSpeedSnapshot | null | undefined;
+ };
+ 
+ function usableUsage(turn: Pick<OrchestrationV2ProviderTurn, "turnTokenUsage">) {
+diff --git a/apps/mobile/src/state/use-composer-stats.ts b/apps/mobile/src/state/use-composer-stats.ts
+index 56be4cf946..0f0348838e 100644
+--- a/apps/mobile/src/state/use-composer-stats.ts
++++ b/apps/mobile/src/state/use-composer-stats.ts
+@@ -8,6 +8,7 @@ import {
+   selectComposerStatsTurns,
+   selectUsageLimitsForModel,
+ } from "@t3tools/client-runtime/state/composer-stats";
++import { latestProviderTurnOutputSpeed } from "@t3tools/client-runtime/state/output-speed";
+ 
+ import {
+   cacheUsageMemoryKey,
+@@ -49,6 +50,12 @@ export function useComposerStats(input: {
+       usageLimits,
+     );
+     if (!projection) return stats;
++    const turns = selectComposerStatsTurns(projection);
++    const activeProviderThreadId = projection.thread.activeProviderThreadId;
++    const outputSpeed = latestProviderTurnOutputSpeed(
++      turns,
++      activeProviderThreadId === null ? null : { id: activeProviderThreadId },
++    );
+     const lastCacheUsage = rememberCacheUsage(
+       lastCacheUsageByThread,
+       cacheUsageMemoryKey({
+@@ -56,8 +63,8 @@ export function useComposerStats(input: {
+         threadId: projection.thread.id,
+         activeProviderThreadId: projection.thread.activeProviderThreadId,
+       }),
+-      selectLastCacheUsage(selectComposerStatsTurns(projection)),
++      selectLastCacheUsage(turns),
+     );
+-    return { ...stats, lastCacheUsage };
++    return { ...stats, lastCacheUsage, outputSpeed };
+   }, [enabled, projection, environmentId, serverConfig, instanceId, model]);
+ }
