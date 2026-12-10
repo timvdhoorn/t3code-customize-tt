@@ -3,13 +3,13 @@
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
 > Updated: 2026-12-10
 
-Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
+Nightly the patches cover and what a port must watch for. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
 - Shared patches: `patches-port/` targets nightly 0.1.16-nightly.20261210.6004 (`06d197ab25`).
 - `patches/` is upstream's; untouched.
-- Own patches: `patches-tt/` (21) and `patches-ios/` (11); a port applies 2 shared + 21 + 11 = 34 commits.
-- `patches-tt/0019`: Activity heatmap; `0020`/`0021`: clone into a full folder, copyable paths. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
+- Own patches: `patches-tt/` (22) and `patches-ios/` (12); a port applies 2 shared + 22 + 12 = 36 commits.
+- `patches-tt/0019`: Activity heatmap; `0020`/`0021`: clone into a full folder, copyable paths; `0022`/ios `0012`: Pi tok/s. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
 - `covered-nightly.txt`: 0.1.16-nightly.20261210.6004.
 - Left out (`skip-shared.json`): desktop stats line, throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
