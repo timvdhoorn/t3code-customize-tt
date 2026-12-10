@@ -6,16 +6,17 @@
 Which nightly the patches cover and what a port of them has to watch for. The port loop itself is in [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.16-nightly.20261209.5980 (`c3f945a901`).
+- Shared patches: `patches-port/` targets nightly 0.1.16-nightly.20261210.6004 (`06d197ab25`).
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (21) and `patches-ios/` (11); a port applies 2 shared + 21 + 11 = 34 commits.
 - `patches-tt/0019`: Activity heatmap; `0020`/`0021`: clone into a full folder, copyable paths. `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
-- `covered-nightly.txt`: 0.1.16-nightly.20261209.5980.
+- `covered-nightly.txt`: 0.1.16-nightly.20261210.6004.
 - Left out (`skip-shared.json`): desktop stats line, throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` leaves nothing out. `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
 
 ## Gotchas
+- 6004: upstream Working fade (#51706) adds `section` to `RowPosition` in `Sidebar.motion.ts`; `0017` measures it per folder row.
 - 5980: `V2LifecycleRow.kind.test.tsx` (`0006`) mocks `ChatMarkdown`; mobile: `subagentCardPreview`.
 - 5967: Subagents panel (#49751) is subagents only; `patches-tt/0002`, `0006` stay. Its mobile `ThreadAgentsSheet` omits `origin`: optional in `SubagentRow` (`patches-ios/0007`).
 - 5967: mobile ordered section passes `visible` to `sortActiveThreadsByOrderKey` (#51571; `ios/0004`).
@@ -110,4 +111,3 @@ Which nightly the patches cover and what a port of them has to watch for. The po
 - 5098: the server's `typecheck` is a `vite.config.ts` task (#30879), not a `package.json` script; `typechecker()` reads both, else `checks` falls back to `tsc` and fails in `effect-tsgo patch`.
 - 5098: the sidebar meta line shows the environment, not the branch (#40736); row fixtures pass `environmentLabel`.
 - 5098: `departingThreadKey`/`shelfRouteThreadKey` (#26661) also keep a departing child thread's family on the settled shelf (`useSidebarChildThreads` takes `shelfRouteThreadKey`).
-- 5009: `ProviderHost` needs `compatibility` (`noCompatibilityPolicy` in test fixtures); Codex reads `config/read` before `thread/start`.
