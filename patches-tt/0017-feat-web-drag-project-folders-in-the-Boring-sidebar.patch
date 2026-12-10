@@ -1,11 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: x <a@b.c>
 Date: Thu, 3 Dec 2026 14:24:30 +0100
-Subject: [PATCH 17/19] feat(web): drag project folders in the Boring sidebar
+Subject: [PATCH 17/21] feat(web): drag project folders in the Boring sidebar
 
 Ports pingdotgg/t3code#47233 at head 3c479750ff9b (without its e2e scenario and user doc line). Dropped once upstream merges it and the nightly carries it.
 ---
- apps/web/src/components/Sidebar.motion.ts     |  60 +--
+ apps/web/src/components/Sidebar.motion.ts     |  62 +--
  .../Sidebar.shiftGuard.browser.test.ts        |  39 +-
  apps/web/src/components/Sidebar.shiftGuard.ts |  17 +-
  apps/web/src/components/Sidebar.tsx           | 390 ++++++++++++------
@@ -23,14 +23,14 @@ Ports pingdotgg/t3code#47233 at head 3c479750ff9b (without its e2e scenario and 
  apps/web/src/i18n/translations/zh.json        |   2 +
  apps/web/src/uiStateStore.test.ts             |  42 +-
  apps/web/src/uiStateStore.ts                  |  46 ++-
- 18 files changed, 455 insertions(+), 212 deletions(-)
+ 18 files changed, 456 insertions(+), 213 deletions(-)
  rename apps/web/src/components/sidebar/{SidebarProjectFolderHeader.tsx => SidebarProjectFolder.tsx} (78%)
 
 diff --git a/apps/web/src/components/Sidebar.motion.ts b/apps/web/src/components/Sidebar.motion.ts
-index ae5eea1e03..b655b077a3 100644
+index 81cd33cf12..182d22057b 100644
 --- a/apps/web/src/components/Sidebar.motion.ts
 +++ b/apps/web/src/components/Sidebar.motion.ts
-@@ -11,7 +11,27 @@ function progress(animation: Animation) {
+@@ -22,7 +22,27 @@ function progress(animation: Animation) {
      : (animation.effect?.getComputedTiming().progress ?? 0);
  }
  
@@ -59,7 +59,7 @@ index ae5eea1e03..b655b077a3 100644
  export function createSidebarListMotion(parent: HTMLUListElement) {
    let positions: Map<HTMLElement, RowPosition> | null = null;
    let disposed = false;
-@@ -152,19 +172,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
+@@ -163,22 +183,19 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
          if (missing > 0) setReleasePadding(releasePadding + missing);
          scroller.scrollTop = released.scrollTop;
        } else trimReleasePadding();
@@ -73,9 +73,12 @@ index ae5eea1e03..b655b077a3 100644
 -              left: node.offsetLeft,
 -              width: node.offsetWidth,
 -              height: node.offsetHeight,
+-              section: node.dataset.sidebarSection,
 -            },
 -          ]),
 -      );
+       // Rows that fade out and back in instead of moving.
+       const crossed = new Set<HTMLElement>();
 +      const next = new Map<HTMLElement, RowPosition>();
 +      forEachSidebarListRow(parent, (node, folder) => {
 +        if (exiting.has(node)) return;
@@ -84,12 +87,13 @@ index ae5eea1e03..b655b077a3 100644
 +          left: node.offsetLeft + (folder?.offsetLeft ?? 0),
 +          width: node.offsetWidth,
 +          height: node.offsetHeight,
++          section: node.dataset.sidebarSection,
 +        });
 +      });
        let fadeCount = 0;
        if (positions !== null) {
          for (const [node, position] of positions) {
-@@ -273,16 +290,11 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
+@@ -302,16 +319,11 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
        suspend();
        const offset = Math.min(labelHeight, scroller?.scrollTop ?? 0);
        const origin = parent.getBoundingClientRect().top + offset;
@@ -226,7 +230,7 @@ index adc6a62ce4..f7f653f6fc 100644
    const swallow = (event: Event) => {
      event.preventDefault();
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 44e1b5fa7a..0c8cf2c809 100644
+index 63c643cdf2..dbd23752cc 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -18,16 +18,21 @@ import { Atom } from "effect/reactivity";
@@ -252,7 +256,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
  import {
    canSnooze,
    effectiveSnoozed,
-@@ -158,7 +163,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
+@@ -148,7 +153,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
  import { registerAdvanceToNextThread } from "../advanceToNextThread";
  import { registerSettleAndAdvance } from "../settleAndAdvance";
  import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -261,7 +265,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
  import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
  import { useLocalStorage } from "../hooks/useLocalStorage";
  import { useNowMinute } from "../hooks/useNowMinute";
-@@ -335,10 +340,7 @@ import {
+@@ -307,10 +312,7 @@ import {
    useDraftTerminalLabels,
    useSidebarDrafts,
  } from "./sidebar/SidebarDraftBlock";
@@ -273,7 +277,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
  import {
    SidebarDragBoundary,
    SidebarSectionHeader,
-@@ -1022,6 +1024,10 @@ const SIDEBAR_DRAG_DISTANCE = 6;
+@@ -982,6 +984,10 @@ const SIDEBAR_DRAG_DISTANCE = 6;
  // dnd-kit's 20% edge zone at full speed runs the list away while the pointer rests near the bottom.
  const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, acceleration: 3 };
  
@@ -284,7 +288,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
  const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
  
  const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
-@@ -1204,6 +1210,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1154,6 +1160,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      readonly targetGroup: string | null;
      readonly contextDrag: boolean;
    } | null>(null);
@@ -293,7 +297,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
    const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
    const contextDragKeyRef = useRef<string | null>(null);
    const dragScrollRef = useRef<{
-@@ -1429,53 +1437,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1347,53 +1355,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const target = entry?.targetProject ?? group;
      void handleNewThread(scopeProjectRef(target.environmentId, target.id));
    });
@@ -347,7 +351,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
    const {
      pinnedThreads,
      draggableThreadKeys,
-@@ -1525,7 +1486,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1443,7 +1404,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      departingThreadKey,
      folderGroups: boringSidebarEnabled
        ? scopedProjectGroups.length === 0
@@ -357,7 +361,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
            [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
          : scopedProjectGroups
        : null,
-@@ -1535,6 +1497,83 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1453,6 +1415,83 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const settledPageCount =
      childThreads.nextSettledPageCount ||
      Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT);
@@ -441,7 +445,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
  
    const setThreadGroups = useSetThreadGroups();
    const logicalProjectKeys = new Map(
-@@ -1997,13 +2036,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1915,13 +1954,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        }
      })();
    };
@@ -463,7 +467,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
    const attachListMotionRef = (node: HTMLUListElement) => {
      threadListRef.current = node;
      const motion = createSidebarListMotion(node);
-@@ -2033,7 +2073,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1951,7 +1991,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      };
    };
  
@@ -472,7 +476,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
    const isContextDrag =
      projectFolders !== null ||
      dragState?.contextDrag === true ||
-@@ -2048,6 +2088,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1966,6 +2006,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      if (started) {
        listMotionRef.current?.release(scroll && !scroll.outside ? scroll.labelHeight : 0);
        setDragState(null);
@@ -480,7 +484,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
      }
    };
    const attachDragSensor = (sensor: SidebarPointerSensor) => {
-@@ -2095,7 +2136,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2013,7 +2054,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      scroll.outside = true;
      if (scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
    };
@@ -495,7 +499,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
      // Search results cannot reorder, so their context preview starts inside the list.
      const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
      setDragState((current) =>
-@@ -2123,7 +2171,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2041,7 +2089,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      moveThreadContextDragGhost(point, { title, count: threads.length });
      return true;
    };
@@ -510,7 +514,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
      if (!pointerOutsideThreadList(point)) return false;
      restoreDragScroll();
      dropThreadContext(point, contextDragThreads());
-@@ -2135,7 +2189,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2053,7 +2107,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      onAttach: attachDragSensor,
      onFinish: finishThreadDrag,
      onMove: moveThreadContextDrag,
@@ -519,7 +523,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
      commitReleasePosition: true,
    };
    const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
-@@ -2263,8 +2317,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2181,8 +2235,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      }
    });
  
@@ -535,7 +539,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
      contextDragKeyRef.current = activeKey;
      // A group moves within its section only, so its drag shows no section labels.
      const draggedGroup = groupOutlines.has(activeKey);
-@@ -2411,12 +2471,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2336,12 +2396,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
    useEffect(() => {
      if (
@@ -554,7 +558,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
    // Only order, section, or draft changes need layout reads and motion.
    const listMotionLayoutKey = [
      sidebarListItemsKey,
-@@ -2428,7 +2491,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2353,7 +2416,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        .join("\n") ?? "",
      draftIds.join("\n"),
    ].join("\0");
@@ -566,7 +570,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
    // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
    const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
    const shelfLayoutKey = [
-@@ -2447,6 +2513,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2372,6 +2438,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
    }, [listMotionPass, shelfLayoutKey]);
    const handleThreadDragOver = (event: DragOverEvent) => {
@@ -574,7 +578,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
      const target = event.over
        ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
        : null;
-@@ -2560,15 +2627,54 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2492,15 +2559,54 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      }
      return { target, thread, source, group, plan };
    };
@@ -632,7 +636,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
      // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
      const overId = event.collisions?.[0]?.id ?? event.over?.id;
      const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
-@@ -2720,6 +2826,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2655,6 +2761,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        }
      })();
    };
@@ -642,7 +646,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
    const performSnooze = async (
      threadRef: ScopedThreadRef,
      preset: Pick<SnoozePreset, "snoozedUntil">,
-@@ -4065,12 +4174,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3776,12 +3885,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
            {!isSearchingThreads ? (
              <DndContext
                sensors={dndSensors}
@@ -661,7 +665,7 @@ index 44e1b5fa7a..0c8cf2c809 100644
              >
                <SidebarSortableContext
                  items={sidebarListItems}
-@@ -4350,64 +4461,77 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4064,64 +4175,77 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                          continue;
                        }
                        if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -911,7 +915,7 @@ index e8743fcaec..8543f7a57e 100644
 +  );
  });
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 1287beb572..387d79ac93 100644
+index 5bc9202e9f..2b5d38ac40 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -7909,6 +7909,8 @@
@@ -924,7 +928,7 @@ index 1287beb572..387d79ac93 100644
    "44d341907571bd4f": "Thread konnte nicht umbenannt werden",
    "19180f7cff28da58": "Thread konnte nicht erledigt werden",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index e1e00d800c..b5041c38f2 100644
+index f8600cde4c..17acd1f2ac 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -7708,6 +7708,8 @@
@@ -937,7 +941,7 @@ index e1e00d800c..b5041c38f2 100644
    "44d341907571bd4f": "Failed to rename thread",
    "19180f7cff28da58": "Failed to settle thread",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 5db6bc4539..38ac96c349 100644
+index 4502e294f1..46233a8c27 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -7847,6 +7847,8 @@
@@ -950,7 +954,7 @@ index 5db6bc4539..38ac96c349 100644
    "44d341907571bd4f": "No se pudo cambiar el nombre del hilo",
    "19180f7cff28da58": "No se pudo resolver el hilo",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 95ce8da6f4..35a528a616 100644
+index 67cbbb2ac4..6ba1df5013 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -7894,6 +7894,8 @@
@@ -963,7 +967,7 @@ index 95ce8da6f4..35a528a616 100644
    "44d341907571bd4f": "Échec du renommage du fil",
    "19180f7cff28da58": "Échec de la clôture du fil",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 0c8c8911cd..33d25439ad 100644
+index 5b75c6f376..0226cc9070 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -7469,6 +7469,8 @@
@@ -976,7 +980,7 @@ index 0c8c8911cd..33d25439ad 100644
    "44d341907571bd4f": "スレッドの名前を変更できませんでした",
    "19180f7cff28da58": "スレッドを対応済みにできませんでした",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 0514fc8c5b..2a88574261 100644
+index 2f11ac3e4b..51707c3863 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -7363,6 +7363,8 @@
@@ -989,7 +993,7 @@ index 0514fc8c5b..2a88574261 100644
    "44d341907571bd4f": "스레드 이름을 바꾸지 못했습니다",
    "19180f7cff28da58": "스레드를 정리하지 못했습니다",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index bb7163674a..1126ec19a5 100644
+index 4109aa2af4..e62b2e6c1d 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -8615,6 +8615,8 @@
@@ -1002,7 +1006,7 @@ index bb7163674a..1126ec19a5 100644
    "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
    "19180f7cff28da58": "Nie udało się dokończyć wątku",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 51d977a0c4..82ffea3646 100644
+index dc05faf168..8c4aeb0d64 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -7847,6 +7847,8 @@
@@ -1015,7 +1019,7 @@ index 51d977a0c4..82ffea3646 100644
    "44d341907571bd4f": "Falha ao renomear a thread",
    "19180f7cff28da58": "Falha ao concluir a thread",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index ef46d09892..42ecfcb825 100644
+index 0f314e4545..5ddeaa3325 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -8541,6 +8541,8 @@
@@ -1028,7 +1032,7 @@ index ef46d09892..42ecfcb825 100644
    "44d341907571bd4f": "Не удалось переименовать тред",
    "19180f7cff28da58": "Не удалось отметить тред разобранным",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index b0cc14ee76..1e696bec3b 100644
+index b875f988ea..3e6127f181 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -7785,6 +7785,8 @@
@@ -1041,7 +1045,7 @@ index b0cc14ee76..1e696bec3b 100644
    "44d341907571bd4f": "Det gick inte att byta namn på tråden",
    "19180f7cff28da58": "Det gick inte att markera tråden som klar",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index ec5cf8c0be..191e5d9d4f 100644
+index c45ef9384c..71a0fea7ae 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -7184,6 +7184,8 @@
