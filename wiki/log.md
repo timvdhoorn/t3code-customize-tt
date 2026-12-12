@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-12 change | Ported to nightly 6106; Cmd+L patch now only binds the key and shows the tooltip, upstream cites (#52017) | porting/current-port.md | patches-port/, patches-tt/0015, t3code-customize
+- 2026-12-12 change | Non-repo folders group across machines by path from home (one Logidirect, machine picker) | porting/current-port.md | patches-tt/0023, checks-tt.json, docs/fork-changes.md
 - 2026-12-10 change | Pi threads show output speed (tok/s): Thread details item and iOS stats line, one-line tight form | porting/current-port.md | patches-tt/0022, patches-ios/0012, checks-tt.json, docs/fork-changes.md
 - 2026-12-10 change | Patches ported to nightly 6004 (upstream Working fade merged into the folder-aware sidebar motion) | porting/current-port.md | patches-port/, patches-tt/, patches-ios/
 - 2026-12-10 change | "Add to another machine" shows both paths in full from `~` with a copy button | porting/current-port.md | patches-tt/0021, checks-tt.json, docs/fork-changes.md

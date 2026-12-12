@@ -959,7 +959,8 @@ def install_dependencies(env, log):
 def typechecker(log=None):
     """The typecheck command, as upstream runs it. Since #31028 every package typechecks with
     `effect-tsgo tsrs` (Effect's patched Rust TypeScript; no `typescript` package is installed),
-    named in the server's `typecheck` script or, since #30879, its `vite.config.ts` task.
+    named in the server's `typecheck` script or, since #30879, its `vite.config.ts` task; since
+    #53461 the root `check` script runs `effect-tsgo` and the per-package tasks are gone.
     Before that upstream used tsc-rs, which has the Effect diagnostics built in and checks the
     packages about 3x faster in half the memory of tsc; older nightlies only have tsc."""
     bin_dir = SOURCE / 'node_modules' / '.bin'
@@ -967,7 +968,9 @@ def typechecker(log=None):
     # Since #30879 the server's typecheck is a `vp run` task in vite.config.ts, not a script.
     vite_config = SOURCE / 'apps' / 'server' / 'vite.config.ts'
     vite_task = vite_config.exists() and 'effect-tsgo tsrs' in vite_config.read_text(errors='replace')
-    if (script.startswith('effect-tsgo tsrs') or vite_task) and any(bin_dir.glob('effect-tsgo*')):
+    root_check = load(SOURCE / 'package.json', {}).get('scripts', {}).get('check', '')
+    if (script.startswith('effect-tsgo tsrs') or vite_task or 'effect-tsgo ' in root_check) and any(
+            bin_dir.glob('effect-tsgo*')):
         return ['effect-tsgo', 'tsrs']
     if any(bin_dir.glob('tsc-rs*')):
         return ['tsc-rs']
@@ -1464,15 +1467,25 @@ def lint_report(output):
     return report
 
 
+def lint_command():
+    """`vp lint` as upstream runs it: since #53486 the Effect rules are an Oxlint plugin that only
+    `effect-tsgo vp ...` loads (the root `check` script), and plain `vp lint` rejects the config."""
+    root_check = load(SOURCE / 'package.json', {}).get('scripts', {}).get('check', '')
+    if 'effect-tsgo vp ' in root_check and any((SOURCE / 'node_modules' / '.bin').glob('effect-tsgo*')):
+        return ['effect-tsgo', 'vp', 'lint']
+    return ['vp', 'lint']
+
+
 def lint_changed(changed, env, log, timeout=None):
     """Lint the files the patches change, and prove it did: lint first lists the files it would
     check (its ignorePatterns drop generated ones such as apps/mobile/uniwind-types.d.ts), then
     lints exactly those and must report the same number of files."""
     timeout = LINT_TIMEOUT if timeout is None else timeout
     flags = ['--no-error-on-unmatched-pattern']
-    code, listed = run_bounded(['vp', 'lint', '--debug=files', *flags, *changed], env, log, timeout)
+    lint = lint_command()
+    code, listed = run_bounded([*lint, '--debug=files', *flags, *changed], env, log, timeout)
     if code:
-        raise NeedsFix('Lint could not list the files to check. Command: vp lint --debug=files')
+        raise NeedsFix(f"Lint could not list the files to check. Command: {' '.join(lint)} --debug=files")
     lines = [line.strip() for line in listed.splitlines() if line.strip()]
     listed = {os.path.normpath(os.path.relpath(line, str(SOURCE)) if os.path.isabs(line) else line) for line in lines}
     lintable = [f for f in changed if os.path.normpath(f) in listed]
@@ -1486,7 +1499,7 @@ def lint_changed(changed, env, log, timeout=None):
     if not lintable:
         return
     started = time.monotonic()
-    code, output = run_bounded(['vp', 'lint', '-f', 'json', *flags, *lintable], env, log, timeout)
+    code, output = run_bounded([*lint, '-f', 'json', *flags, *lintable], env, log, timeout)
     report = lint_report(output)
     errors = []
     for diagnostic in report.get('diagnostics', []):
