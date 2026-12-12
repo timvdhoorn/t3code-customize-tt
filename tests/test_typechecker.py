@@ -67,6 +67,21 @@ class TypecheckerTest(unittest.TestCase):
         (self.bin / 'effect-tsgo').write_text('')
         self.assertEqual(customize.typechecker(), ['effect-tsgo', 'tsrs'])
 
+    def test_follows_the_root_check_script(self):
+        (self.source / 'package.json').write_text(
+            json.dumps({'scripts': {'check': 'vp run --filter @t3tools/marketing typecheck && effect-tsgo vp check'}}))
+        (self.bin / 'effect-tsgo').write_text('')
+        (self.bin / 'tsc-rs').write_text('')
+        self.assertEqual(customize.typechecker(), ['effect-tsgo', 'tsrs'])
+
+    def test_lint_runs_through_effect_tsgo_like_the_root_check(self):
+        self.assertEqual(customize.lint_command(), ['vp', 'lint'])
+        (self.source / 'package.json').write_text(
+            json.dumps({'scripts': {'check': 'vp run --filter @t3tools/marketing typecheck && effect-tsgo vp check'}}))
+        self.assertEqual(customize.lint_command(), ['vp', 'lint'])
+        (self.bin / 'effect-tsgo').write_text('')
+        self.assertEqual(customize.lint_command(), ['effect-tsgo', 'vp', 'lint'])
+
 
 if __name__ == '__main__':
     unittest.main()

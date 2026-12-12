@@ -1,0 +1,259 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sat, 12 Dec 2026 11:35:42 +0100
+Subject: [PATCH 23/23] feat: group folders without a repository across
+ machines by their path from home
+
+A project folder that is not a git repository now merges with the folder at the same path from the home directory on other machines (/home/<user>, /Users/<user>, /root, C:\Users\<user>), so the sidebar shows one project with a machine switcher. Repositories, scratch projects, folders outside home, separate mode and per-project overrides keep their keys. MachinePath reuses the same home pattern.
+---
+ apps/web/src/components/MachinePath.logic.ts  |   5 +-
+ .../src/state/projectGrouping.home.test.ts    | 166 ++++++++++++++++++
+ .../src/state/projectGrouping.home.ts         |  25 +++
+ .../src/state/projectGrouping.ts              |   4 +
+ 4 files changed, 197 insertions(+), 3 deletions(-)
+ create mode 100644 packages/client-runtime/src/state/projectGrouping.home.test.ts
+ create mode 100644 packages/client-runtime/src/state/projectGrouping.home.ts
+
+diff --git a/apps/web/src/components/MachinePath.logic.ts b/apps/web/src/components/MachinePath.logic.ts
+index e185b77e05..7dd0efcfaa 100644
+--- a/apps/web/src/components/MachinePath.logic.ts
++++ b/apps/web/src/components/MachinePath.logic.ts
+@@ -1,8 +1,7 @@
+-const HOME_PREFIX =
+-  /^(?:\/Users\/[^/]+|\/home\/[^/]+|\/root|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/;
++import { HOME_FOLDER_PREFIX } from "@t3tools/client-runtime/state/project-grouping";
+ 
+ export function homeRelativePath(path: string): string {
+-  const home = HOME_PREFIX.exec(path);
++  const home = HOME_FOLDER_PREFIX.exec(path);
+   return home ? `~${path.slice(home[0].length)}` : path;
+ }
+ 
+diff --git a/packages/client-runtime/src/state/projectGrouping.home.test.ts b/packages/client-runtime/src/state/projectGrouping.home.test.ts
+new file mode 100644
+index 0000000000..83624f51e6
+--- /dev/null
++++ b/packages/client-runtime/src/state/projectGrouping.home.test.ts
+@@ -0,0 +1,166 @@
++import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import type { EnvironmentProject } from "./models.ts";
++import { deriveHomeScopedKey, pathFromHomeFolder } from "./projectGrouping.home.ts";
++import {
++  buildProjectGroups,
++  deriveLogicalProjectKeyFromSettings,
++  type ProjectGroupingSettings,
++} from "./projectGrouping.ts";
++
++const devbox = EnvironmentId.make("devbox");
++const macbook = EnvironmentId.make("macbook");
++const windows = EnvironmentId.make("windows");
++
++const repositoryIdentity = {
++  canonicalKey: "github.com/t3tools/t3code",
++  locator: {
++    source: "git-remote" as const,
++    remoteName: "origin",
++    remoteUrl: "https://github.com/t3tools/t3code.git",
++  },
++  provider: SourceControlProviderKind.make("github"),
++  owner: "t3tools",
++  name: "t3code",
++};
++
++function folder(
++  environmentId: EnvironmentId,
++  id: string,
++  workspaceRoot: string,
++  overrides: Partial<EnvironmentProject> = {},
++): EnvironmentProject {
++  return {
++    environmentId,
++    id: ProjectId.make(id),
++    title: workspaceRoot.split(/[\\/]/).filter(Boolean).pop() ?? id,
++    workspaceRoot,
++    repositoryIdentity: null,
++    defaultModelSelection: null,
++    scripts: [],
++    createdAt: "2026-12-01T00:00:00.000Z",
++    updatedAt: "2026-12-01T00:00:00.000Z",
++    ...overrides,
++  };
++}
++
++function settings(
++  mode: ProjectGroupingSettings["sidebarProjectGroupingMode"],
++  overrides: ProjectGroupingSettings["sidebarProjectGroupingOverrides"] = {},
++): ProjectGroupingSettings {
++  return { sidebarProjectGroupingMode: mode, sidebarProjectGroupingOverrides: overrides };
++}
++
++describe("pathFromHomeFolder", () => {
++  it.each([
++    ["/home/tim/Devops/Logidirect", "Devops/Logidirect"],
++    ["/Users/timvdhoorn/Devops/Logidirect/", "Devops/Logidirect"],
++    ["/root/notes", "notes"],
++    ["C:\\Users\\Tim\\Devops\\Logidirect", "Devops/Logidirect"],
++    ["/home/tim", ""],
++    ["  /home/tim/Devops  ", "Devops"],
++  ])("reads %s from the home folder", (path, expected) => {
++    expect(pathFromHomeFolder(path)).toBe(expected);
++  });
++
++  it.each(["/srv/repos/app", "/home", "/Users", "/homestead/repo", "D:\\work\\repo", ""])(
++    "leaves %s outside the home folder",
++    (path) => {
++      expect(pathFromHomeFolder(path)).toBeNull();
++    },
++  );
++});
++
++describe("deriveHomeScopedKey", () => {
++  it("keys a folder without a repository by its path from the home folder", () => {
++    expect(deriveHomeScopedKey(folder(devbox, "a", "/home/tim/Devops/Logidirect"))).toBe(
++      deriveHomeScopedKey(folder(macbook, "b", "/Users/timvdhoorn/Devops/Logidirect")),
++    );
++    expect(deriveHomeScopedKey(folder(devbox, "a", "/home/tim/Devops/Logidirect"))).not.toBe(
++      deriveHomeScopedKey(folder(devbox, "c", "/home/tim/Devops/Labelsenmeer")),
++    );
++  });
++
++  it("leaves repositories, scratch projects and folders outside home to other keys", () => {
++    expect(
++      deriveHomeScopedKey(folder(devbox, "repo", "/home/tim/t3code", { repositoryIdentity })),
++    ).toBeNull();
++    expect(
++      deriveHomeScopedKey(folder(devbox, "scratch", "/home/tim/.t3/scratch", { isScratch: true })),
++    ).toBeNull();
++    expect(deriveHomeScopedKey(folder(devbox, "srv", "/srv/data"))).toBeNull();
++  });
++
++  it("never matches a repository key", () => {
++    expect(
++      deriveHomeScopedKey(folder(devbox, "a", "/home/tim/github.com/t3tools/t3code")),
++    ).not.toBe(repositoryIdentity.canonicalKey);
++  });
++});
++
++describe("grouping folders without a repository across machines", () => {
++  const logidirect = [
++    folder(devbox, "devbox1", "/home/tim/Devops/Logidirect"),
++    folder(EnvironmentId.make("devbox3"), "devbox3", "/home/tim/Devops/Logidirect"),
++    folder(macbook, "pro", "/Users/timvdhoorn/Devops/Logidirect"),
++    folder(EnvironmentId.make("air"), "air", "/Users/timvdhoorn/Devops/Logidirect"),
++  ];
++
++  it.each(["repository", "repository_path"] as const)(
++    "shows one project with every machine as a member in %s mode",
++    (mode) => {
++      const groups = buildProjectGroups({
++        projects: [...logidirect, folder(windows, "win", "C:\\Users\\Tim\\Devops\\Logidirect")],
++        settings: settings(mode),
++      });
++      expect(groups).toHaveLength(1);
++      expect(groups[0]?.label).toBe("Logidirect");
++      expect(groups[0]?.members.map((member) => member.project.environmentId)).toEqual([
++        "devbox",
++        "devbox3",
++        "macbook",
++        "air",
++        "windows",
++      ]);
++    },
++  );
++
++  it("keeps folders apart in separate mode and for a project overridden to separate", () => {
++    expect(
++      buildProjectGroups({ projects: logidirect, settings: settings("separate") }),
++    ).toHaveLength(4);
++    const overridden = buildProjectGroups({
++      projects: logidirect,
++      settings: settings("repository", {
++        "macbook:/Users/timvdhoorn/Devops/Logidirect": "separate",
++      }),
++    });
++    expect(overridden.map((group) => group.members.length).sort()).toEqual([1, 3]);
++  });
++
++  it("keeps folders outside home and same-named folders at other paths apart", () => {
++    const groups = buildProjectGroups({
++      projects: [
++        folder(devbox, "srv-a", "/srv/Logidirect"),
++        folder(macbook, "srv-b", "/srv/Logidirect"),
++        folder(devbox, "home", "/home/tim/Devops/Logidirect"),
++        folder(macbook, "elsewhere", "/Users/timvdhoorn/Logidirect"),
++      ],
++      settings: settings("repository"),
++    });
++    expect(groups).toHaveLength(4);
++  });
++
++  it("does not merge a folder with a repository at the same path from home", () => {
++    const folderKey = deriveLogicalProjectKeyFromSettings(
++      folder(devbox, "folder", "/home/tim/t3code"),
++      settings("repository"),
++    );
++    const repoKey = deriveLogicalProjectKeyFromSettings(
++      folder(macbook, "repo", "/Users/timvdhoorn/t3code", { repositoryIdentity }),
++      settings("repository"),
++    );
++    expect(folderKey).not.toBe(repoKey);
++  });
++});
+diff --git a/packages/client-runtime/src/state/projectGrouping.home.ts b/packages/client-runtime/src/state/projectGrouping.home.ts
+new file mode 100644
+index 0000000000..65432533e7
+--- /dev/null
++++ b/packages/client-runtime/src/state/projectGrouping.home.ts
+@@ -0,0 +1,25 @@
++import type { EnvironmentProject } from "./models.ts";
++
++export const HOME_FOLDER_PREFIX =
++  /^(?:\/Users\/[^/]+|\/home\/[^/]+|\/root|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/;
++
++const HOME_SCOPED_KEY_PREFIX = "\0home:";
++
++export function pathFromHomeFolder(path: string): string | null {
++  const trimmed = path.trim();
++  const home = HOME_FOLDER_PREFIX.exec(trimmed);
++  if (!home) return null;
++  return trimmed
++    .slice(home[0].length)
++    .split(/[\\/]+/)
++    .filter(Boolean)
++    .join("/");
++}
++
++export function deriveHomeScopedKey(
++  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity" | "isScratch">,
++): string | null {
++  if (project.isScratch || project.repositoryIdentity) return null;
++  const fromHome = pathFromHomeFolder(project.workspaceRoot);
++  return fromHome === null ? null : `${HOME_SCOPED_KEY_PREFIX}${fromHome}`;
++}
+diff --git a/packages/client-runtime/src/state/projectGrouping.ts b/packages/client-runtime/src/state/projectGrouping.ts
+index 7fa784926a..4bff3bdc32 100644
+--- a/packages/client-runtime/src/state/projectGrouping.ts
++++ b/packages/client-runtime/src/state/projectGrouping.ts
+@@ -10,9 +10,12 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
+ 
+ import type { EnvironmentProject } from "./models.ts";
+ import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
++import { deriveHomeScopedKey } from "./projectGrouping.home.ts";
+ import { mFallback, msg } from "gt-i18n";
+ import type { M } from "gt-i18n";
+ 
++export { HOME_FOLDER_PREFIX } from "./projectGrouping.home.ts";
++
+ /** The English title the server gives a new scratch project; shown translated. */
+ export const SCRATCH_PROJECT_TITLE = "No project";
+ 
+@@ -200,6 +203,7 @@ function deriveLogicalProjectKey(
+ 
+   return (
+     deriveRepositoryScopedKey(project, groupingMode) ??
++    deriveHomeScopedKey(project) ??
+     derivePhysicalProjectKey(project) ??
+     scopedProjectKey(scopeProjectRef(project.environmentId, project.id))
+   );
