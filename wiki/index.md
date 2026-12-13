@@ -4,7 +4,7 @@ Rules: [RULES.md](RULES.md). Status: [status.md](status.md). History: [log.md](l
 Answer from these pages; query the live system only when a page lacks the fact or marks it disputed, or you will change it.
 
 ## Quick facts
-- Connect: SSH aliases in `machines.json` (`macbook-pro`, `macbook-air`, `devbox1`).
+- Connect: SSH aliases in `machines.json` (`macbook-pro`, `macbook-air`, `devbox1`, `devbox3`).
 - Remote run: `ssh <alias> 'exec "$SHELL" -lc "cd <repo> && python3 ./t3code-customize status"'`; repo path below.
 - Tools: `./t3code-customize` (`status`, `build`, `port`, `continue`, `checks`, `server`, `ios`, `fleet`); private source checkout `~/.cache/t3code-customize/t3code`, logs `~/.cache/t3code-customize/logs/`.
 - Files in/out: git only; `fleet` syncs this repo to every machine.
@@ -16,11 +16,13 @@ Answer from these pages; query the live system only when a page lacks the fact o
 
 ## Machines
 - [devbox1](machines/devbox1.md): T3 server, timers, shared checkout, lock, server build
+- [devbox3](machines/devbox3.md): second headless T3 server, its timer and checkout
 - [Macs](machines/macs.md): MacBook Pro and Air app, launcher, overlay, autoupdate agent
 - [TestFlight](machines/testflight.md): iOS build on the MacBook Pro, App Store Connect access
 
 ## Porting
-- [Current port](porting/current-port.md): nightly the patches cover, layers, skips, port gotchas
+- [Current port](porting/current-port.md): nightly the patches cover, layers, skips
+- [Port gotchas](porting/port-gotchas.md): upstream changes per nightly a port hit
 
 ## Docs (human-facing, outside this folder)
 - [README](../README.md): what the fork adds, install, machines and server sections
