@@ -6,16 +6,15 @@ Subject: [PATCH 06/23] feat(web): label child agents as agent or subagent
 ---
  apps/web/src/components/ChatView.tsx          |   8 +
  .../components/chat/BackgroundWorkDetails.tsx |   6 +-
- .../chat/MessagesTimeline.browser.test.tsx    |  26 +-
+ .../chat/MessagesTimeline.browser.test.tsx    |  32 ++-
  .../src/components/chat/MessagesTimeline.tsx  |   6 +-
  .../chat/SubagentTooltipContent.tsx           |  28 +-
  .../components/chat/ThreadActivityBanners.tsx |   8 +-
  ...RelationshipsControl.kind.browser.test.tsx | 240 ++++++++++++++++++
  .../chat/ThreadRelationshipsControl.logic.ts  |  48 ++++
  .../chat/ThreadRelationshipsControl.tsx       |  53 ++--
- .../components/chat/TimelineV2EventRow.tsx    |  16 +-
- .../chat/V2LifecycleRow.kind.test.tsx         | 102 ++++++++
- .../src/components/chat/V2LifecycleRow.tsx    |  32 ++-
+ .../chat/V2LifecycleRow.kind.test.tsx         | 113 +++++++++
+ .../src/components/chat/V2LifecycleRow.tsx    |  24 +-
  .../legacy-mock-soup-allowlist.json           |   2 +
  .../src/state/subagentDisplay.kind.test.ts    |  57 +++++
  .../src/state/subagentDisplay.kind.ts         |  54 ++++
@@ -27,7 +26,7 @@ Subject: [PATCH 06/23] feat(web): label child agents as agent or subagent
  .../client-runtime/src/state/threadShell.ts   |  94 ++++---
  packages/contracts/src/orchestrationV2.ts     |   1 +
  .../orchestrationV2PendingBackgroundWork.ts   |   3 +-
- 23 files changed, 907 insertions(+), 146 deletions(-)
+ 22 files changed, 908 insertions(+), 138 deletions(-)
  create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.logic.ts
  create mode 100644 apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx
@@ -37,7 +36,7 @@ Subject: [PATCH 06/23] feat(web): label child agents as agent or subagent
  create mode 100644 packages/client-runtime/src/state/threadShell.kind.test.ts
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 43b91ff6ec..16adc9e45a 100644
+index 470f4cd76b..08ebff25be 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -1205,6 +1205,14 @@ export default function ChatView(props: ChatViewProps) {
@@ -73,19 +72,31 @@ index d50914baf9..f0dbcd1360 100644
                    ) : remoteChild ? (
                      <RemoteSubagentOpenButton
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index 19416f77e1..489b14fb28 100644
+index 51d06e91a4..1113e023a1 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-@@ -551,7 +551,7 @@ describe("MessagesTimeline work rows", () => {
-       />
+@@ -715,16 +715,16 @@ describe("MessagesTimeline work rows", () => {
      );
      await using screen = await renderElement(timeline(parent));
--    const group = screen.getByRole("button", { name: "2 subagents" });
-+    const group = screen.getByRole("button", { name: "2 agents" });
-     await group.click();
-     await expect.element(group).toHaveAttribute("aria-expanded", "true");
+     const work = screen.getByRole("button", { name: /Working/ });
+-    await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(3));
++    await vi.waitFor(() => expect(screen.buttons("Open agent")).toHaveLength(3));
+     await screen.getByRole("button", { name: "Show 1 more" }).click();
+-    await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(4));
++    await vi.waitFor(() => expect(screen.buttons("Open agent")).toHaveLength(4));
+     await screen.getByRole("button", { name: "Show less" }).click();
+-    await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(3));
++    await vi.waitFor(() => expect(screen.buttons("Open agent")).toHaveLength(3));
+     await work.click();
+     await expect.element(work).toHaveAttribute("aria-expanded", "false");
+     await vi.waitFor(() => {
+       expect(screen.text()).toContain("4 active agents");
+-      expect(screen.buttons("Open Subagent")).toHaveLength(0);
++      expect(screen.buttons("Open agent")).toHaveLength(0);
+     });
  
-@@ -874,7 +874,7 @@ describe("MessagesTimeline messages", () => {
+     await screen.rerender(timeline(fork));
+@@ -1046,7 +1046,7 @@ describe("MessagesTimeline messages", () => {
          timelineEntries={[message("Short child reply.", { role: "assistant" }, "child-0")]}
        />,
      );
@@ -94,7 +105,7 @@ index 19416f77e1..489b14fb28 100644
      const viewport = props.listRef.current!.getScrollableNode()!;
      const end = () => viewport.scrollHeight - viewport.clientHeight;
      // Distance from the end as each scroll lands, against the content height at that moment.
-@@ -2442,3 +2442,25 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
+@@ -2687,3 +2687,25 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
      expect(row?.textContent).toContain("git status");
    });
  });
@@ -121,10 +132,10 @@ index 19416f77e1..489b14fb28 100644
 +  });
 +});
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
-index d883b2bb38..e305521cb3 100644
+index cd4c7f3847..49962c2e0f 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
-@@ -325,6 +325,7 @@ interface MessagesTimelineProps {
+@@ -328,6 +328,7 @@ interface MessagesTimelineProps {
      /** What this thread is to it, when not its subagent or side chat: `Step of`, say. */
      readonly relation?: { readonly label: string; readonly actionLabel: string };
      readonly open?: () => void;
@@ -132,7 +143,7 @@ index d883b2bb38..e305521cb3 100644
    } | null;
    workflowOpening?: WorkflowOpening | null;
    onForkFromRun?: (input: {
-@@ -1432,9 +1433,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -1532,9 +1533,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
                  ? gt({
                      context: "divider label; the parent thread title follows as a link",
                    })`Context from`
@@ -527,7 +538,7 @@ index 0000000000..c6bb0e71d0
 +    : resolve(msg("Parent thread"));
 +}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index 3f3c88b6cb..714497969c 100644
+index 482b1df642..5959525663 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -1,6 +1,7 @@
@@ -551,7 +562,7 @@ index 3f3c88b6cb..714497969c 100644
  import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
  import {
    deriveThreadRelationshipGraph,
-@@ -273,14 +278,16 @@ function relationshipHint(
+@@ -274,14 +279,16 @@ function relationshipHint(
    edge: ThreadRelationshipEdge,
    currentThreadId: ThreadId,
    sideChat: boolean,
@@ -571,7 +582,7 @@ index 3f3c88b6cb..714497969c 100644
    }
    return edge.sourceThreadId === currentThreadId
      ? resolve(msg("Open fork in this chat"))
-@@ -898,7 +905,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -901,7 +908,7 @@ export function ThreadRelationshipsPanel(props: {
  
    const stopSubagent = async (
      childThreadId: ThreadId,
@@ -580,7 +591,7 @@ index 3f3c88b6cb..714497969c 100644
    ) => {
      if (stoppingId !== null) return;
      setStoppingId(childThreadId);
-@@ -908,7 +915,11 @@ export function ThreadRelationshipsPanel(props: {
+@@ -911,7 +918,11 @@ export function ThreadRelationshipsPanel(props: {
      });
      setStoppingId(null);
      if (result._tag === "Failure") {
@@ -593,7 +604,7 @@ index 3f3c88b6cb..714497969c 100644
      }
    };
  
-@@ -960,6 +971,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -963,6 +974,7 @@ export function ThreadRelationshipsPanel(props: {
      const agent = workflowGroup
        ? projectedAgent
        : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
@@ -601,7 +612,7 @@ index 3f3c88b6cb..714497969c 100644
      const failed = rowStatus === "failed" || rowStatus === "error";
      const canStop =
        agent &&
-@@ -1003,7 +1015,13 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1006,7 +1018,13 @@ export function ThreadRelationshipsPanel(props: {
          : "";
      const project = projects.find((project) => project.id === childThread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
@@ -616,14 +627,17 @@ index 3f3c88b6cb..714497969c 100644
      const openProps =
        isSideChat || (isSubagent && !isParent)
          ? trigger((intent) => openSideThreadRow(threadId, intent))
-@@ -1040,10 +1058,15 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1043,13 +1061,18 @@ export function ThreadRelationshipsPanel(props: {
            fallbackIcon={RelationshipIcon}
            status={rowStatus}
          />
 -        <span className="min-w-0 flex-1">
--          <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
 +        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-+          <span className="min-w-0 truncate text-left text-sm font-medium leading-4 text-foreground/85">
+           <span
+-            className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
++            className="min-w-0 truncate text-left text-sm font-medium leading-4 text-foreground/85"
+             dir={textDirection(threadTitle)}
+           >
              {threadTitle}
            </span>
 +          {kindLabel ? (
@@ -634,7 +648,7 @@ index 3f3c88b6cb..714497969c 100644
          </span>
          {agent ? null : (
            <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-@@ -1186,16 +1209,16 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1192,16 +1215,16 @@ export function ThreadRelationshipsPanel(props: {
                      variant="ghost"
                      part="icon"
                      tone="destructive"
@@ -657,62 +671,12 @@ index 3f3c88b6cb..714497969c 100644
                  side="left"
                >
                  {stoppingId === threadId ? (
-diff --git a/apps/web/src/components/chat/TimelineV2EventRow.tsx b/apps/web/src/components/chat/TimelineV2EventRow.tsx
-index 2496e6d196..45e7a50c45 100644
---- a/apps/web/src/components/chat/TimelineV2EventRow.tsx
-+++ b/apps/web/src/components/chat/TimelineV2EventRow.tsx
-@@ -3,10 +3,11 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
- import { useAtomValue } from "@effect/atom-react";
- import { environmentThreadDetails } from "../../state/threads";
- import {
-+  childAgentCountLabel,
-   subagentGroupSummary,
-   summarizeSubagentStatuses,
- } from "@t3tools/client-runtime/state/subagent-display";
--import { useGT, useMessages, plural, part } from "gt-react";
-+import { useMessages } from "gt-react";
- import { memo, use, useState } from "react";
- import { ChevronDownIcon } from "lucide-react";
- import { cn } from "~/lib/utils";
-@@ -93,7 +94,6 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
-   row: Extract<TimelineRow, { kind: "event" }>;
- }) {
-   const ctx = use(TimelineRowCtx);
--  const gt = useGT();
-   const m = useMessages();
-   const groupId = `subagent-group:${row.id}`;
-   const [expanded, setExpanded] = useState(() =>
-@@ -112,19 +112,17 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
-     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
-     return {
-       item,
-+      origin: item.origin,
-       status: live?.status ?? item.status,
-       startedAt: live?.startedAt ?? item.startedAt,
-       completedAt: live?.completedAt ?? item.completedAt,
-     };
-   });
-   const summary = subagentGroupSummary(agents, m);
--  const label = gt`${plural(
--    { count: members.length },
--    {
--      one: part`${{ count: members.length }} subagent`,
--      other: part`${{ count: members.length }} subagents`,
--    },
--  )}`;
-+  const label = childAgentCountLabel(
-+    agents.map(({ origin }) => origin),
-+    m,
-+  );
-   const statusSummary = summarizeSubagentStatuses(
-     agents.map(({ status }) => status),
-     m,
 diff --git a/apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx b/apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx
 new file mode 100644
-index 0000000000..2f266b9b5f
+index 0000000000..88040f9170
 --- /dev/null
 +++ b/apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,113 @@
 +import { type ReactNode } from "react";
 +import { renderToStaticMarkup } from "react-dom/server";
 +import { EnvironmentId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
@@ -751,9 +715,12 @@ index 0000000000..2f266b9b5f
 +}));
 +
 +import { GTProvider, initializeGT } from "gt-react";
++import { TimelineRowCtx, type TimelineRowSharedState } from "./timelineRowContext";
 +import { V2LifecycleRow } from "./V2LifecycleRow";
 +
 +initializeGT({ defaultLocale: "en", locales: ["en"] });
++
++const rowState = { subagentRequests: new Map() } as unknown as TimelineRowSharedState;
 +
 +const subagentItem = (
 +  origin: "app_owned" | "provider_native",
@@ -776,27 +743,35 @@ index 0000000000..2f266b9b5f
 +    ...overrides,
 +  }) as unknown as OrchestrationV2TurnItem;
 +
-+const render = (item: OrchestrationV2TurnItem) =>
++const markup = (item: OrchestrationV2TurnItem) =>
 +  renderToStaticMarkup(
 +    <GTProvider locale="en" translations={{}}>
-+      <V2LifecycleRow
-+        item={item}
-+        environmentId={EnvironmentId.make("test")}
-+        runs={[]}
-+        onOpenThread={() => {}}
-+      />
++      <TimelineRowCtx value={rowState}>
++        <V2LifecycleRow
++          item={item}
++          environmentId={EnvironmentId.make("test")}
++          runs={[]}
++          onOpenThread={() => {}}
++        />
++      </TimelineRowCtx>
 +    </GTProvider>,
-+  ).replace(/<[^>]+>/g, " ");
++  );
++
++const render = (item: OrchestrationV2TurnItem) => markup(item).replace(/<[^>]+>/g, " ");
 +
 +describe("subagent timeline card", () => {
-+  it("prefixes the status with agent for a delegate_task worker", () => {
-+    const html = render(subagentItem("app_owned"));
-+    expect(html).toMatch(/(^|\s)agent · Running/);
++  it("labels a delegate_task worker as agent beside its title", () => {
++    const item = subagentItem("app_owned");
++    const html = render(item);
++    expect(html).toMatch(/Onbeheerde updates\s+agent(\s|$)/);
 +    expect(html).not.toContain("subagent");
++    expect(markup(item)).toContain('aria-description="agent · Running"');
 +  });
 +
-+  it("prefixes the status with subagent for a provider-native child", () => {
-+    expect(render(subagentItem("provider_native"))).toContain("subagent · Running");
++  it("labels a provider-native child as subagent beside its title", () => {
++    const item = subagentItem("provider_native");
++    expect(render(item)).toMatch(/Onbeheerde updates\s+subagent(\s|$)/);
++    expect(markup(item)).toContain('aria-description="subagent · Running"');
 +  });
 +
 +  it("keeps the kind beside the title when a completed card shows its result", () => {
@@ -808,18 +783,18 @@ index 0000000000..2f266b9b5f
 +
 +  it("titles an untitled card by its kind", () => {
 +    expect(render(subagentItem("app_owned", { title: null }))).toMatch(
-+      /(^|\s)agent\s+agent · Running/,
++      /(^|\s)agent\s+agent(\s|$)/,
 +    );
 +    expect(render(subagentItem("provider_native", { title: null }))).toMatch(
-+      /(^|\s)subagent\s+subagent · Running/,
++      /(^|\s)subagent\s+subagent(\s|$)/,
 +    );
 +  });
 +});
 diff --git a/apps/web/src/components/chat/V2LifecycleRow.tsx b/apps/web/src/components/chat/V2LifecycleRow.tsx
-index c41db1e7e7..0dbe4cfda4 100644
+index fa891016f9..64cc016243 100644
 --- a/apps/web/src/components/chat/V2LifecycleRow.tsx
 +++ b/apps/web/src/components/chat/V2LifecycleRow.tsx
-@@ -27,6 +27,9 @@ import {
+@@ -28,6 +28,9 @@ import {
  import {
    formatSubagentDisplayTitle,
    subagentCardDetail,
@@ -829,7 +804,7 @@ index c41db1e7e7..0dbe4cfda4 100644
  } from "@t3tools/client-runtime/state/subagent-display";
  import {
    ProviderDriverKind,
-@@ -198,7 +201,9 @@ export function V2LifecycleRow(props: {
+@@ -201,7 +204,9 @@ export function V2LifecycleRow(props: {
          origin={item.origin}
          status={item.status}
          driver={item.driver}
@@ -859,10 +834,10 @@ index c41db1e7e7..0dbe4cfda4 100644
        result={agent.result}
        progress={agent.progress}
        startedAt={agent.startedAt}
-@@ -498,6 +504,11 @@ function SubagentTimelineLink(props: {
-   const liveStatus = agent?.status ?? props.status;
-   const status = props.event ? props.event.status : liveStatus;
-   const statusLabel = props.event?.label ?? m(subagentStatusVisual(liveStatus).label);
+@@ -501,6 +507,11 @@ function SubagentTimelineLink(props: {
+   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
+   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
+   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
 +  const kindLabel = subagentKindLabel(props.origin);
 +  const kindText = kindLabel ? subagentKindText(kindLabel, m) : null;
 +  const kindStatusLabel = kindText
@@ -871,61 +846,39 @@ index c41db1e7e7..0dbe4cfda4 100644
    const result = (agent?.result ?? props.result)?.trim();
    const progress = (agent?.progress ?? props.progress)?.trim();
    const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
-@@ -528,6 +539,9 @@ function SubagentTimelineLink(props: {
-               {gt`on ${{ environment: remote.label }}`}
-             </span>
-           ) : null}
-+          {detail !== null && props.event === undefined && status === "completed" && kindText ? (
-+            <span className="shrink-0 text-3xs text-muted-foreground">{kindText}</span>
-+          ) : null}
-         </span>
-         <span
-           className={cn(
-@@ -536,7 +550,7 @@ function SubagentTimelineLink(props: {
-           )}
-         >
-           {detail === null ? (
--            statusLabel
-+            kindStatusLabel
-           ) : detail.includes("/") && !detail.includes(" ") ? (
-             <MiddleTruncate value={detail} showTitle={false} className="flex" />
-           ) : (
-@@ -562,7 +576,7 @@ function SubagentTimelineLink(props: {
-         <span
-           className={cn("shrink-0 text-xs", failed ? "text-destructive" : "text-muted-foreground")}
-         >
--          {statusLabel}
-+          {kindStatusLabel}
-         </span>
-       ) : null}
-       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-@@ -584,7 +598,11 @@ function SubagentTimelineLink(props: {
-         delay={200}
-         render={
-           open === null ? (
--            <div data-v2-item-type="subagent" aria-description={statusLabel} className={className}>
-+            <div
-+              data-v2-item-type="subagent"
-+              aria-description={kindStatusLabel}
-+              className={className}
-+            >
-               {content}
-             </div>
-           ) : (
-@@ -592,7 +610,7 @@ function SubagentTimelineLink(props: {
-               type="button"
-               data-v2-item-type="subagent"
-               aria-label={gt`Open ${{ title: props.title }}`}
--              aria-description={statusLabel}
-+              aria-description={kindStatusLabel}
-               {...trigger(open, { panel })}
-               className={cn(
-                 className,
+@@ -514,7 +525,7 @@ function SubagentTimelineLink(props: {
+   };
+   const row = {
+     "data-v2-item-type": "subagent",
+-    "aria-description": statusLabel,
++    "aria-description": kindStatusLabel,
+     icon: (
+       <EnvironmentSubagentAvatar
+         environmentId={props.parentRef.environmentId}
+@@ -532,6 +543,9 @@ function SubagentTimelineLink(props: {
+             {gt`on ${{ environment: remote.label }}`}
+           </span>
+         ) : null}
++        {kindText ? (
++          <span className="shrink-0 text-xs text-muted-foreground">{kindText}</span>
++        ) : null}
+         {attention ? (
+           <span className="shrink-0 text-xs text-warning">{attention}</span>
+         ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
+@@ -561,7 +575,7 @@ function SubagentTimelineLink(props: {
+       <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+         {props.event ? (
+           <>
+-            <span className={cn(failed && "text-destructive")}>{statusLabel}</span>
++            <span className={cn(failed && "text-destructive")}>{kindStatusLabel}</span>
+             {props.event.timestamp}
+           </>
+         ) : (
 diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-index 26b6197f98..7881a117e0 100644
+index 2e98e74e27..51497c0a98 100644
 --- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
 +++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-@@ -415,10 +415,12 @@
+@@ -413,10 +413,12 @@
    "apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx",
    "apps/web/src/components/chat/ThreadDetailsPrRow.browser.test.tsx",
    "apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx",
@@ -1452,10 +1405,10 @@ index 0000000000..9f66e6f578
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
-index 651041da8b..e89a2af736 100644
+index a61cf20b2a..aefe9dc4a8 100644
 --- a/packages/client-runtime/src/state/threadShell.test.ts
 +++ b/packages/client-runtime/src/state/threadShell.test.ts
-@@ -684,7 +684,7 @@ describe("v2 thread shell lists", () => {
+@@ -704,7 +704,7 @@ describe("v2 thread shell lists", () => {
      expect(isThreadWorking(registry.get(parent)!)).toBe(false);
      const asking = registry.get(inputs);
      expect(asking.map((thread) => thread.id)).toEqual([grandchild.id]);
@@ -1465,10 +1418,10 @@ index 651041da8b..e89a2af736 100644
      // A question stops at the running reviewer and reaches the root once the reviewer stops.
      const question = {
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index 0fec07bf5e..510bb2c16a 100644
+index 99797e0eff..5e2555f93d 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
-@@ -30,6 +30,7 @@ import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
+@@ -32,6 +32,7 @@ import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
  import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
  import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
  import type { EnvironmentShellState } from "./shell.ts";
@@ -1476,7 +1429,7 @@ index 0fec07bf5e..510bb2c16a 100644
  import {
    arrayElementsEqual,
    parseProjectRefCollectionKey,
-@@ -285,15 +286,30 @@ const sameRequests = (
+@@ -289,15 +290,30 @@ const sameRequests = (
    [...right].every(([threadId, request]) => left.get(threadId) === request);
  
  export function childThreadInputsTitle(
@@ -1511,7 +1464,7 @@ index 0fec07bf5e..510bb2c16a 100644
      return resolve(
        msg`${select(
          { kind },
-@@ -301,51 +317,59 @@ export function childThreadInputsTitle(
+@@ -305,51 +321,59 @@ export function childThreadInputsTitle(
            sideChat: part`${select(
              { need },
              {
@@ -1603,7 +1556,7 @@ index 0fec07bf5e..510bb2c16a 100644
      )}`,
    );
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 9a32dbe135..69b9fc429e 100644
+index 7805a5f2d3..8745cc329c 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
 @@ -1314,6 +1314,7 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
