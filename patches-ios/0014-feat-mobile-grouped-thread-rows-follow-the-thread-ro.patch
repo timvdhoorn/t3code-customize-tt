@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sun, 13 Dec 2026 21:55:50 +0100
+Subject: [PATCH] feat(mobile): grouped thread rows follow the thread rows
+ layout
+
+---
+ .../features/threads/thread-list-v2-items.tsx |  3 +-
+ .../threads/threadGroupOutlineLayout.test.ts  | 75 +++++++++++++++++++
+ .../threads/threadGroupOutlineLayout.ts       | 50 +++++++++++++
+ 3 files changed, 127 insertions(+), 1 deletion(-)
+ create mode 100644 apps/mobile/src/features/threads/threadGroupOutlineLayout.test.ts
+ create mode 100644 apps/mobile/src/features/threads/threadGroupOutlineLayout.ts
+
+diff --git a/apps/mobile/src/features/threads/thread-list-v2-items.tsx b/apps/mobile/src/features/threads/thread-list-v2-items.tsx
+index 8c14a45226..07a7a59e81 100644
+--- a/apps/mobile/src/features/threads/thread-list-v2-items.tsx
++++ b/apps/mobile/src/features/threads/thread-list-v2-items.tsx
+@@ -151,6 +151,7 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+ import { ThreadGroupNewThreadButton } from "./ThreadGroupNewThreadButton";
+ import type { ThreadGroupDestination } from "./threadGroupNewThread";
++import { threadGroupOutlineLayout } from "./threadGroupOutlineLayout";
+ import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+ import {
+   resolveSidebarRowLines,
+@@ -2261,7 +2262,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+   const cardContent = (
+     <ThreadRowLines
+       content={rowItemContent}
+-      layout={props.outline?.differences.layout ?? rowLayout}
++      layout={props.outline ? threadGroupOutlineLayout(rowLayout) : rowLayout}
+       error={
+         showsError
+           ? {
+diff --git a/apps/mobile/src/features/threads/threadGroupOutlineLayout.test.ts b/apps/mobile/src/features/threads/threadGroupOutlineLayout.test.ts
+new file mode 100644
+index 0000000000..662b1379b9
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadGroupOutlineLayout.test.ts
+@@ -0,0 +1,75 @@
++import {
++  MOBILE_DEFAULT_STORED_LAYOUT,
++  resolveSidebarRowLayout,
++  type SidebarRowLayout,
++} from "@t3tools/client-runtime/thread-row-layout";
++import { describe, expect, it } from "vite-plus/test";
++
++import { threadGroupOutlineLayout } from "./threadGroupOutlineLayout";
++
++const ids = (layout: SidebarRowLayout) => ({
++  top: layout.top.map((token) => token.id),
++  middle: layout.middle.map((token) => token.id),
++  bottom: layout.bottom.map((token) => token.id),
++});
++
++describe("threadGroupOutlineLayout", () => {
++  it("keeps the mobile default without the project icon", () => {
++    const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
++    expect(ids(threadGroupOutlineLayout(layout))).toEqual({
++      top: ["title", "time"],
++      middle: [],
++      bottom: ["environment", "spacer", "pullRequest", "agents"],
++    });
++  });
++
++  it("keeps hidden items hidden and shows running subagents", () => {
++    const layout = resolveSidebarRowLayout(
++      {
++        top: ["projectIcon", "title:wrap", "time"],
++        middle: [],
++        bottom: ["environment:wide", "spacer", "subagents", "agents"],
++        hidden: ["projectName", "pullRequest", "branch:wide", "terminals", "issues"],
++      },
++      MOBILE_DEFAULT_STORED_LAYOUT,
++    );
++    const outline = threadGroupOutlineLayout(layout);
++    expect(ids(outline)).toEqual({
++      top: ["title", "time"],
++      middle: [],
++      bottom: ["environment", "spacer", "subagents", "agents"],
++    });
++    expect(outline.hidden.map((token) => token.id)).toContain("pullRequest");
++    expect(outline.hidden.map((token) => token.id)).toContain("projectIcon");
++  });
++
++  it("joins every other line under the title and ends it with pull request and provider", () => {
++    const layout = resolveSidebarRowLayout({
++      top: ["projectIcon", "projectName", "spacer", "time"],
++      middle: ["title", "branch:compact"],
++      bottom: ["agents", "pullRequest", "environment:wide", "spacer", "terminals", "subagents"],
++      hidden: ["issues"],
++    });
++    expect(ids(threadGroupOutlineLayout(layout))).toEqual({
++      top: ["title", "branch", "time"],
++      middle: [],
++      bottom: ["environment", "spacer", "terminals", "subagents", "pullRequest", "agents"],
++    });
++  });
++
++  it("leaves a hidden time hidden so the status keeps its corner", () => {
++    const layout = resolveSidebarRowLayout(
++      { top: ["title"], middle: [], bottom: ["agents"], hidden: ["time"] },
++      MOBILE_DEFAULT_STORED_LAYOUT,
++    );
++    const outline = threadGroupOutlineLayout(layout);
++    expect(ids(outline).top).toEqual(["title"]);
++    expect(outline.hidden.map((token) => token.id)).toContain("time");
++  });
++
++  it("keeps the line under the title and returns one object per layout", () => {
++    const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
++    expect(threadGroupOutlineLayout(layout).keepLines).toEqual(["bottom"]);
++    expect(threadGroupOutlineLayout(layout)).toBe(threadGroupOutlineLayout(layout));
++  });
++});
+diff --git a/apps/mobile/src/features/threads/threadGroupOutlineLayout.ts b/apps/mobile/src/features/threads/threadGroupOutlineLayout.ts
+new file mode 100644
+index 0000000000..ef449d88b4
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadGroupOutlineLayout.ts
+@@ -0,0 +1,50 @@
++import type {
++  SidebarRowLayout,
++  SidebarRowToken,
++  SidebarRowVisibleLine,
++} from "@t3tools/client-runtime/thread-row-layout";
++
++const LINES: ReadonlyArray<SidebarRowVisibleLine> = ["top", "middle", "bottom"];
++
++const isProjectItem = (token: SidebarRowToken) =>
++  token.id === "projectIcon" || token.id === "projectName";
++
++const endsOutline = (token: SidebarRowToken) => token.id === "pullRequest" || token.id === "agents";
++
++function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
++  return tokens.filter(
++    (token, index) =>
++      token.id !== "spacer" ||
++      (index > 0 &&
++        index < tokens.length - 1 &&
++        tokens[index - 1]?.id !== "spacer" &&
++        tokens.slice(index + 1).some((next) => next.id !== "spacer")),
++  );
++}
++
++const cache = new WeakMap<SidebarRowLayout, SidebarRowLayout>();
++
++export function threadGroupOutlineLayout(layout: SidebarRowLayout): SidebarRowLayout {
++  const cached = cache.get(layout);
++  if (cached) return cached;
++  const titleLine =
++    LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
++  const visible = LINES.flatMap((line) => layout[line]);
++  const time = visible.find((token) => token.id === "time");
++  const rest = (tokens: ReadonlyArray<SidebarRowToken>) =>
++    tokens.filter((token) => !isProjectItem(token) && token.id !== "time" && !endsOutline(token));
++  const outline: SidebarRowLayout = {
++    top: [...rest(layout[titleLine]), ...(time ? [time] : [])],
++    middle: [],
++    bottom: withoutStraySpacers([
++      ...LINES.filter((line) => line !== titleLine).flatMap((line) => rest(layout[line])),
++      ...(["pullRequest", "agents"] as const).flatMap((id) =>
++        visible.filter((token) => token.id === id),
++      ),
++    ]),
++    hidden: [...layout.hidden, ...visible.filter(isProjectItem)],
++    keepLines: ["bottom"],
++  };
++  cache.set(layout, outline);
++  return outline;
++}
