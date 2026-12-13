@@ -10,6 +10,7 @@ What is live, what is in progress and what is open. Finished work leaves this pa
   See [Current port](porting/current-port.md).
 
 ## In progress
+- `patches-tt/0002` shrunk to its server side (draft PR, branch `shrink-child-threads`); trial build on the MacBook Air for Tim's judgement, iOS layer not ported.
 
 ## Open
 - Topic folders in the sidebar (Tim, 2026-12-04: wait for upstream's sidebar

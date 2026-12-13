@@ -14,8 +14,7 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6158: MessagesTimeline scroll test "stays at the end when a shorter question..." flaked once under load.
 - 6106: upstream binds nothing to `chat.citeSelection` (#52017) and cites through its own toolbar keydown; `0015` only adds the `mod+l` default and the tooltip.
 - 6106: #53461/#53486: no `typescript`, no per-package typecheck; `typechecker()` and `lint_command()` follow the root `check` (`effect-tsgo vp lint`).
-- 6106: Organize items sit in a More submenu (#53370); `0002`/`ios/0004` append child-thread items to `organize`.
-- 6106: keep upstream's `outline` row classes in `SidebarThreadRow` when resolving `0002`.
+- 6106: Organize items sit in a More submenu (#53370); `ios/0004` appends child-thread items to `organize`.
 - 6106: own `vi.mock` tests join `legacy-mock-soup-allowlist.json` in their patch (#53486).
 - 6106: `0022` wraps `withPreviousProviderTurnUsage` (`providerTurnOutputSpeed.ts`).
 - 6106: adapter tests use `layerAdapterTest` instead of a hand-made `Layer.mergeAll`; `ProviderTurnControlService.test.ts` is gone (#53528).
@@ -24,13 +23,13 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5967: Subagents panel (#49751) is subagents only; `patches-tt/0002`, `0006` stay. Its mobile `ThreadAgentsSheet` omits `origin`: optional in `SubagentRow` (`patches-ios/0007`).
 - 5967: mobile ordered section passes `visible` to `sortActiveThreadsByOrderKey` (#51571; `ios/0004`).
 - 5967: Cite toolbar (`0015`) portals into `portalContainer` (pop-outs, #49694).
-- 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test (`patches-tt/0002`), not a later iOS one.
+- 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test, not a later one.
 - 5927: grouped rows (`outline`) come from `threadGroupRows`; `patches-ios/0004`'s `pushFamilies` passes them on.
 - 5927: settled group members stay adjacent (`adjacentGroupMembers` over `settledPage.visible`); Pinned takes `pinned` per head, since an unpinned group member sits there too.
 - 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
 - 5927: `AgentElapsed` formats with `useFormattingLocale` (no server snapshot); a `renderToStaticMarkup` test mocks `~/i18n/I18nProvider`.
 - 5927: `checks` needs about 14 GB free on devbox1; under memory pressure systemd-oomd kills it (exit 137) and the worktree stays at `HEAD~<ios count>`: check it out at the tip before rerunning.
-- 5825: the compact shell wire (#48467) needs a `THREAD_SHELL_WIRE_POLICY` entry and an `OrchestrationV2ThreadShellPatch` field for every shell field; `patches-tt/0002` adds its four as `keep`.
+- 5825: the compact shell wire (#48467) needs a `THREAD_SHELL_WIRE_POLICY` entry and an `OrchestrationV2ThreadShellPatch` field for every shell field; `patches-tt/0002` adds its two as `keep`.
 - 5825: the opening socket subscription also sends `compactShell`, `compactIds` and `acceptShellDeltas` (`SHELL_WIRE_FLAGS` in `shell-sync.test.ts`), beside `SUBSCRIBE_FLAGS`.
 - 5825: usage access (`needsUsageAccess`, #48546) wins in `applyUsageLimits` and `resolveUsageLimitsAfterProbe`; the shared usage-limits patch checks it before its merge.
 - 5825: Machine load reads `summarizeHostStorage` and per-disk `disks` (#49104) and pauses when hidden; `patches-tt/0011` keeps `cpuCoreUtilization` and its core rows beside them.
@@ -42,7 +41,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.
 - 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
-- 5799: web search reads live shells (`useQuietThreadShells(isSearchingThreads)`, #49475); `patches-tt/0002` keeps `resolveSidebarRowThreadKey` for `routeRowThreadKey` beside it.
 - 5799: iOS lists read `steadyRosterThreadShellsAtom` (`patches-ios/0004`) for search too; upstream's `steadyLiveNavigationThreadShellsAtom` stays exported but unused there.
 - 5799: row subagent badges count `thread.runningSubagentCount` (#48852, provider subagents); `patches-ios/0004` keeps `workerChips` beside it.
 - 5766: upstream deleted about 21k tests (#49319), whole files and single tests; a patch's edit to a deleted upstream test goes with it, a patch's own test stays.
@@ -52,7 +50,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5766: iOS thread search is `useThreadListSearchMatches({ threads, projects, ... })` (#47191); `ThreadNavigationSidebar` no longer imports `useThreadSearch`.
 - 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
 - 5748: its entry points are `filterVisibleThreadListThreads`, `partitionThreadList` and `deriveThreadListShelves`.
-- 5748: `patches-tt/0002` adds two options there: `subthreadKeys` (a thread shown as a subthread lists) and `openerKeyOf` (runs `placeChildThreadSections` before sorting).
 - 5748: web and iOS pass both, and the own copies in `Sidebar.logic.ts` and `threadListV2.ts` are gone.
 - 5748: `delegatedUnderParent` keys are `threadKey()` (`env\u0000thread`), family keys `env:thread`; `threadListV2UnderParentKeys` (`patches-ios/0004`) adds the unlisted threads to upstream's set.
 - 5748: the status helpers are `hasUnseenCompletion` and `resolveThreadListStatus` in `@t3tools/client-runtime/state/thread-status`; `Sidebar.logic.ts` no longer exports them.
@@ -60,14 +57,11 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5748: `formatBytes` is `@t3tools/shared/formatBytes`. The iOS theme and label patches edit the shared files.
 - 5748: a formatter fixup on a line several patches sit beside conflicts once in its own commit and once in each later patch; resolve both to the wrapped line.
 - `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
-- 5664: the route reveal's `findThread` scans the list only for the open row (`key === routeRowThreadKey`; an unsent draft names no thread, e9461c1012); `patches-tt/0002` keeps passing `subthreadKeys` beside it.
 - 5651: desktop updates poll hourly and on resume (#47132); `patches-tt/0005` keeps its services beside upstream's `powerMonitor`.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
 - 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
 - 5597: `managedProvider` gained a `published` gate and the Claude and Codex drivers `awaitEnrichmentOnRefresh`; the usage-limits patch keeps both beside `pollUsageLimits`.
-- 5597: the lineage group in `ThreadRelationshipsControl` is controlled (`onExpandedChange`); `patches-tt/0002` keeps its `GroupIcon` and reads the row's `childThread`.
-- 5479: upstream's Continue on another machine (#44775) hides moved copies after listing in `filterVisibleThreadListThreads` and adds its thread menu entry; `patches-tt/0002` keeps both.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
 - 5332: upstream's shared tooltip (#42671) replaced `Tooltip`/`TooltipProvider` with `SharedTooltipTrigger` (`label`) and `ThreadHoverCardTrigger`.
 - 5332: the sidebar's `delay={150}` providers are gone; re-indent conflicts apply with `git apply --ignore-whitespace --reject`, then `vp fmt` the patch's files.
@@ -89,10 +83,7 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - `initializeGTSPA` throws under Node; see `V2LifecycleRow.kind.test.tsx`.
 - 5009: patch strings are not in the GT catalogs (other locales show English); `i18n:check` is not in our checks.
 - 5258: `GhosttyTerminalSurface.create` subscribes to i18n and wraps the rest in `try` (#42872); `patches-tt/0007` keeps its `transparentBackground` guard around the canvas fill above `subscribeI18n`.
-- 5230: the thread menu is `readMenu()` returning `{ items, run }` (`useThreadActionMenu.ts`); `patches-tt/0002` adds the subthread hooks above it and its two menu fields.
-- 5230: settle and snooze go through `applySettle`/`applySnooze` and the offline triage queue (`threadCommands.ts`); `patches-tt/0002` keeps `withoutSettledBy` in `applySettle` and `lastSnoozeWakeAt` in unsnooze.
 - 5230: the iOS row guard is `canSwipe`, not `canOperateThread`; `patches-ios/0004` keeps its family guide there.
-- 5204: the server renamed `latestUserAuthoredMessageAt` to `latestResumingMessageAt` in `ProjectionSettlementCandidate`; `settlesWithOpener` (`patches-tt/0002`) omits the new name.
 - 5204: upstream's new parent-divider test expects "Subagent of"; `patches-tt/0006` lowercases it to "subagent of" and its test.
 - 5204: Background work's Open subagent is a `Button`, not an `InlineButton` (#38317); `patches-tt/0006` keeps the agent/subagent label inside it.
 - 5138: upstream wraps the subagent divider label in `relation?.label ?? (...)`; `patches-tt/0006` needs the extra `)`.
@@ -101,4 +92,3 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - So a check that something has not happened yet after such a command holds the clock during it (`hoverWithClockHeld` in `SidebarThreadRow.workers.browser.test.tsx`); the Macs' hovers take 50 to 160 ms, devbox1's less.
 - 5138: a browser test file that fails with `Failed to fetch dynamically imported module` right after a fresh install is a Vite flake; rerun `checks`.
 - 5098: the sidebar meta line shows the environment, not the branch (#40736); row fixtures pass `environmentLabel`.
-- 5098: `departingThreadKey`/`shelfRouteThreadKey` (#26661) also keep a departing child thread's family on the settled shelf (`useSidebarChildThreads` takes `shelfRouteThreadKey`).
