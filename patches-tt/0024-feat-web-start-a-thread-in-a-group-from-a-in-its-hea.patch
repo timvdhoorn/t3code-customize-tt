@@ -1,0 +1,323 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sun, 13 Dec 2026 19:25:28 +0100
+Subject: [PATCH 23/23] feat(web): start a thread in a group from a + in its
+ header
+
+The group header no longer counts the pull requests of its threads. In their place a + button starts a new thread in the group: with one destination it starts there, with several it opens a menu of the projects and machines that hold a member, and it is disabled when there is none. It sits beside the member count without moving it or the hover menu button.
+---
+ ...ebarThreadGroup.newThread.browser.test.tsx | 116 ++++++++++++++++++
+ .../sidebar/SidebarThreadGroup.newThread.tsx  |  80 ++++++++++++
+ .../components/sidebar/SidebarThreadGroup.tsx |  40 ++----
+ 3 files changed, 208 insertions(+), 28 deletions(-)
+ create mode 100644 apps/web/src/components/sidebar/SidebarThreadGroup.newThread.browser.test.tsx
+ create mode 100644 apps/web/src/components/sidebar/SidebarThreadGroup.newThread.tsx
+
+diff --git a/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.browser.test.tsx b/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.browser.test.tsx
+new file mode 100644
+index 0000000000..bbde88c5a2
+--- /dev/null
++++ b/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.browser.test.tsx
+@@ -0,0 +1,116 @@
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
++import type { ScopedProjectRef } from "@t3tools/contracts";
++import { describe, expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { render } from "../../../test/render";
++import type { ThreadGroupDestination } from "../Sidebar.logic";
++import { SidebarThreadGroup } from "./SidebarThreadGroup";
++
++const group = { id: "group-1", name: "Release" };
++
++function member(id: string, projectId: string) {
++  return {
++    id,
++    environmentId: "env-1",
++    projectId,
++    group,
++    snoozedUntil: null,
++    pullRequests: [],
++    linkedPullRequest: { number: 7, url: "https://example.com/pull/7", state: "open" },
++    branchPullRequest: null,
++  } as unknown as EnvironmentThreadShell;
++}
++
++function destination(projectId: string, projectLabel: string): ThreadGroupDestination {
++  return {
++    projectRef: { environmentId: "env-1", projectId } as unknown as ScopedProjectRef,
++    projectLabel,
++    environmentLabel: null,
++  };
++}
++
++async function renderGroup(destinations: readonly ThreadGroupDestination[]) {
++  const onNewThread = vi.fn();
++  const onToggle = vi.fn();
++  const members = [member("thread-1", "project-a"), member("thread-2", "project-b")];
++  const screen = await render(
++    <ul className="w-72">
++      <SidebarThreadGroup
++        outline={{
++          id: "group:active:group-1",
++          group: group as never,
++          members,
++          partial: false,
++          section: "active",
++          active: false,
++          collapsed: false,
++          sharedWakeAt: null,
++        }}
++        canEdit
++        canSettle
++        canPin
++        onPin={() => {}}
++        draggable={false}
++        contextDrag={false}
++        onToggle={onToggle}
++        onSettle={() => {}}
++        timestampFormat="locale"
++        snoozeNow="2026-01-01T12:00:00.000Z"
++        onSnooze={() => {}}
++        onWake={() => {}}
++        onEdit={() => {}}
++        newThreadDestinations={() => destinations}
++        onNewThread={onNewThread}
++      />
++    </ul>,
++  );
++  return Object.assign(screen, { onNewThread, onToggle });
++}
++
++describe("SidebarThreadGroup new thread button", () => {
++  it("shows a + button instead of the pull request count", async () => {
++    await using _screen = await renderGroup([destination("project-a", "Alpha")]);
++    await expect.element(page.getByRole("button", { name: "New thread in Release" })).toBeVisible();
++    expect(document.body.textContent).not.toContain("with a pull request");
++    expect(document.querySelectorAll("[data-sidebar-row] svg")).toHaveLength(1);
++    expect(document.querySelector("[data-sidebar-row]")!.textContent!.replace(/\s/g, "")).toBe(
++      "Release2",
++    );
++    const plus = document.querySelector("[data-sidebar-group-new-thread]")!.getBoundingClientRect();
++    const count = [...document.querySelectorAll("[data-sidebar-row] span")]
++      .find((span) => span.textContent === "2")!
++      .getBoundingClientRect();
++    expect(plus.right).toBeLessThanOrEqual(count.left);
++    expect(Math.abs(plus.top + plus.height / 2 - (count.top + count.height / 2))).toBeLessThan(1.5);
++  });
++
++  it("starts a thread directly with one destination, without toggling the group", async () => {
++    const destinations = [destination("project-a", "Alpha")];
++    await using screen = await renderGroup(destinations);
++    const { onNewThread, onToggle } = screen;
++    await userEvent.click(page.getByRole("button", { name: "New thread in Release" }));
++    expect(onNewThread).toHaveBeenCalledExactlyOnceWith(destinations[0]!.projectRef);
++    expect(onToggle).not.toHaveBeenCalled();
++    expect(document.querySelector('[role="menu"]')).toBeNull();
++  });
++
++  it("opens a menu of destinations with several", async () => {
++    const destinations = [destination("project-a", "Alpha"), destination("project-b", "Beta")];
++    await using screen = await renderGroup(destinations);
++    const { onNewThread, onToggle } = screen;
++    await userEvent.click(page.getByRole("button", { name: "New thread in Release" }));
++    expect(onNewThread).not.toHaveBeenCalled();
++    await userEvent.click(page.getByRole("menuitem", { name: "Beta" }));
++    expect(onNewThread).toHaveBeenCalledExactlyOnceWith(destinations[1]!.projectRef);
++    expect(onToggle).not.toHaveBeenCalled();
++  });
++
++  it("is disabled without a destination", async () => {
++    await using _screen = await renderGroup([]);
++    await expect
++      .element(page.getByRole("button", { name: "New thread in Release" }))
++      .toBeDisabled();
++  });
++});
+diff --git a/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.tsx b/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.tsx
+new file mode 100644
+index 0000000000..f188f62343
+--- /dev/null
++++ b/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.tsx
+@@ -0,0 +1,80 @@
++import type { ScopedProjectRef } from "@t3tools/contracts";
++import { T, useGT } from "gt-react";
++import { PlusIcon } from "lucide-react";
++import { useState } from "react";
++import type { ThreadGroupDestination } from "../Sidebar.logic";
++import { Button } from "../ui/button";
++import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuTrigger } from "../ui/menu";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++
++export const SIDEBAR_GROUP_NEW_THREAD_SPACER = "size-7 shrink-0 sm:size-6";
++
++export function SidebarGroupNewThreadButton(props: {
++  groupName: string;
++  countLabel: string;
++  newThreadDestinations: () => readonly ThreadGroupDestination[];
++  onNewThread: (projectRef: ScopedProjectRef) => void;
++}) {
++  const gt = useGT();
++  const [open, setOpen] = useState(false);
++  const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
++  const disabled = props.newThreadDestinations().length === 0;
++  return (
++    <span className="pointer-events-none absolute top-1 end-0 bottom-0 flex items-center gap-2 pe-2.5 any-pointer-coarse:pe-9">
++      <Menu
++        open={open}
++        onOpenChange={(next) => {
++          if (!next) {
++            setOpen(false);
++            return;
++          }
++          const current = props.newThreadDestinations();
++          if (current.length > 1) {
++            setDestinations(current);
++            setOpen(true);
++          } else if (current[0]) {
++            props.onNewThread(current[0].projectRef);
++          }
++        }}
++      >
++        <Tooltip>
++          <TooltipTrigger
++            render={
++              <MenuTrigger
++                disabled={disabled}
++                render={
++                  <Button
++                    data-sidebar-group-new-thread
++                    className="pointer-events-auto"
++                    size="icon-xs"
++                    variant="ghost-muted"
++                    aria-label={gt`New thread in ${{ name: props.groupName }}`}
++                  />
++                }
++              />
++            }
++          >
++            <PlusIcon />
++          </TooltipTrigger>
++          <TooltipPopup>
++            <T>New thread in group</T>
++          </TooltipPopup>
++        </Tooltip>
++        <MenuPopup align="end">
++          {destinations.map(({ projectRef, projectLabel, environmentLabel }) => (
++            <MenuItem
++              key={`${projectRef.environmentId}:${projectRef.projectId}`}
++              onClick={() => props.onNewThread(projectRef)}
++            >
++              {projectLabel}
++              {environmentLabel ? <MenuItemDetail>{environmentLabel}</MenuItemDetail> : null}
++            </MenuItem>
++          ))}
++        </MenuPopup>
++      </Menu>
++      <span aria-hidden className="invisible min-w-3 text-center text-xs font-normal tabular-nums">
++        {props.countLabel}
++      </span>
++    </span>
++  );
++}
+diff --git a/apps/web/src/components/sidebar/SidebarThreadGroup.tsx b/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
+index 2e6b6582fb..57a7de5c3e 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
+@@ -2,7 +2,6 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
+ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+ import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+ import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+-import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+ import type { TimestampFormat } from "@t3tools/contracts/settings";
+ import { useSortable } from "@dnd-kit/sortable";
+ import { CSS } from "@dnd-kit/utilities";
+@@ -17,7 +16,7 @@ import {
+ } from "../Sidebar.snooze";
+ import { requestCustomSnooze } from "../customSnoozeDialogStore";
+ import type { ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+-import { T, part, plural, useGT, useMessages } from "gt-react";
++import { T, useGT, useMessages } from "gt-react";
+ import {
+   AlarmClockOffIcon,
+   ClockIcon,
+@@ -45,7 +44,6 @@ import {
+   SIDEBAR_SORTABLE_DRAG_ENABLED,
+ } from "./SidebarThreadRow";
+ import { Button } from "../ui/button";
+-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+ import {
+   Menu,
+   MenuItem,
+@@ -57,6 +55,10 @@ import {
+   MenuSubPopup,
+   MenuItemDetail,
+ } from "../ui/menu";
++import {
++  SIDEBAR_GROUP_NEW_THREAD_SPACER,
++  SidebarGroupNewThreadButton,
++} from "./SidebarThreadGroup.newThread";
+ 
+ type Thread = EnvironmentThreadShell;
+ interface Outline {
+@@ -71,14 +73,6 @@ interface Outline {
+   readonly sharedWakeAt: string | null;
+ }
+ 
+-function hasVisiblePullRequest(thread: Thread) {
+-  return (
+-    resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
+-    thread.linkedPullRequest != null ||
+-    thread.branchPullRequest != null
+-  );
+-}
+-
+ /** The group of a heading's row id. Undefined for a thread row. */
+ export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
+ /** The section a heading's row id lists in. */
+@@ -223,8 +217,6 @@ export function SidebarThreadGroup(props: {
+     ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
+     : null;
+   const dot = collapsed ? resolveSidebarFolderDot(members) : null;
+-  const pullRequestCount = members.filter(hasVisiblePullRequest).length;
+-  const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
+   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
+     id,
+     disabled: props.draggable ? SIDEBAR_SORTABLE_DRAG_ENABLED : SIDEBAR_SORTABLE_DRAG_DISABLED,
+@@ -319,21 +311,7 @@ export function SidebarThreadGroup(props: {
+             {sharedWake}
+           </span>
+         ) : null}
+-        {pullRequestCount > 0 ? (
+-          <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
+-            <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
+-            <span aria-hidden>{pullRequestLabel}</span>
+-            <span className="sr-only">
+-              {gt`${plural(
+-                { count: pullRequestCount },
+-                {
+-                  one: part`${{ shown: pullRequestLabel }} thread with a pull request`,
+-                  other: part`${{ shown: pullRequestLabel }} threads with a pull request`,
+-                },
+-              )}`}
+-            </span>
+-          </span>
+-        ) : null}
++        <span aria-hidden className={SIDEBAR_GROUP_NEW_THREAD_SPACER} />
+         <span
+           className={cn(
+             "min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+@@ -344,6 +322,12 @@ export function SidebarThreadGroup(props: {
+           {props.outline.partial ? "+" : null}
+         </span>
+       </button>
++      <SidebarGroupNewThreadButton
++        groupName={group.name}
++        countLabel={`${members.length}${props.outline.partial ? "+" : ""}`}
++        newThreadDestinations={props.newThreadDestinations}
++        onNewThread={props.onNewThread}
++      />
+       <Menu
+         open={menuOpen}
+         onOpenChange={(open) => {

@@ -1,14 +1,14 @@
 # Macs
 
 > Source: `ssh macbook-air|macbook-pro … ./t3code-customize status`; `~/.cache/t3code-customize/logs/autoupdate.log` on the Mac
-> Updated: 2026-11-27
+> Updated: 2026-12-13
 
 The MacBook Pro (`mbp`, `"ios": true`) and MacBook Air (`mba`) run T3 Code Nightly with the patches: from nightly 5332 (inspector fuse off)
 as an own signed app, before that through a launcher overlay. Route details: "Own signed macOS app" and "macOS launcher" in [fork-changes](../../docs/fork-changes.md).
 
 ## Layout
 - App: `/Applications/T3 Code (Nightly).app`. On the signed route: our build, signed with the login keychain's
-  "Developer ID Application" identity (MacBook Pro has it, the Air not), marker `T3CodeCustomize` in its `Info.plist`; on the launcher route: T3's own, untouched.
+  "Developer ID Application" identity (both Macs have it), marker `T3CodeCustomize` in its `Info.plist`; on the launcher route: T3's own, untouched.
 - Signing from SSH fails (`errSecInternalComponent`); builds that sign run in the LaunchAgent (GUI session).
 - Rollback to T3's app: `~/.local/share/t3code-customize/rollback/<version>.zip` (`ditto -x -k <zip> /Applications` after removing the app).
 - A swap interrupted between its renames leaves `/Applications/.T3 Code (Nightly).app.old`; the next locked run puts it back (`recover_mac_apps`).
