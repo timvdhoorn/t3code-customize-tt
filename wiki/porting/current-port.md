@@ -1,22 +1,29 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-12
+> Updated: 2026-12-13
 
 Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.16-nightly.20261212.6106 (`64fe9a63cd`).
+- Shared patches: `patches-port/` targets nightly 0.1.17-nightly.20261213.6158 (`96c6ba2089`).
 - `patches/` is upstream's; untouched.
-- Own patches: `patches-tt/` (23) and `patches-ios/` (12); a port applies 2 shared + 23 + 12 = 37 commits.
+- Own patches: `patches-tt/` (22) and `patches-ios/` (12); a port applies 2 shared + 22 + 12 = 36 commits.
 - `patches-tt/0019`: Activity heatmap; `0020`/`0021`: clone into a full folder, copyable paths; `0022`/ios `0012`: Pi tok/s; `0023`: non-repo folders group by home path.
 - `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
-- `covered-nightly.txt`: 0.1.16-nightly.20261212.6106.
+- `covered-nightly.txt`: 0.1.17-nightly.20261213.6158.
 - Left out (`skip-shared.json`): desktop stats line, throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` leaves nothing out. `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
 
 ## Gotchas
+- 6158: mock harnesses pruned (#53673); `0002` launch tests use `withGitRepo` + `makeLaunchFixture`, its settlement harness sits in an own allowlisted file.
+- 6158: `ThreadSettlementServiceV2` is no longer exported; the own harness yields `ThreadSettlementService.make` directly.
+- 6158: inline subagent rows (#54172) dropped the "N subagents" card on web and mobile; `0006`/`ios/0007` label each row instead.
+- 6158: `ClientSettingsPatch` is `Partial<ClientSettings>` upstream; `0007`/`0011` drop their own Struct block.
+- 6158: upstream's `quietRows` (41a9da3cef) covers the old quiet-list patch; dropped, own patches after it keep their numbers (gap at `patches-tt/0013`).
+- 6158: mobile thread groups (#54214): `ios/0004` keeps upstream's `push` + `layoutThreadGroupSection` and nests families inside it; `ios/0011` routes Pinned through `push`.
+- 6158: MessagesTimeline scroll test "stays at the end when a shorter question..." flaked once under load.
 - 6106: upstream binds nothing to `chat.citeSelection` (#52017) and cites through its own toolbar keydown; `0015` only adds the `mod+l` default and the tooltip.
 - 6106: #53461/#53486: no `typescript`, no per-package typecheck; `typechecker()` and `lint_command()` follow the root `check` (`effect-tsgo vp lint`).
 - 6106: Organize items sit in a More submenu (#53370); `0002`/`ios/0004` append child-thread items to `organize`.
@@ -29,7 +36,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - 5967: Subagents panel (#49751) is subagents only; `patches-tt/0002`, `0006` stay. Its mobile `ThreadAgentsSheet` omits `origin`: optional in `SubagentRow` (`patches-ios/0007`).
 - 5967: mobile ordered section passes `visible` to `sortActiveThreadsByOrderKey` (#51571; `ios/0004`).
 - 5967: Cite toolbar (`0015`) portals into `portalContainer` (pop-outs, #49694).
-- 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test (`patches-tt/0002`, `0013`), not a later iOS one.
+- 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test (`patches-tt/0002`), not a later iOS one.
 - 5927: grouped rows (`outline`) come from `threadGroupRows`; `patches-ios/0004`'s `pushFamilies` passes them on.
 - 5927: settled group members stay adjacent (`adjacentGroupMembers` over `settledPage.visible`); Pinned takes `pinned` per head, since an unpinned group member sits there too.
 - 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
@@ -47,7 +54,6 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.
 - 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
-- 5799: quiet shells hold through recorded opens (#49475, `sameQuietThreadShell`, was `sameApartFromStreaming`); `patches-tt/0013`'s `quietShell` uses it and passes `remoteWorkAtom` like upstream's per-thread atom.
 - 5799: web search reads live shells (`useQuietThreadShells(isSearchingThreads)`, #49475); `patches-tt/0002` keeps `resolveSidebarRowThreadKey` for `routeRowThreadKey` beside it.
 - 5799: iOS lists read `steadyRosterThreadShellsAtom` (`patches-ios/0004`) for search too; upstream's `steadyLiveNavigationThreadShellsAtom` stays exported but unused there.
 - 5799: row subagent badges count `thread.runningSubagentCount` (#48852, provider subagents); `patches-ios/0004` keeps `workerChips` beside it.
@@ -67,17 +73,12 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - 5748: a formatter fixup on a line several patches sit beside conflicts once in its own commit and once in each later patch; resolve both to the wrapped line.
 - `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
 - 5664: the route reveal's `findThread` scans the list only for the open row (`key === routeRowThreadKey`; an unsent draft names no thread, e9461c1012); `patches-tt/0002` keeps passing `subthreadKeys` beside it.
-- 5651: `ChildProcessSpawner.makeHandle` needs `exitStatus` (upstream); `patches-tt/0011`'s sysctl fake in `HostResources.test.ts` sets it.
 - 5651: desktop updates poll hourly and on resume (#47132); `patches-tt/0005` keeps its services beside upstream's `powerMonitor`.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
 - 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
 - 5597: `managedProvider` gained a `published` gate and the Claude and Codex drivers `awaitEnrichmentOnRefresh`; the usage-limits patch keeps both beside `pollUsageLimits`.
 - 5597: the lineage group in `ThreadRelationshipsControl` is controlled (`onExpandedChange`); `patches-tt/0002` keeps its `GroupIcon` and reads the row's `childThread`.
-- 5564: upstream removed `packages/provider-grok` (Grok Build SDK, #46363); its account read is `grokUsageResponseToLimits` in `cliproxyApi.ts`.
-- 5564: the usage-limits patch sets `source: "account"` there; `checks` skips the typecheck of the removed package that `checks.json` still names.
-- 5564: `readServerCpu(cgroup)` (#46267) replaces the inline cgroup and CPU reads in `HostResources.sample`; `patches-tt/0011` reads `perCpu` from it and keeps only its sibling and `darwinNoSmt` reads there.
-- 5564: the opening-session socket subscription (#46295) sends only true flags; `shell-sync.test.ts` compares it with `SUBSCRIBE_FLAGS` (no `omitIdleSubagents`), the HTTP loads with `FAMILY_FLAGS`.
 - 5479: upstream's Continue on another machine (#44775) hides moved copies after listing in `filterVisibleThreadListThreads` and adds its thread menu entry; `patches-tt/0002` keeps both.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
 - 5332: upstream's shared tooltip (#42671) replaced `Tooltip`/`TooltipProvider` with `SharedTooltipTrigger` (`label`) and `ThreadHoverCardTrigger`.
