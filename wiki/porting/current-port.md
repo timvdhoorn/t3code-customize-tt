@@ -8,7 +8,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 ## Coverage
 - Shared patches: `patches-port/` targets nightly 0.1.17-nightly.20261213.6158 (`96c6ba2089`).
 - `patches/` is upstream's; untouched.
-- Own patches: `patches-tt/` (23) and `patches-ios/` (12); a port applies 2 shared + 23 + 12 = 37 commits.
+- Own patches: `patches-tt/` (22) and `patches-ios/` (12); a port applies 2 shared + 22 + 12 = 36 commits.
 - `patches-tt/0019`: Activity heatmap; `0020`/`0021`: clone into a full folder, copyable paths; `0022`/ios `0012`: Pi tok/s; `0023`: non-repo folders group by home path.
 - `patches-tt/0017` ports upstream #47233 (`ported-prs.json`).
 - `covered-nightly.txt`: 0.1.17-nightly.20261213.6158.
@@ -21,7 +21,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - 6158: `ThreadSettlementServiceV2` is no longer exported; the own harness yields `ThreadSettlementService.make` directly.
 - 6158: inline subagent rows (#54172) dropped the "N subagents" card on web and mobile; `0006`/`ios/0007` label each row instead.
 - 6158: `ClientSettingsPatch` is `Partial<ClientSettings>` upstream; `0007`/`0011` drop their own Struct block.
-- 6158: upstream's `quietRows` (41a9da3cef) covers `0013`'s code; only its test remains.
+- 6158: upstream's `quietRows` (41a9da3cef) covers the old quiet-list patch; dropped, own patches after it keep their numbers (gap at `patches-tt/0013`).
 - 6158: mobile thread groups (#54214): `ios/0004` keeps upstream's `push` + `layoutThreadGroupSection` and nests families inside it; `ios/0011` routes Pinned through `push`.
 - 6158: MessagesTimeline scroll test "stays at the end when a shorter question..." flaked once under load.
 - 6106: upstream binds nothing to `chat.citeSelection` (#52017) and cites through its own toolbar keydown; `0015` only adds the `mod+l` default and the tooltip.
@@ -36,7 +36,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - 5967: Subagents panel (#49751) is subagents only; `patches-tt/0002`, `0006` stay. Its mobile `ThreadAgentsSheet` omits `origin`: optional in `SubagentRow` (`patches-ios/0007`).
 - 5967: mobile ordered section passes `visible` to `sortActiveThreadsByOrderKey` (#51571; `ios/0004`).
 - 5967: Cite toolbar (`0015`) portals into `portalContainer` (pop-outs, #49694).
-- 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test (`patches-tt/0002`, `0013`), not a later iOS one.
+- 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test (`patches-tt/0002`), not a later iOS one.
 - 5927: grouped rows (`outline`) come from `threadGroupRows`; `patches-ios/0004`'s `pushFamilies` passes them on.
 - 5927: settled group members stay adjacent (`adjacentGroupMembers` over `settledPage.visible`); Pinned takes `pinned` per head, since an unpinned group member sits there too.
 - 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
@@ -54,7 +54,6 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.
 - 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
-- 5799: quiet shells hold through recorded opens (#49475, `sameQuietThreadShell`, was `sameApartFromStreaming`); `patches-tt/0013`'s `quietShell` uses it and passes `remoteWorkAtom` like upstream's per-thread atom.
 - 5799: web search reads live shells (`useQuietThreadShells(isSearchingThreads)`, #49475); `patches-tt/0002` keeps `resolveSidebarRowThreadKey` for `routeRowThreadKey` beside it.
 - 5799: iOS lists read `steadyRosterThreadShellsAtom` (`patches-ios/0004`) for search too; upstream's `steadyLiveNavigationThreadShellsAtom` stays exported but unused there.
 - 5799: row subagent badges count `thread.runningSubagentCount` (#48852, provider subagents); `patches-ios/0004` keeps `workerChips` beside it.
