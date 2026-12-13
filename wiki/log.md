@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-13 change | iOS grouped thread rows follow the Thread rows layout (`patches-ios/0014`, mirrors upstream #51379) | porting/current-port.md | patches-ios/, checks-ios.json, docs/fork-changes.md
 - 2026-12-13 change | Patches ported to nightly 0.1.17-nightly.20261213.6171; #47233 open at ported head, #38525/#36693 closed | porting/current-port.md | patches-port/, patches-tt/, covered-nightly.txt
 - 2026-12-13 change | Thread group header: `+` starts a thread in the group, pull request count removed | porting/current-port.md | patches-tt/0024, checks-tt.json, docs/fork-changes.md
 - 2026-12-13 remove | iOS child nesting (`patches-ios/0004`) dropped with the shrunk 0002; 0009/0011 rebased | porting/current-port.md | patches-ios/, checks-ios.json, docs/fork-changes.md
