@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-13 remove | iOS child nesting (`patches-ios/0004`) dropped with the shrunk 0002; 0009/0011 rebased | porting/current-port.md | patches-ios/, checks-ios.json, docs/fork-changes.md
 - 2026-12-13 verify | MacBook Air has a Developer ID Application identity and builds the signed app | machines/macs.md | security find-identity
 - 2026-12-13 change | `patches-tt/0002` shrunk to delivered-worker settlement; web child-thread UI dropped for upstream's subagents item | porting/current-port.md | patches-tt/, checks-tt.json, docs/fork-changes.md
 - 2026-12-13 dream | status.md live nightly 6158; add machines/devbox3.md; Gotchas split into porting/port-gotchas.md; all page values verified, no disputes | index.md | lint

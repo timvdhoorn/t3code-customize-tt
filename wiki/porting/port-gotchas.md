@@ -10,21 +10,18 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6158: inline subagent rows (#54172) dropped the "N subagents" card on web and mobile; `0006`/`ios/0007` label each row instead.
 - 6158: `ClientSettingsPatch` is `Partial<ClientSettings>` upstream; `0007`/`0011` drop their own Struct block.
 - 6158: upstream's `quietRows` (41a9da3cef) covers the old quiet-list patch; dropped, own patches after it keep their numbers (gap at `patches-tt/0013`).
-- 6158: mobile thread groups (#54214): `ios/0004` keeps upstream's `push` + `layoutThreadGroupSection` and nests families inside it; `ios/0011` routes Pinned through `push`.
+- 6158: mobile thread groups (#54214): `ios/0011` routes Pinned and its folder rows through upstream's `push`.
 - 6158: MessagesTimeline scroll test "stays at the end when a shorter question..." flaked once under load.
 - 6106: upstream binds nothing to `chat.citeSelection` (#52017) and cites through its own toolbar keydown; `0015` only adds the `mod+l` default and the tooltip.
 - 6106: #53461/#53486: no `typescript`, no per-package typecheck; `typechecker()` and `lint_command()` follow the root `check` (`effect-tsgo vp lint`).
-- 6106: Organize items sit in a More submenu (#53370); `ios/0004` appends child-thread items to `organize`.
 - 6106: own `vi.mock` tests join `legacy-mock-soup-allowlist.json` in their patch (#53486).
 - 6106: `0022` wraps `withPreviousProviderTurnUsage` (`providerTurnOutputSpeed.ts`).
 - 6106: adapter tests use `layerAdapterTest` instead of a hand-made `Layer.mergeAll`; `ProviderTurnControlService.test.ts` is gone (#53528).
 - 6004: upstream Working fade (#51706) adds `section` to `RowPosition` in `Sidebar.motion.ts`; `0017` measures it per folder row.
 - 5980: `V2LifecycleRow.kind.test.tsx` (`0006`) mocks `ChatMarkdown`; mobile: `subagentCardPreview`.
 - 5967: Subagents panel (#49751) is subagents only; `patches-tt/0002`, `0006` stay. Its mobile `ThreadAgentsSheet` omits `origin`: optional in `SubagentRow` (`patches-ios/0007`).
-- 5967: mobile ordered section passes `visible` to `sortActiveThreadsByOrderKey` (#51571; `ios/0004`).
 - 5967: Cite toolbar (`0015`) portals into `portalContainer` (pop-outs, #49694).
 - 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test, not a later one.
-- 5927: grouped rows (`outline`) come from `threadGroupRows`; `patches-ios/0004`'s `pushFamilies` passes them on.
 - 5927: settled group members stay adjacent (`adjacentGroupMembers` over `settledPage.visible`); Pinned takes `pinned` per head, since an unpinned group member sits there too.
 - 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
 - 5927: `AgentElapsed` formats with `useFormattingLocale` (no server snapshot); a `renderToStaticMarkup` test mocks `~/i18n/I18nProvider`.
@@ -35,14 +32,12 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5825: Machine load reads `summarizeHostStorage` and per-disk `disks` (#49104) and pauses when hidden; `patches-tt/0011` keeps `cpuCoreUtilization` and its core rows beside them.
 - 5825: the sidebar list motion counts `draftIds`; `patches-tt/0017` keeps `draggedProjectFolderId === null` there.
 - 5812: upstream's mobile folders (#49717) use `projectFolders` (`groups`, `buildProjectFolderSections`, `v2-project-folder` rows).
-- 5812: `patches-ios/0004` builds folder ranges over family rows; `patches-ios/0011` wraps `buildProjectFolderSections` (`threadListV2.folderPins.ts`) and puts the pinned rows in front of each folder.
+- 5812: `patches-ios/0011` wraps `buildProjectFolderSections` (`threadListV2.folderPins.ts`) and puts the pinned rows in front of each folder.
 - 5812: the iOS stack must typecheck without a skipped own patch: `checks` stops on it, so fix leftovers in the patch that adds them (0004 kept `savedConnectionsById` and a double import until 2026-12-06).
 - 5812: `formatContextWindowTokens(value, locale?)` takes the formatting locale (#49654); `patches-ios/0003` carries it into client-runtime.
 - 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.
 - 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
-- 5799: iOS lists read `steadyRosterThreadShellsAtom` (`patches-ios/0004`) for search too; upstream's `steadyLiveNavigationThreadShellsAtom` stays exported but unused there.
-- 5799: row subagent badges count `thread.runningSubagentCount` (#48852, provider subagents); `patches-ios/0004` keeps `workerChips` beside it.
 - 5766: upstream deleted about 21k tests (#49319), whole files and single tests; a patch's edit to a deleted upstream test goes with it, a patch's own test stays.
 - 5766: an own test from a deleted file or test moves to a patch-owned file: `ProviderModelPicker.singleColumn.browser.test.tsx` (`patches-tt/0016`).
 - 5766: `formatContextWindowTokens` rounds with `Math.round` (#49207); `patches-ios/0003` moved it to `packages/client-runtime/src/state/contextWindow.ts` and carries that change there.
@@ -51,7 +46,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
 - 5748: its entry points are `filterVisibleThreadListThreads`, `partitionThreadList` and `deriveThreadListShelves`.
 - 5748: web and iOS pass both, and the own copies in `Sidebar.logic.ts` and `threadListV2.ts` are gone.
-- 5748: `delegatedUnderParent` keys are `threadKey()` (`env\u0000thread`), family keys `env:thread`; `threadListV2UnderParentKeys` (`patches-ios/0004`) adds the unlisted threads to upstream's set.
 - 5748: the status helpers are `hasUnseenCompletion` and `resolveThreadListStatus` in `@t3tools/client-runtime/state/thread-status`; `Sidebar.logic.ts` no longer exports them.
 - 5748: `apps/mobile/src/lib/mobileTheme.ts` re-exports `packages/shared/src/mobileTheme.ts`; `threadActivity.ts` became `packages/client-runtime/src/work-log/threadFeed.ts`.
 - 5748: `formatBytes` is `@t3tools/shared/formatBytes`. The iOS theme and label patches edit the shared files.
@@ -68,7 +62,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5332: tests that mock `ui/tooltip` also need a `ui/shared-tooltip` mock (`ThreadRelationshipsControl.kind.browser.test.tsx`).
 - 5332: upstream made mobile fonts configurable (#43840); `patches-ios/0002` adds `jetbrains-sans`/`jetbrains-mono` as the iOS defaults.
 - 5332: mobile theme tests mock `react-native`, since `mobileThemeRuntime` imports `fontFamilies`.
-- 5332: the settled "Show more" label clamps to the page size upstream (`threadListV2ShowMoreAccessibilityLabel`); `patches-ios/0004` uses its own `threadListV2ShowMoreFamiliesAccessibilityLabel` for whole families.
 - `git-guard` blocks `git add -A`/`git add .`, also in a port worktree; stage resolved files by name.
 - A blocked command runs nothing at all: check for conflict markers (`rg -n '^(<<<<<<<|>>>>>>>) '`) before `continue`.
 - `git checkout --merge <file>` re-creates a conflict; a misaligned conflict in a test file is easiest to resolve from the nightly's file plus the patch's added hunks, then compare the `+`/`-` lines with the patch.
@@ -83,7 +76,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - `initializeGTSPA` throws under Node; see `V2LifecycleRow.kind.test.tsx`.
 - 5009: patch strings are not in the GT catalogs (other locales show English); `i18n:check` is not in our checks.
 - 5258: `GhosttyTerminalSurface.create` subscribes to i18n and wraps the rest in `try` (#42872); `patches-tt/0007` keeps its `transparentBackground` guard around the canvas fill above `subscribeI18n`.
-- 5230: the iOS row guard is `canSwipe`, not `canOperateThread`; `patches-ios/0004` keeps its family guide there.
 - 5204: upstream's new parent-divider test expects "Subagent of"; `patches-tt/0006` lowercases it to "subagent of" and its test.
 - 5204: Background work's Open subagent is a `Button`, not an `InlineButton` (#38317); `patches-tt/0006` keeps the agent/subagent label inside it.
 - 5138: upstream wraps the subagent divider label in `relation?.label ?? (...)`; `patches-tt/0006` needs the extra `)`.
