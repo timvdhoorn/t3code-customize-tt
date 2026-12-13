@@ -5,6 +5,7 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6171: upstream appends Labs strings at the end of `en.json`; `0019`'s keys conflict there: keep upstream's block and append the patch's after it.
 - 6158: mock harnesses pruned (#53673); `0002` launch tests use `withGitRepo` + `makeLaunchFixture`, its settlement harness sits in an own allowlisted file.
 - 6158: `ThreadSettlementServiceV2` is no longer exported; the own harness yields `ThreadSettlementService.make` directly.
 - 6158: inline subagent rows (#54172) dropped the "N subagents" card on web and mobile; `0006`/`ios/0007` label each row instead.
