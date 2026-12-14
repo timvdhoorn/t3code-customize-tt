@@ -6,25 +6,110 @@ Subject: [PATCH 10/13] feat(mobile): keep pinned threads inside their project
 
 With project folders on (upstream's boringSidebarEnabled), a pinned thread is listed at the top of its own project folder in pin order instead of above the folders. Pinned threads stay outside the six-thread folder preview, stay listed when the folder is collapsed, and keep a folder with only pinned threads visible. A pinned thread whose project has no folder stays above the folders. Move up/down is off for pinned rows inside a folder.
 ---
+ .../mobile/src/features/threads/threadList.ts |  35 +++--
  .../threads/threadListV2.folderPins.test.ts   | 132 ++++++++++++++++++
  .../threads/threadListV2.folderPins.ts        |  68 +++++++++
- .../src/features/threads/threadListV2.ts      |  35 +++--
  3 files changed, 226 insertions(+), 9 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/threadListV2.folderPins.test.ts
  create mode 100644 apps/mobile/src/features/threads/threadListV2.folderPins.ts
 
+diff --git a/apps/mobile/src/features/threads/threadList.ts b/apps/mobile/src/features/threads/threadList.ts
+index 055cce5237..3005f27a95 100644
+--- a/apps/mobile/src/features/threads/threadList.ts
++++ b/apps/mobile/src/features/threads/threadList.ts
+@@ -24,7 +24,6 @@ import {
+ import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+ import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
+ import {
+-  buildProjectFolderSections,
+   createMemoizedSettledThreadSorter,
+   deriveThreadListShelves,
+   filterVisibleThreadListThreads,
+@@ -65,6 +64,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+ 
+ import type { ThreadListProvider } from "../../state/thread-list-environments";
++import { buildProjectFolderSectionsWithPins } from "./threadListV2.folderPins";
+ import type { ThreadMoveAvailability } from "./threadOrder";
+ 
+ import { relativeTime } from "../../lib/time";
+@@ -579,7 +579,8 @@ export function buildThreadListRowItems(input: {
+     const reorderSupported =
+       !item.snoozed &&
+       (item.pinned
+-        ? input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
++        ? item.variant !== "folder" &&
++          input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
+         : input.workingShelfEnabled !== true &&
+           input.activeReorderEnvironmentIds?.has(item.thread.environmentId) === true);
+     return {
+@@ -864,23 +865,39 @@ export function buildThreadListItems(input: {
+       });
+     }
+   };
+-  push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
+   const builtFolders =
+     projectFolders === null
+       ? null
+-      : buildProjectFolderSections({
++      : buildProjectFolderSectionsWithPins({
+           projectFolders,
++          pinnedThreads: orderedPinned,
+           activeThreads: orderedActive,
+-          startIndex: items.length,
+           selectedThreadKey,
+         });
+-  if (builtFolders) {
+-    push("active", builtFolders.visibleThreads, {
++  push("pinned", builtFolders?.pinnedElsewhere ?? orderedPinned, {
++    variant: "card",
++    snoozed: false,
++    pinned: true,
++  });
++  const folderStart = items.length;
++  const folderRanges = (builtFolders?.folders ?? []).map((folder) => {
++    const folderThreads = builtFolders!.visibleThreads.slice(
++      folder.startIndex,
++      folder.startIndex + folder.rowCount,
++    );
++    push("active", folderThreads.slice(0, folder.pinnedCount), {
++      variant: "folder",
++      snoozed: false,
++      pinned: true,
++    });
++    push("active", folderThreads.slice(folder.pinnedCount), {
+       variant: "folder",
+       snoozed: false,
+       pinned: false,
+     });
+-  } else {
++    return { ...folder, startIndex: folderStart + folder.startIndex };
++  });
++  if (builtFolders === null) {
+     push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
+   }
+   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
+@@ -910,7 +927,7 @@ export function buildThreadListItems(input: {
+   }
+   return {
+     items,
+-    projectFolders: builtFolders?.folders ?? null,
++    projectFolders: builtFolders === null ? null : folderRanges,
+     hiddenSettledCount: shelves.hiddenSettledCount,
+     listedSettledThreads: shelves.listedSettledThreads,
+     workingCount: shelves.workingCount,
 diff --git a/apps/mobile/src/features/threads/threadListV2.folderPins.test.ts b/apps/mobile/src/features/threads/threadListV2.folderPins.test.ts
 new file mode 100644
-index 0000000000..ee9c35e2de
+index 0000000000..2db4c56ac4
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/threadListV2.folderPins.test.ts
 @@ -0,0 +1,132 @@
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-+import type { ThreadListV2ProjectFolders } from "@t3tools/client-runtime/state/thread-list";
++import type { ThreadListProjectFolders } from "@t3tools/client-runtime/state/thread-list";
 +import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +import { makeThreadShellFixture } from "../../test-fixtures";
-+import { buildThreadListV2Items, buildThreadListV2ListItems } from "./threadListV2";
++import { buildThreadListItems, buildThreadListRowItems } from "./threadList";
 +
 +const environmentId = EnvironmentId.make("environment-1");
 +const NOW = "2026-06-02T00:00:00.000Z";
@@ -50,7 +135,7 @@ index 0000000000..ee9c35e2de
 +  });
 +}
 +
-+function folders(collapsed: readonly ProjectId[] = []): ThreadListV2ProjectFolders {
++function folders(collapsed: readonly ProjectId[] = []): ThreadListProjectFolders {
 +  return {
 +    groups: [alpha, beta].map((projectId) => ({
 +      key: `folder:${projectId}`,
@@ -63,9 +148,9 @@ index 0000000000..ee9c35e2de
 +
 +function rows(
 +  threads: EnvironmentThreadShell[],
-+  projectFolders: ThreadListV2ProjectFolders | null = folders(),
++  projectFolders: ThreadListProjectFolders | null = folders(),
 +) {
-+  const layout = buildThreadListV2Items({
++  const layout = buildThreadListItems({
 +    threads,
 +    environmentId: null,
 +    searchQuery: "",
@@ -73,15 +158,15 @@ index 0000000000..ee9c35e2de
 +    projectFolders,
 +    selectedThreadKey: null,
 +  });
-+  return buildThreadListV2ListItems({
++  return buildThreadListRowItems({
 +    items: layout.items,
 +    pendingTasks: [],
 +    projectFolders: layout.projectFolders,
 +    pinReorderEnvironmentIds: new Set([environmentId]),
 +  }).map((row) => {
-+    if (row.type === "v2-project-folder") return `[${row.folderKey} hidden ${row.hiddenCount}]`;
-+    if (row.type === "v2-project-folder-more") return `[more ${row.hiddenCount}]`;
-+    if (row.type === "v2-thread") {
++    if (row.type === "list-project-folder") return `[${row.folderKey} hidden ${row.hiddenCount}]`;
++    if (row.type === "list-project-folder-more") return `[more ${row.hiddenCount}]`;
++    if (row.type === "list-thread") {
 +      const pin = row.item.pinned ? "📌" : "";
 +      return `${pin}${row.item.thread.id}:${row.item.variant}${row.reorderSupported ? ":move" : ""}`;
 +    }
@@ -153,28 +238,28 @@ index 0000000000..ee9c35e2de
 +});
 diff --git a/apps/mobile/src/features/threads/threadListV2.folderPins.ts b/apps/mobile/src/features/threads/threadListV2.folderPins.ts
 new file mode 100644
-index 0000000000..3f72a817b2
+index 0000000000..1f298f6eaa
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/threadListV2.folderPins.ts
 @@ -0,0 +1,68 @@
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 +import {
 +  buildProjectFolderSections,
-+  type ThreadListV2ProjectFolder,
-+  type ThreadListV2ProjectFolders,
++  type ThreadListProjectFolder,
++  type ThreadListProjectFolders,
 +} from "@t3tools/client-runtime/state/thread-list";
 +
-+export interface ThreadListV2PinnedProjectFolder extends ThreadListV2ProjectFolder {
++export interface ThreadListPinnedProjectFolder extends ThreadListProjectFolder {
 +  readonly pinnedCount: number;
 +}
 +
 +export function buildProjectFolderSectionsWithPins(input: {
-+  readonly projectFolders: ThreadListV2ProjectFolders;
++  readonly projectFolders: ThreadListProjectFolders;
 +  readonly pinnedThreads: ReadonlyArray<EnvironmentThreadShell>;
 +  readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
 +  readonly selectedThreadKey: string | null;
 +}): {
-+  readonly folders: ThreadListV2PinnedProjectFolder[];
++  readonly folders: ThreadListPinnedProjectFolder[];
 +  readonly visibleThreads: EnvironmentThreadShell[];
 +  readonly pinnedElsewhere: EnvironmentThreadShell[];
 +} {
@@ -225,88 +310,3 @@ index 0000000000..3f72a817b2
 +  });
 +  return { folders, visibleThreads, pinnedElsewhere };
 +}
-diff --git a/apps/mobile/src/features/threads/threadListV2.ts b/apps/mobile/src/features/threads/threadListV2.ts
-index d46a0e4a36..a12736983d 100644
---- a/apps/mobile/src/features/threads/threadListV2.ts
-+++ b/apps/mobile/src/features/threads/threadListV2.ts
-@@ -24,7 +24,6 @@ import {
- import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
- import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
- import {
--  buildProjectFolderSections,
-   createMemoizedSettledThreadSorter,
-   deriveThreadListShelves,
-   filterVisibleThreadListThreads,
-@@ -65,6 +64,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
- import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
- 
- import type { ThreadListProvider } from "../../state/thread-list-environments";
-+import { buildProjectFolderSectionsWithPins } from "./threadListV2.folderPins";
- import type { ThreadMoveAvailability } from "./threadOrder";
- 
- import { relativeTime } from "../../lib/time";
-@@ -584,7 +584,8 @@ export function buildThreadListV2ListItems(input: {
-     const reorderSupported =
-       !item.snoozed &&
-       (item.pinned
--        ? input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
-+        ? item.variant !== "folder" &&
-+          input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
-         : input.workingShelfEnabled !== true &&
-           input.activeReorderEnvironmentIds?.has(item.thread.environmentId) === true);
-     return {
-@@ -869,23 +870,39 @@ export function buildThreadListV2Items(input: {
-       });
-     }
-   };
--  push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
-   const builtFolders =
-     projectFolders === null
-       ? null
--      : buildProjectFolderSections({
-+      : buildProjectFolderSectionsWithPins({
-           projectFolders,
-+          pinnedThreads: orderedPinned,
-           activeThreads: orderedActive,
--          startIndex: items.length,
-           selectedThreadKey,
-         });
--  if (builtFolders) {
--    push("active", builtFolders.visibleThreads, {
-+  push("pinned", builtFolders?.pinnedElsewhere ?? orderedPinned, {
-+    variant: "card",
-+    snoozed: false,
-+    pinned: true,
-+  });
-+  const folderStart = items.length;
-+  const folderRanges = (builtFolders?.folders ?? []).map((folder) => {
-+    const folderThreads = builtFolders!.visibleThreads.slice(
-+      folder.startIndex,
-+      folder.startIndex + folder.rowCount,
-+    );
-+    push("active", folderThreads.slice(0, folder.pinnedCount), {
-+      variant: "folder",
-+      snoozed: false,
-+      pinned: true,
-+    });
-+    push("active", folderThreads.slice(folder.pinnedCount), {
-       variant: "folder",
-       snoozed: false,
-       pinned: false,
-     });
--  } else {
-+    return { ...folder, startIndex: folderStart + folder.startIndex };
-+  });
-+  if (builtFolders === null) {
-     push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
-   }
-   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
-@@ -915,7 +932,7 @@ export function buildThreadListV2Items(input: {
-   }
-   return {
-     items,
--    projectFolders: builtFolders?.folders ?? null,
-+    projectFolders: builtFolders === null ? null : folderRanges,
-     hiddenSettledCount: shelves.hiddenSettledCount,
-     listedSettledThreads: shelves.listedSettledThreads,
-     workingCount: shelves.workingCount,
