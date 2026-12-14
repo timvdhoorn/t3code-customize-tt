@@ -6,16 +6,17 @@ Subject: [PATCH 12/23] feat: show Claude's context window broken down by
 
 ---
  .../ClaudeAdapterV2.contextCategories.test.ts |  19 +++
- .../Adapters/ClaudeAdapterV2.test.ts          | 128 ++++++++++++++++++
- .../Adapters/ClaudeAdapterV2.ts               | 111 ++++++++++++---
- .../ThreadDetailsContext.browser.test.tsx     |  95 +++++++++++++
- .../components/chat/ThreadDetailsUsage.tsx    | 119 ++++++++++++++--
- .../src/state/contextCategories.test.ts       |  66 +++++++++
- .../src/state/contextWindow.categories.ts     |  75 ++++++++++
+ .../Adapters/ClaudeAdapterV2.test.ts          | 116 +++++++++++++++++
+ .../Adapters/ClaudeAdapterV2.ts               | 111 ++++++++++++----
+ .../Adapters/ClaudeQueryFake.ts               |   4 +
+ .../ThreadDetailsContext.browser.test.tsx     |  95 ++++++++++++++
+ .../components/chat/ThreadDetailsUsage.tsx    | 119 ++++++++++++++++--
+ .../src/state/contextCategories.test.ts       |  66 ++++++++++
+ .../src/state/contextWindow.categories.ts     |  75 +++++++++++
  .../client-runtime/src/state/contextWindow.ts |   5 +
  packages/contracts/src/orchestrationV2.ts     |   3 +-
  packages/contracts/src/providerRuntime.ts     |   9 ++
- 10 files changed, 595 insertions(+), 35 deletions(-)
+ 11 files changed, 587 insertions(+), 35 deletions(-)
  create mode 100644 apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.contextCategories.test.ts
  create mode 100644 apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx
  create mode 100644 packages/client-runtime/src/state/contextCategories.test.ts
@@ -47,69 +48,42 @@ index 0000000000..3d6609a8e6
 +  });
 +});
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
-index a10986c0ca..ec77444378 100644
+index d16604e275..1591b3b5c8 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
-@@ -3986,6 +3986,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
-       "mcpServerStatus" | "readMcpResource" | "callMcpTool"
-     > &
-       Partial<Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules">>;
-+    readonly contextCategories?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["contextCategories"];
-     readonly environment?: NodeJS.ProcessEnv;
-     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
-     readonly subagentLaunchToolUseId?: string;
-@@ -4166,6 +4167,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
-                   }).pipe(Effect.andThen(() => options?.renameSession?.(title) ?? Effect.void)),
-                 backgroundTasks: options?.backgroundTasks ?? (() => Effect.succeed(false)),
-                 mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
-+                ...(options?.contextCategories === undefined
-+                  ? {}
-+                  : { contextCategories: options.contextCategories }),
-                 readMcpResource:
-                   options?.mcp?.readMcpResource ??
-                   (() => Effect.die("unexpected MCP resource read")),
-@@ -9503,6 +9507,130 @@ describe("ClaudeAdapterV2 background wake turns", () => {
-         : [],
-     );
+@@ -5755,6 +5755,122 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
+       }).pipe(Effect.provide(layerAdapterTest)),
+   );
  
 +  const contextRows = [
 +    { name: "System prompt", tokens: 3_000, color: "promptBorder", kind: "used" as const },
 +    { name: "Messages", tokens: 35_123, color: "purple_FOR_SUBAGENTS_ONLY", kind: "used" as const },
 +    { name: "Free space", tokens: 120_000, color: "promptBorder", kind: "free" as const },
 +  ];
-+  const settledUsage = { ...zeroUsage, input_tokens: 38_000, output_tokens: 123 };
-+  const categoriesOf = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
-+    events.flatMap((event) =>
-+      event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
-+        ? [event.providerTurn.tokenUsage.categories]
-+        : [],
-+    );
++  const contextZeroUsage = {
++    input_tokens: 0,
++    output_tokens: 0,
++    cache_creation_input_tokens: 0,
++    cache_read_input_tokens: 0,
++  };
++  const settledUsage = { ...contextZeroUsage, input_tokens: 38_000, output_tokens: 123 };
++  const contextUsagesOf = (h: Effect.Success<ReturnType<typeof makeClaudeHarness>>) =>
++    h.harness
++      .eventsOf("provider_turn.updated")
++      .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage] : []));
 +  // Offers one settled usage (twice when asked), lets the `/context` call finish, then ends the turn.
-+  const runContextTurn = (
-+    harness: Effect.Success<typeof makeWakeHarness>,
-+    attempt: string,
-+    uuid: string,
-+    snapshots = 1,
-+  ) =>
++  const runContextTurn = (h: Effect.Success<ReturnType<typeof makeClaudeHarness>>, snapshots = 1) =>
 +    Effect.gen(function* () {
-+      yield* harness.runtime.startTurn(
-+        makeClaudeTestTurnInput({
-+          threadId: harness.threadId,
-+          providerThread: harness.providerThread,
-+          now: yield* DateTime.now,
-+          attemptId: RunAttemptId.make(attempt),
-+          text: "Continue.",
-+          attachments: [],
++      yield* h.startTurn("Continue.");
++      yield* h.claude.emit(
++        F.streamDelta({
++          type: "message_start",
++          message: { id: "msg_ctx", usage: contextZeroUsage },
 +        }),
 +      );
-+      yield* Queue.offer(
-+        harness.sdkMessages,
-+        usageStreamFrame({ type: "message_start", message: { id: "msg_ctx", usage: zeroUsage } }),
-+      );
 +      for (let index = 0; index < snapshots; index += 1) {
-+        yield* Queue.offer(
-+          harness.sdkMessages,
-+          usageSnapshotFrame(`msg_ctx${index}`, `${uuid}${index}`, settledUsage),
++        yield* h.claude.emitAndWait(
++          F.assistantText("Working.", { messageId: `msg_ctx${index}`, usage: settledUsage }),
 +        );
 +      }
 +      // Lets the 2 s timeout of a call that never answers elapse, and the forked call finish.
@@ -117,30 +91,33 @@ index a10986c0ca..ec77444378 100644
 +        yield* TestClock.adjust("100 millis");
 +        yield* Effect.yieldNow;
 +      }
-+      yield* Queue.offer(
-+        harness.sdkMessages,
-+        makeResultFrame({ uuid: `${uuid}f`, result: "Done." }),
-+      );
-+      const terminal = yield* Queue.take(harness.terminalReceipts);
-+      assert.equal(terminal.status, "completed");
++      assert.equal((yield* h.finishTurn()).status, "completed");
 +    });
-+  const withContextLayers = Effect.provide(layerAdapterTest);
 +
 +  it.effect("sends Claude's context categories as a second usage update, once per usage", () =>
 +    Effect.gen(function* () {
 +      let calls = 0;
-+      const harness = yield* makeWakeHarnessWithOptions({
-+        contextCategories: Effect.sync(() => {
-+          calls += 1;
-+          return contextRows;
-+        }),
++      const h = yield* makeClaudeHarness({
++        query: {
++          contextCategories: Effect.sync(() => {
++            calls += 1;
++            return contextRows;
++          }),
++        },
 +      });
 +      // The same usage twice: the second snapshot does not ask again.
-+      yield* runContextTurn(harness, "attempt-context-1", "00000000-0000-4000-8000-00000000068", 2);
-+      assert.deepEqual(reportedContextTokens(harness.events), [38_123, 38_123, 38_123]);
-+      assert.deepEqual(categoriesOf(harness.events), [undefined, undefined, contextRows]);
++      yield* runContextTurn(h, 2);
++      const usages = contextUsagesOf(h);
++      assert.deepEqual(
++        usages.map((u) => u.usedTokens),
++        [38_123, 38_123, 38_123],
++      );
++      assert.deepEqual(
++        usages.map((u) => u.categories),
++        [undefined, undefined, contextRows],
++      );
 +      assert.equal(calls, 1);
-+    }).pipe(withContextLayers),
++    }).pipe(Effect.provide(layerAdapterTest)),
 +  );
 +
 +  it.effect("keeps the usage when the context categories fail or never arrive", () =>
@@ -154,53 +131,51 @@ index a10986c0ca..ec77444378 100644
 +        ),
 +        Effect.never,
 +      ]) {
-+        const harness = yield* makeWakeHarnessWithOptions({ contextCategories });
-+        yield* runContextTurn(harness, "attempt-context-2", "00000000-0000-4000-8000-00000000069");
-+        assert.deepEqual(reportedContextTokens(harness.events), [38_123]);
-+        assert.deepEqual(categoriesOf(harness.events), [undefined]);
++        const h = yield* makeClaudeHarness({ query: { contextCategories } });
++        yield* runContextTurn(h);
++        const usages = contextUsagesOf(h);
++        assert.deepEqual(
++          usages.map((u) => u.usedTokens),
++          [38_123],
++        );
++        assert.deepEqual(
++          usages.map((u) => u.categories),
++          [undefined],
++        );
 +      }
-+    }).pipe(withContextLayers),
++    }).pipe(Effect.provide(layerAdapterTest)),
 +  );
 +
 +  it.effect("draws the last categories from the first usage of the next turn", () =>
 +    Effect.gen(function* () {
-+      const harness = yield* makeWakeHarnessWithOptions({
-+        contextCategories: Effect.succeed(contextRows),
++      const h = yield* makeClaudeHarness({
++        query: { contextCategories: Effect.succeed(contextRows) },
 +      });
-+      yield* runContextTurn(harness, "attempt-context-3", "00000000-0000-4000-8000-00000000070");
-+      const before = harness.events.length;
-+      yield* harness.runtime.startTurn(
-+        makeClaudeTestTurnInput({
-+          threadId: harness.threadId,
-+          providerThread: harness.providerThread,
-+          now: yield* DateTime.now,
-+          attemptId: RunAttemptId.make("attempt-context-4"),
-+          text: "Again.",
-+          attachments: [],
-+        }),
-+      );
-+      yield* Queue.offer(
-+        harness.sdkMessages,
-+        usageStreamFrame({
++      yield* runContextTurn(h);
++      const before = contextUsagesOf(h).length;
++      yield* h.startTurn("Again.");
++      yield* h.claude.emit(
++        F.streamDelta({
 +          type: "message_start",
-+          message: { id: "msg_next", usage: { ...zeroUsage, input_tokens: 40_000 } },
++          message: { id: "msg_next", usage: { ...contextZeroUsage, input_tokens: 40_000 } },
 +        }),
 +      );
 +      // The frames are handled in order: once the turn ends, the message_start has been.
-+      yield* Queue.offer(
-+        harness.sdkMessages,
-+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000071", result: "Done." }),
++      yield* h.finishTurn();
++      assert.deepEqual(
++        contextUsagesOf(h)
++          .slice(before, before + 1)
++          .map((u) => u.categories),
++        [contextRows],
 +      );
-+      yield* Queue.take(harness.terminalReceipts);
-+      assert.deepEqual(categoriesOf(harness.events.slice(before)).slice(0, 1), [contextRows]);
-+    }).pipe(withContextLayers),
++    }).pipe(Effect.provide(layerAdapterTest)),
 +  );
 +
-   it.effect.each([{ model: "gateway-model", reportedAs: "gateway-model" }] as const)(
-     "measures $model outside the catalog against the window Claude reports",
-     ({ model, reportedAs }) =>
+   it.effect(
+     "runs native compaction and keeps its context watermark separate from billed usage",
+     () =>
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-index a3a5d268a7..01b554d11b 100644
+index 6096927db1..44b1078880 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 @@ -119,6 +119,7 @@ import {
@@ -258,7 +233,7 @@ index a3a5d268a7..01b554d11b 100644
          readMcpResource: ({ server, uri }) =>
            Effect.tryPromise({
              try: () => queryRuntime.readMcpResource(server, uri),
-@@ -7276,6 +7303,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -7282,6 +7309,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
          const lastProviderThreadByNativeThread = yield* Ref.make(
            new Map<string, OrchestrationV2ProviderThread>(),
          );
@@ -271,7 +246,7 @@ index a3a5d268a7..01b554d11b 100644
          const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
          // The title T3 last applied to each native session, so a turn renames it only when the
          // thread title changed. A native `/rename` T3 never applied survives later turns.
-@@ -7914,28 +7947,64 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -7920,28 +7953,64 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                );
              }
            }
@@ -357,6 +332,28 @@ index a3a5d268a7..01b554d11b 100644
          });
  
          // Claude has no recovered frame; the next assistant message proves recovery.
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeQueryFake.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeQueryFake.ts
+index 2252a04e48..1d7a7dbcc9 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeQueryFake.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeQueryFake.ts
+@@ -514,6 +514,7 @@ export interface FakeClaudeQueryOptions {
+       "mcpServerStatus" | "readMcpResource" | "callMcpTool" | "listPermissionRules"
+     >
+   >;
++  readonly contextCategories?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["contextCategories"];
+   readonly subagentLaunchToolUseId?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["subagentLaunchToolUseId"];
+   readonly subagentModel?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["subagentModel"];
+   readonly onInterrupt?: (
+@@ -929,6 +930,9 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
+             Effect.andThen(options.onStopTask?.(taskId, controller, processIndex) ?? Effect.void),
+           ),
+         mcpServerStatus: options.mcp?.mcpServerStatus ?? Effect.succeed([]),
++        ...(options.contextCategories === undefined
++          ? {}
++          : { contextCategories: options.contextCategories }),
+         readMcpResource:
+           options.mcp?.readMcpResource ??
+           (() => Effect.die("ClaudeQueryFake: unexpected readMcpResource")),
 diff --git a/apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx b/apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx
 new file mode 100644
 index 0000000000..f48e0775ad
@@ -459,10 +456,10 @@ index 0000000000..f48e0775ad
 +  expect(screen.container.querySelector(".text-warning-foreground")).not.toBeNull();
 +});
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index 2653a3a705..2f77a018cb 100644
+index 3fbb83422c..bfb09c3770 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-@@ -23,7 +23,12 @@ import { useId, useState, type ReactNode } from "react";
+@@ -26,7 +26,12 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
  import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
  import { useNowMinute } from "../../hooks/useNowMinute";
  import { useEnvironmentScope } from "../../state/session";
@@ -476,7 +473,7 @@ index 2653a3a705..2f77a018cb 100644
  import { useFormattingLocale } from "../../i18n/I18nProvider";
  import { formatContextWindowTokens } from "../../lib/contextWindow";
  import { cn } from "../../lib/utils";
-@@ -199,6 +204,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
+@@ -314,6 +319,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
    const m = useMessages();
    const locale = useFormattingLocale();
    const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
@@ -487,7 +484,7 @@ index 2653a3a705..2f77a018cb 100644
    return (
      <ThreadDetailsSection
        headingId="thread-details-context-heading"
-@@ -213,6 +222,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
+@@ -328,6 +337,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
            tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
            tick={tick}
            muted
@@ -498,7 +495,7 @@ index 2653a3a705..2f77a018cb 100644
            value={
              maxTokens !== null
                ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
-@@ -248,14 +261,51 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
+@@ -363,9 +376,15 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
                    {formatContextWindowCompactionMessage(threshold, m, locale)}
                  </span>
                ) : null}
@@ -514,6 +511,8 @@ index 2653a3a705..2f77a018cb 100644
        </div>
      </ThreadDetailsSection>
    );
+@@ -398,6 +417,37 @@ function limitValueColor(tone: UsageTone) {
+       : "text-foreground";
  }
  
 +function ContextCategoryList({ rows }: { readonly rows: readonly ContextCategoryRow[] }) {
@@ -548,9 +547,9 @@ index 2653a3a705..2f77a018cb 100644
 +}
 +
  function LimitRow({
-   window,
-   now,
-@@ -387,6 +437,10 @@ export function UsageRow({
+   anchor,
+   reading,
+@@ -534,6 +584,10 @@ export function UsageRow({
    tooltip,
    muted = false,
    opensUsage = false,
@@ -561,7 +560,7 @@ index 2653a3a705..2f77a018cb 100644
  }: {
    readonly label: string;
    /** Bar fill from 0 to 100. Null hides the bar. */
-@@ -401,6 +455,10 @@ export function UsageRow({
+@@ -548,6 +602,10 @@ export function UsageRow({
    readonly tooltip: ReactNode;
    readonly muted?: boolean;
    readonly opensUsage?: boolean;
@@ -572,7 +571,7 @@ index 2653a3a705..2f77a018cb 100644
  }) {
    const gt = useGT();
    const descriptionId = useId();
-@@ -411,7 +469,9 @@ export function UsageRow({
+@@ -558,7 +616,9 @@ export function UsageRow({
        "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
        opensUsage
          ? "group cursor-pointer active:bg-black/[0.06] dark:active:bg-white/[0.12]"
@@ -583,9 +582,9 @@ index 2653a3a705..2f77a018cb 100644
      ),
    };
    return (
-@@ -427,7 +487,23 @@ export function UsageRow({
-               {...rowProps}
-             />
+@@ -568,7 +628,23 @@ export function UsageRow({
+           opensUsage ? (
+             <Link to="/usage" onClick={openUsageLimits} {...rowProps} />
            ) : (
 -            <div tabIndex={0} {...rowProps} />
 +            <div
@@ -608,7 +607,7 @@ index 2653a3a705..2f77a018cb 100644
            )
          }
        >
-@@ -439,23 +515,40 @@ export function UsageRow({
+@@ -580,23 +656,40 @@ export function UsageRow({
              {fill > 0 ? (
                <span
                  className={cn(

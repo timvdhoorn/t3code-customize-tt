@@ -11,114 +11,78 @@ reader: once the session's app-server connection is initialized it asks
 account/rateLimits/read, times out after 3 seconds and never spawns or
 initializes anything itself.
 ---
- .../Adapters/CodexAdapterV2.test.ts           | 77 +++++++++++++++++++
- .../Adapters/CodexAdapterV2.ts                | 25 +++++-
- 2 files changed, 101 insertions(+), 1 deletion(-)
+ .../Adapters/CodexAdapterV2.test.ts           | 41 +++++++++++++++++++
+ .../Adapters/CodexAdapterV2.ts                | 25 ++++++++++-
+ 2 files changed, 65 insertions(+), 1 deletion(-)
 
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
-index dfe5d7f173..636495c217 100644
+index b5fa06513f..bf23083d7f 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
-@@ -1503,6 +1503,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
-     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
-     backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
-     attachmentsDir?: string,
-+    hooks: Pick<CodexAdapterV2.CodexAdapterV2Options, "registerUsageLimitsReader"> = {},
-   ) =>
-     Effect.gen(function* () {
-       const fileSystem = yield* FileSystem.FileSystem;
-@@ -1568,6 +1569,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
-         ...(onUsageLimits ? { onUsageLimits } : {}),
-         ...(models ? { models } : {}),
-         digest: yield* Digest.Digest,
-+        ...hooks,
-         fileSystem,
-         idAllocator,
-         serverConfig: attachmentsDir ? { ...serverConfig, attachmentsDir } : serverConfig,
-@@ -2618,6 +2620,81 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+@@ -643,6 +643,7 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
+     readonly client?: FakeCodexClientOptions;
+     readonly compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"];
+     readonly onUsageLimits?: CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"];
++    readonly registerUsageLimitsReader?: CodexAdapterV2.CodexAdapterV2Options["registerUsageLimitsReader"];
+     readonly models?: CodexAdapterV2.CodexAdapterV2Options["models"];
+     readonly promptSuggestions?: Effect.Effect<boolean>;
+     readonly backgroundCompaction?: Effect.Effect<boolean>;
+@@ -670,6 +671,9 @@ const openCodexHarness = Effect.fn("CodexAdapterV2.test.openCodexHarness")(funct
+     clientFactory: { open: () => Effect.succeed(fake.client) },
+     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
+     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
++    ...(options.registerUsageLimitsReader === undefined
++      ? {}
++      : { registerUsageLimitsReader: options.registerUsageLimitsReader }),
+     ...(options.models === undefined ? {} : { models: options.models }),
+     digest: yield* Digest.Digest,
+     fileSystem: yield* FileSystem.FileSystem,
+@@ -892,6 +896,43 @@ describe("CodexAdapterV2 session lifecycle & initialize", () => {
+         assert.isTrue(Option.isSome(settled) && failedOnDeadline(settled.value));
        }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
    );
- 
 +  it.effect("reads fresh limits through the existing initialized session connection", () =>
-+    Effect.scoped(
-+      Effect.gen(function* () {
-+        let reader:
-+          | Effect.Effect<import("@t3tools/contracts").ServerProviderUsageLimits | undefined>
-+          | undefined;
-+        const methods: string[] = [];
-+        const transcript = makeCodexReplayTranscript({
-+          scenario: "limits-only-existing-client",
-+          entries: [
-+            ...codexReplayPreamble({
-+              nativeThreadId: "limits-thread",
-+              nativeTurnId: "unused",
-+              prompt: "unused",
-+            }).slice(0, 5),
-+            {
-+              type: "expect_outbound",
-+              label: "limits-read",
-+              frame: { id: 3, method: "account/rateLimits/read", params: null },
-+            },
-+            {
-+              type: "emit_inbound",
-+              label: "limits-result",
-+              frame: {
-+                id: 3,
-+                result: {
++    Effect.gen(function* () {
++      let reader:
++        | Effect.Effect<import("@t3tools/contracts").ServerProviderUsageLimits | undefined>
++        | undefined;
++      const { controller } = yield* openCodexHarness({
++        scenario: "limits-only-existing-client",
++        registerUsageLimitsReader: (read) =>
++          Effect.gen(function* () {
++            reader = read;
++            assert.isUndefined(yield* read);
++          }),
++        client: {
++          onRequest: (method, _params, _ctrl, fallback) =>
++            method === "account/rateLimits/read"
++              ? Effect.succeed({
 +                  rateLimits: {
 +                    limitId: "codex",
 +                    primary: { usedPercent: 60, windowDurationMins: 300, resetsAt: 2000100000 },
 +                  },
 +                  rateLimitsByLimitId: null,
 +                  rateLimitResetCredits: null,
-+                },
-+              },
-+            },
-+          ],
-+        });
-+        yield* makeCodexReplayHarness(
-+          transcript,
-+          () => Effect.void,
-+          (method) =>
-+            Effect.sync(() => {
-+              methods.push(method);
-+            }),
-+          undefined,
-+          undefined,
-+          undefined,
-+          undefined,
-+          undefined,
-+          undefined,
-+          undefined,
-+          undefined,
-+          {
-+            registerUsageLimitsReader: (read) =>
-+              Effect.gen(function* () {
-+                reader = read;
-+                assert.isUndefined(yield* read);
-+              }),
-+          },
-+        );
-+        assert.isDefined(reader);
-+        yield* TestClock.adjust("1 minute");
-+        const limits = yield* reader!;
-+        assert.strictEqual(limits?.windows[0]?.usedPercent, 60);
-+        assert.strictEqual(limits?.checkedAt, "1970-01-01T00:01:00.000Z");
-+        assert.deepStrictEqual(methods, [
-+          "initialize",
-+          "config/read",
-+          "thread/start",
-+          "account/rateLimits/read",
-+        ]);
-+      }).pipe(Effect.provide(layerAdapterTest)),
-+    ),
++                })
++              : fallback(),
++        },
++      });
++      assert.isDefined(reader);
++      yield* TestClock.adjust("1 minute");
++      const limits = yield* reader!;
++      assert.strictEqual(limits?.windows[0]?.usedPercent, 60);
++      assert.strictEqual(limits?.checkedAt, "1970-01-01T00:01:00.000Z");
++      assert.deepStrictEqual(
++        controller.requests().map((request) => request.method),
++        ["initialize", "config/read", "thread/start", "account/rateLimits/read"],
++      );
++    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
 +  );
-+
-   it.effect.each(["supported", "unsupported", "invalid"] as const)(
-     "delivers native history with %s app-server protocol",
-     (response) =>
+ });
+ 
+ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
-index b03cad6715..29951c7a78 100644
+index 62e657178e..d89a714fc4 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
 @@ -36,6 +36,7 @@ import {
@@ -129,7 +93,7 @@ index b03cad6715..29951c7a78 100644
    mergeCodexRateLimits,
    codexMessageResetAt,
    codexTimeZone,
-@@ -103,6 +104,7 @@ import type {
+@@ -104,6 +105,7 @@ import type {
    ProviderTurnId,
    ProviderInstanceId,
    ResolvedMcpServer,
@@ -137,7 +101,7 @@ index b03cad6715..29951c7a78 100644
    RuntimeMode,
  } from "@t3tools/contracts";
  import * as CodexClient from "effect-codex-app-server/client";
-@@ -2304,7 +2306,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
+@@ -2305,7 +2307,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
    { instanceId, environment, enabled, config }: ProviderAdapterDriverCreateInput<CodexSettings>,
    hooks: Pick<
      CodexAdapterV2Options,
@@ -146,7 +110,7 @@ index b03cad6715..29951c7a78 100644
    > = {},
  ) {
    const clientFactory = yield* CodexAppServerClientFactory;
-@@ -2358,6 +2360,9 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
+@@ -2359,6 +2361,9 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
  });
  
  export interface CodexAdapterV2Options {
@@ -156,7 +120,7 @@ index b03cad6715..29951c7a78 100644
    readonly instanceId: ProviderInstanceId;
    readonly settings: CodexSettings;
    readonly environment: NodeJS.ProcessEnv;
-@@ -2609,6 +2614,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
+@@ -2610,6 +2615,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
              ),
              withAppServerDeadline("config/read"),
            );

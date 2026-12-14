@@ -1,10 +1,17 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-13
+> Updated: 2026-12-14
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6183: Claude, Codex and Pi adapter suites moved to `AdapterHarness` (#55014, #54996, #55179); own tests use `makeClaudeHarness`/`F` frames, `openCodexHarness`, `openPi`.
+- 6183: `ClaudeQueryFake` takes `contextCategories` (`0012`), `openCodexHarness` takes `registerUsageLimitsReader` (`0009`).
+- 6183: usage limit labels are plain words (#55141): scoped Claude windows are `Fable`, not `Weekly · Fable`.
+- 6183: `~/rpc/requestLatencyState` removed (#55140); `0018`'s browser test drops its mock.
+- 6183: mobile thread settings sheet rewritten (#55062, no choice pages or `DisclosureRow`); `ios/0009` adds Host load as an own section and stack screen (`ThreadSettingsSheet.hostLoad.tsx`).
+- 6183: collapsed groups show the most urgent status (#55201); `0024` keeps it and only drops the pull request count.
+- 6183: a scoped `vp test` run reads the real `~/.claude/settings.json` (`autoCompactWindow`); run it with `HOME` set to a temp dir and `CLAUDE_CONFIG_DIR` unset.
 - 6171: upstream appends Labs strings at the end of `en.json`; `0019`'s keys conflict there: keep upstream's block and append the patch's after it.
 - 6158: mock harnesses pruned (#53673); `0002` launch tests use `withGitRepo` + `makeLaunchFixture`, its settlement harness sits in an own allowlisted file.
 - 6158: `ThreadSettlementServiceV2` is no longer exported; the own harness yields `ThreadSettlementService.make` directly.

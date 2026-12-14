@@ -5,10 +5,10 @@ Subject: [PATCH 01/23] fix(server): measure Claude context against
  autoCompactWindow
 
 ---
- .../ClaudeAdapterV2.autoCompactWindow.test.ts | 22 +++++++
- .../Adapters/ClaudeAdapterV2.test.ts          | 58 +++++++++++++++++++
- .../Adapters/ClaudeAdapterV2.ts               | 18 +++++-
- 3 files changed, 95 insertions(+), 3 deletions(-)
+ .../ClaudeAdapterV2.autoCompactWindow.test.ts | 22 ++++++++++
+ .../Adapters/ClaudeAdapterV2.test.ts          | 44 +++++++++++++++++++
+ .../Adapters/ClaudeAdapterV2.ts               | 18 ++++++--
+ 3 files changed, 81 insertions(+), 3 deletions(-)
  create mode 100644 apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.autoCompactWindow.test.ts
 
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.autoCompactWindow.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.autoCompactWindow.test.ts
@@ -40,11 +40,11 @@ index 0000000000..0484435eb5
 +  });
 +});
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
-index f872c9ee23..a10986c0ca 100644
+index b7e2ac1d2e..d16604e275 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts
-@@ -9921,6 +9921,64 @@ describe("ClaudeAdapterV2 background wake turns", () => {
-       }).pipe(Effect.provide(layerAdapterTest)),
+@@ -5711,6 +5711,50 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
+     }).pipe(Effect.provide(layerAdapterTest)),
    );
  
 +  it.effect.each([
@@ -66,50 +66,36 @@ index f872c9ee23..a10986c0ca 100644
 +        if (userSettings !== undefined) {
 +          yield* fileSystem.writeFileString(path.join(home, "settings.json"), userSettings);
 +        }
-+        const harness = yield* makeWakeHarnessWithOptions({
++        const h = yield* makeClaudeHarness({
 +          settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow, homePath: home },
++          runtimePolicy: { cwd: project },
++          modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, model: "claude-opus-5-5" },
 +        });
-+        yield* harness.runtime.startTurn(
-+          makeClaudeTestTurnInput({
-+            threadId: harness.threadId,
-+            providerThread: harness.providerThread,
-+            now: yield* DateTime.now,
-+            attemptId: RunAttemptId.make("attempt-context-window"),
-+            text: "Continue.",
-+            attachments: [],
-+            modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, model: "claude-opus-5-5" },
-+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-+              ...CLAUDE_TEST_RUNTIME_POLICY,
-+              cwd: project,
-+            }),
-+          }),
-+        );
-+        const usage = { ...zeroUsage, input_tokens: 1_000, output_tokens: 75 };
-+        yield* Queue.offer(
-+          harness.sdkMessages,
-+          usageSnapshotFrame("msg_window", "00000000-0000-4000-8000-000000000890", usage),
-+        );
-+        yield* Queue.offer(
-+          harness.sdkMessages,
-+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000891", result: "Done." }),
-+        );
-+        const terminal = yield* Queue.take(harness.terminalReceipts);
-+        assert.equal(terminal.status, "completed");
-+        const reported = harness.events.flatMap((event) =>
-+          event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
-+            ? [event.providerTurn.tokenUsage.maxTokens]
-+            : [],
-+        );
++        yield* h.startTurn("Continue.");
++        const usage = {
++          input_tokens: 1_000,
++          output_tokens: 75,
++          cache_creation_input_tokens: 0,
++          cache_read_input_tokens: 0,
++        };
++        yield* h.claude.emitAll([
++          F.assistantText("Working.", { messageId: "msg_window", usage }),
++          F.result({ result: "Done." }),
++        ]);
++        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
++        const reported = h.harness
++          .eventsOf("provider_turn.updated")
++          .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage.maxTokens] : []));
 +        assert.isAbove(reported.length, 0);
 +        for (const value of reported) assert.strictEqual(value, maxTokens);
 +      }).pipe(Effect.provide(layerAdapterTest)),
 +  );
 +
-   describe("warm process after the session changed outside T3", () => {
-     const firstReply = "00000000-0000-4000-8000-000000000c01";
-     const secondReply = "00000000-0000-4000-8000-000000000c02";
+   it.effect(
+     "runs native compaction and keeps its context watermark separate from billed usage",
+     () =>
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
-index 9e6a481f35..a3a5d268a7 100644
+index 54fc83c6fd..6096927db1 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts
 @@ -295,6 +295,15 @@ export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
@@ -154,7 +140,7 @@ index 9e6a481f35..a3a5d268a7 100644
      inputTokens,
      cachedInputTokens,
      outputTokens,
-@@ -7847,11 +7857,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -7853,11 +7863,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
            // arrives after generation, so it leaves the cache expiry unknown.
            if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
            const maxTokens = claudeContextWindow(context.input.modelSelection);
@@ -168,7 +154,7 @@ index 9e6a481f35..a3a5d268a7 100644
                    ...claudeAutoCompactThreshold(context.autoCompactWindow, maxTokens),
                    updatedAt: DateTime.formatIso(now),
                  }
-@@ -7861,6 +7872,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -7867,6 +7878,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                    DateTime.formatIso(now),
                    context.autoCompactWindow,
                    context.streamUsage?.requestedAt,
