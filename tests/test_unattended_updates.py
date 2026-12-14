@@ -916,6 +916,25 @@ class FleetCommandTest(unittest.TestCase):
         self.assertEqual(customize.autoupdate_command(machines['mba']), ['autoupdate', 'on'])
 
 
+class ServerUnitPathTest(unittest.TestCase):
+    """fleet runs autoupdate from whatever checkout it started in, often a T3 worktree removed later."""
+
+    def test_the_server_unit_runs_the_main_checkout(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(folder, ignore_errors=True))
+        units = {suffix: folder / f'unit{suffix}' for suffix in ('.service', '.path', '.timer')}
+        main = folder / 'main-checkout'
+        with patch.object(customize, 'SERVER_UNITS', units), patch.object(customize, 'SYSTEMD_USER', folder), \
+                patch.object(customize, 'REPO', folder / 'worktree'), \
+                patch.object(customize, 'checkout_root', lambda: main), \
+                patch.object(customize, 'systemctl', lambda *a: subprocess.CompletedProcess(a, 0, '', '')), \
+                contextlib.redirect_stdout(__import__('io').StringIO()):
+            customize.server_autoupdate(argparse.Namespace(state='on', fix=None))
+        service = units['.service'].read_text()
+        self.assertIn(f'"{main / customize.NAME}" "server"', service)
+        self.assertNotIn('worktree', service)
+
+
 class AutoupdateReloadTest(unittest.TestCase):
     """autoupdate on (fleet runs it after every merge) must not kill a build the agent is running."""
 
