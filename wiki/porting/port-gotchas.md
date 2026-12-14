@@ -5,6 +5,14 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6233: adapters drop the V2 suffix (`68e94006ff`): `ClaudeAdapterV2` → `ClaudeAdapter`, `CodexAdapterV2` → `CodexAdapter`; own tests follow in `checks-tt.json`, shared in `checks.json`.
+- 6233: thread lists drop V2 names (#55593): mobile `threadList.ts`, `thread-list-items.tsx`, `buildThreadListItems`, `ThreadListGroupHeader`/`ThreadListRow`; `checks-ios.json` moves `threadList.test.ts`.
+- 6233: `reorderProjects(state, groups, from, to)` takes project order groups (`2ddbef8858`); `patches-tt/0017` keeps dnd-kit folder drag and calls it with `projectFolders`.
+- 6233: upstream's Boring sidebar adds a pinned-folder pin icon (`4c9e373c08`) and drop-thread-on-folder (`945f7001ef`); `patches-tt/0018` keeps the icon on its folder header.
+- 6233: `ProviderReplayHarness` moved to `apps/server/testkit/ProviderReplayHarness.ts`; server tests import `../../testkit/...`.
+- 6233: shell gained `latestRunQuiet`; fixtures in `patches-tt/0002` include it.
+- 6233: thread groups gain icon, color and tint (#51385); `SidebarThreadGroup`, `ThreadListGroupHeader` take the new props in `0024`, `ios/0013`/`0014`.
+- 6233: `CodexAdapterOptions` keeps upstream's `viewedIdlePolicy` beside `registerUsageLimitsReader` (`0009`).
 - 6183: Claude, Codex and Pi adapter suites moved to `AdapterHarness` (#55014, #54996, #55179); own tests use `makeClaudeHarness`/`F` frames, `openCodexHarness`, `openPi`.
 - 6183: `ClaudeQueryFake` takes `contextCategories` (`0012`), `openCodexHarness` takes `registerUsageLimitsReader` (`0009`).
 - 6183: usage limit labels are plain words (#55141): scoped Claude windows are `Fable`, not `Weekly · Fable`.
