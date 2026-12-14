@@ -6,19 +6,19 @@ Subject: [PATCH 23/23] feat(web): start a thread in a group from a + in its
 
 The group header no longer counts the pull requests of its threads. In their place a + button starts a new thread in the group: with one destination it starts there, with several it opens a menu of the projects and machines that hold a member, and it is disabled when there is none. It sits beside the member count without moving it or the hover menu button.
 ---
- ...ebarThreadGroup.newThread.browser.test.tsx | 116 ++++++++++++++++++
+ ...ebarThreadGroup.newThread.browser.test.tsx | 117 ++++++++++++++++++
  .../sidebar/SidebarThreadGroup.newThread.tsx  |  80 ++++++++++++
- .../components/sidebar/SidebarThreadGroup.tsx |  40 ++----
- 3 files changed, 208 insertions(+), 28 deletions(-)
+ .../components/sidebar/SidebarThreadGroup.tsx |  26 ++--
+ 3 files changed, 209 insertions(+), 14 deletions(-)
  create mode 100644 apps/web/src/components/sidebar/SidebarThreadGroup.newThread.browser.test.tsx
  create mode 100644 apps/web/src/components/sidebar/SidebarThreadGroup.newThread.tsx
 
 diff --git a/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.browser.test.tsx b/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.browser.test.tsx
 new file mode 100644
-index 0000000000..bbde88c5a2
+index 0000000000..aa7ce13427
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarThreadGroup.newThread.browser.test.tsx
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,117 @@
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 +import type { ScopedProjectRef } from "@t3tools/contracts";
 +import { describe, expect, it, vi } from "vite-plus/test";
@@ -69,6 +69,7 @@ index 0000000000..bbde88c5a2
 +          collapsed: false,
 +          sharedWakeAt: null,
 +        }}
++        tint={undefined}
 +        canEdit
 +        canSettle
 +        canPin
@@ -222,27 +223,21 @@ index 0000000000..f188f62343
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarThreadGroup.tsx b/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
-index 7e6914d1c0..92253956d2 100644
+index 7c4f3c576f..d869481241 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
-@@ -7,7 +7,6 @@ import {
-   resolveThreadListRowStatus,
-   type ThreadListStatus,
- } from "@t3tools/client-runtime/state/thread-status";
--import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
- import type { TimestampFormat } from "@t3tools/contracts/settings";
- import { useSortable } from "@dnd-kit/sortable";
- import { CSS } from "@dnd-kit/utilities";
-@@ -23,7 +22,7 @@ import {
- } from "../Sidebar.snooze";
- import { requestCustomSnooze } from "../customSnoozeDialogStore";
- import type { ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
--import { T, part, plural, useGT, useMessages } from "gt-react";
-+import { T, useGT, useMessages } from "gt-react";
+@@ -1,9 +1,6 @@
+ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+-import {
+-  threadGroupPullRequestCount,
+-  threadGroups,
+-} from "@t3tools/client-runtime/state/thread-groups";
++import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+ import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
  import {
-   AlarmClockOffIcon,
-   ClockIcon,
-@@ -53,7 +52,6 @@ import {
+   hasUnseenCompletion,
+@@ -57,7 +54,6 @@ import {
    resolveThreadStatusPresentation,
  } from "./SidebarThreadRow";
  import { Button } from "../ui/button";
@@ -250,7 +245,7 @@ index 7e6914d1c0..92253956d2 100644
  import {
    Menu,
    MenuItem,
-@@ -65,6 +63,10 @@ import {
+@@ -69,6 +65,10 @@ import {
    MenuSubPopup,
    MenuItemDetail,
  } from "../ui/menu";
@@ -261,31 +256,16 @@ index 7e6914d1c0..92253956d2 100644
  
  type Thread = EnvironmentThreadShell;
  interface Outline {
-@@ -79,14 +81,6 @@ interface Outline {
-   readonly sharedWakeAt: string | null;
- }
- 
--function hasVisiblePullRequest(thread: Thread) {
--  return (
--    resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
--    thread.linkedPullRequest != null ||
--    thread.branchPullRequest != null
--  );
--}
--
- // Lower is more urgent. A status left out, like offline, leaves the heading its count.
- const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
-   input: 0,
-@@ -276,8 +270,6 @@ export function SidebarThreadGroup(props: {
+@@ -290,8 +290,6 @@ export function SidebarThreadGroup(props: {
    const status = headingStatus
      ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
      : null;
--  const pullRequestCount = members.filter(hasVisiblePullRequest).length;
+-  const pullRequestCount = threadGroupPullRequestCount(members);
 -  const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
    const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
      id,
      disabled: props.draggable ? SIDEBAR_SORTABLE_DRAG_ENABLED : SIDEBAR_SORTABLE_DRAG_DISABLED,
-@@ -358,21 +350,7 @@ export function SidebarThreadGroup(props: {
+@@ -379,13 +377,7 @@ export function SidebarThreadGroup(props: {
              {sharedWake}
            </span>
          ) : null}
@@ -293,22 +273,14 @@ index 7e6914d1c0..92253956d2 100644
 -          <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
 -            <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
 -            <span aria-hidden>{pullRequestLabel}</span>
--            <span className="sr-only">
--              {gt`${plural(
--                { count: pullRequestCount },
--                {
--                  one: part`${{ shown: pullRequestLabel }} thread with a pull request`,
--                  other: part`${{ shown: pullRequestLabel }} threads with a pull request`,
--                },
--              )}`}
--            </span>
+-            <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
 -          </span>
 -        ) : null}
 +        <span aria-hidden className={SIDEBAR_GROUP_NEW_THREAD_SPACER} />
          <span
            className={cn(
              "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
-@@ -392,6 +370,12 @@ export function SidebarThreadGroup(props: {
+@@ -411,6 +403,12 @@ export function SidebarThreadGroup(props: {
            )}
          </span>
        </button>
