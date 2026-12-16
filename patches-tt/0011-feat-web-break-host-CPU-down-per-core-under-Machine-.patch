@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Sun, 15 Nov 2026 21:31:33 +0100
-Subject: [PATCH 11/23] feat(web): break host CPU down per core under Machine
+Subject: [PATCH 11/24] feat(web): break host CPU down per core under Machine
  load
 
 Adds cpuCoreUtilization (busy share per physical core, one entry per
@@ -37,10 +37,10 @@ index b1e249b973..27a1235a8b 100644
    loadBalancingEnabled: false,
    loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
 diff --git a/apps/server/src/resourceTelemetry/HostResources.test.ts b/apps/server/src/resourceTelemetry/HostResources.test.ts
-index ad089f38d2..c85c418543 100644
+index 0164e325c2..208e0828cd 100644
 --- a/apps/server/src/resourceTelemetry/HostResources.test.ts
 +++ b/apps/server/src/resourceTelemetry/HostResources.test.ts
-@@ -11,8 +11,9 @@ import * as Fiber from "effect/Fiber";
+@@ -10,8 +10,9 @@ import * as Fiber from "effect/Fiber";
  import * as FileSystem from "effect/FileSystem";
  import * as Layer from "effect/Layer";
  import * as PlatformError from "effect/PlatformError";
@@ -49,18 +49,23 @@ index ad089f38d2..c85c418543 100644
 -import { ChildProcessSpawner } from "effect/process";
 +import { ChildProcess, ChildProcessSpawner } from "effect/process";
  import * as TestClock from "effect/testing/TestClock";
- import { vi } from "vite-plus/test";
  
-@@ -157,10 +158,49 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
+ import * as Config from "../config.ts";
+@@ -170,10 +171,54 @@ const linuxHost = (
    );
  };
  
-+const darwinHost = (counts: string, asked = { sysctl: 0 }) =>
++const darwinHost = (
++  counts: string,
++  probes: ReturnType<typeof makeHostProbes> = makeHostProbes(),
++  asked = { sysctl: 0 },
++) =>
 +  HostResources.layer.pipe(
 +    Layer.provide(
 +      Layer.mergeAll(
 +        FileSystem.layerNoop({}),
 +        Layer.succeed(HostProcess.Platform, "darwin"),
++        probes.layer,
 +        NativeTelemetryClient.layerTest(),
 +        layerConfig,
 +        Layer.succeed(
@@ -102,13 +107,12 @@ index ad089f38d2..c85c418543 100644
    return yield* Fiber.join(fiber);
  });
  
-@@ -230,6 +270,68 @@ describe("HostResources.layer", () => {
+@@ -240,6 +285,63 @@ describe("HostResources.layer", () => {
      ),
    );
  
 +  it.effect("groups per-CPU load by physical core", () =>
 +    Effect.gen(function* () {
-+      setup();
 +      const snapshot = yield* read;
 +
 +      assert.deepStrictEqual(snapshot.cpuCoreUtilization, [[1, 0], [0]]);
@@ -136,7 +140,6 @@ index ad089f38d2..c85c418543 100644
 +
 +  it.effect("reports no cores without sibling data, so SMT hosts never read as 16C/16T", () =>
 +    Effect.gen(function* () {
-+      setup();
 +      const snapshot = yield* read;
 +
 +      assert.strictEqual(snapshot.cpuCoreUtilization, undefined);
@@ -146,21 +149,18 @@ index ad089f38d2..c85c418543 100644
 +
 +  it.effect("reports one single-thread core per CPU on a macOS host without SMT", () =>
 +    Effect.gen(function* () {
-+      setup(0.5);
 +      const snapshot = yield* read;
 +
 +      assert.deepStrictEqual(
 +        snapshot.cpuCoreUtilization,
 +        Array.from({ length: 8 }, () => [0.5]),
 +      );
-+    }).pipe(Effect.provide(darwinHost("8\n8\n"))),
++    }).pipe(Effect.provide(darwinHost("8\n8\n", makeHostProbes({ busy: 0.5 })))),
 +  );
 +
 +  it.effect("keeps omitting cores on macOS with Hyper-Threading or unreadable sysctl", () =>
 +    Effect.gen(function* () {
-+      setup();
 +      for (const counts of ["4\n8\n", ""]) {
-+        host.reads = 0;
 +        const snapshot = yield* read.pipe(Effect.provide(darwinHost(counts)));
 +        assert.strictEqual(snapshot.cpuCoreUtilization, undefined);
 +        assert.strictEqual(snapshot.cpuCount, 8);
@@ -170,12 +170,12 @@ index ad089f38d2..c85c418543 100644
 +
    it.effect("keeps host values when the cgroup has no limits", () =>
      Effect.gen(function* () {
-       setup(0.25);
+       const snapshot = yield* read;
 diff --git a/apps/server/src/resourceTelemetry/HostResources.ts b/apps/server/src/resourceTelemetry/HostResources.ts
-index 01440685f1..414f88dcd2 100644
+index 249327361d..d8c0d16028 100644
 --- a/apps/server/src/resourceTelemetry/HostResources.ts
 +++ b/apps/server/src/resourceTelemetry/HostResources.ts
-@@ -63,16 +63,23 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
+@@ -99,16 +99,23 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
  
  // os.cpus() compacts online CPUs, so its indices are not CPU ids; /proc/stat lines are keyed.
  function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
@@ -201,7 +201,7 @@ index 01440685f1..414f88dcd2 100644
    }
    return cpu.count > 0 ? cpu : null;
  }
-@@ -86,7 +93,33 @@ function readCpu() {
+@@ -122,7 +129,33 @@ function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
      }),
      { idle: 0, total: 0 },
    );
@@ -236,7 +236,7 @@ index 01440685f1..414f88dcd2 100644
  }
  
  interface CpuLimit {
-@@ -625,6 +658,11 @@ function parseWindowsDrives(
+@@ -661,6 +694,11 @@ function parseWindowsDrives(
    return buildWindowsMounts(drives, t3Dirs);
  }
  
@@ -248,7 +248,7 @@ index 01440685f1..414f88dcd2 100644
  function cgroupNumber(text: string, pattern: RegExp): number | null {
    const value = pattern.exec(text)?.[1];
    return value === undefined ? null : Number(value);
-@@ -652,6 +690,8 @@ const make = Effect.fn("makeHostResources")(function* () {
+@@ -689,6 +727,8 @@ const make = Effect.fn("makeHostResources")(function* () {
      readonly usage: ReadonlyMap<string, number>;
    } | null>(null);
  
@@ -257,7 +257,7 @@ index 01440685f1..414f88dcd2 100644
    const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
  
    // cgroup v2 only; the server's own cgroup, which is `/` inside a container.
-@@ -1172,6 +1212,29 @@ const make = Effect.fn("makeHostResources")(function* () {
+@@ -1212,6 +1252,29 @@ const make = Effect.fn("makeHostResources")(function* () {
    const sample = Effect.fn("HostResources.sample")(function* () {
      const cgroup = yield* serverCgroup;
      const previousCpu = yield* readServerCpu(cgroup);
@@ -287,7 +287,7 @@ index 01440685f1..414f88dcd2 100644
      yield* Effect.sleep("200 millis");
      const cpu = yield* readServerCpu(cgroup);
      const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
-@@ -1248,6 +1311,12 @@ const make = Effect.fn("makeHostResources")(function* () {
+@@ -1288,6 +1351,12 @@ const make = Effect.fn("makeHostResources")(function* () {
        diskFreeBytes: disk?.free ?? null,
        diskTotalBytes: disk?.total ?? null,
        ...(disks.length > 0 ? { disks } : {}),
@@ -613,10 +613,10 @@ index 36c2260cf6..81d50acc26 100644
            label={gt({ context: "machine load row label" })`Memory`}
            fill={
 diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-index 31bada6c24..223a75fe5c 100644
+index 3c134cdc7a..256b5d4706 100644
 --- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
 +++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-@@ -381,6 +381,7 @@
+@@ -242,6 +242,7 @@
    "apps/web/src/components/chat/QueuedRunsControl.browser.test.tsx",
    "apps/web/src/components/chat/ThreadAutomationsPanel.permissions.browser.test.tsx",
    "apps/web/src/components/chat/ThreadDetailsCard.browser.test.tsx",
@@ -637,10 +637,10 @@ index 998c33aef6..11d4bc2f75 100644
  export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
  
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 190e3dfd62..98c2a5ad9c 100644
+index cdfbe8f60e..2990d5348d 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -617,6 +617,7 @@ export const ClientSettingsSchema = Schema.Struct({
+@@ -619,6 +619,7 @@ export const ClientSettingsSchema = Schema.Struct({
    ),
    // When `sidebarRowLayout` last changed here or by an agent; only newer agent sets apply.
    sidebarRowLayoutSetAt: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
