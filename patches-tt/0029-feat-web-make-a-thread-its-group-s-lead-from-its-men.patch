@@ -1,0 +1,497 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 16 Dec 2026 17:19:26 +0100
+Subject: [PATCH 29/29] feat(web): make a thread its group's lead from its menu
+
+---
+ .../src/mcp/toolkits/thread/handlers.ts       |  4 +-
+ .../CommandPaletteThreadActions.tsx           |  2 +
+ .../Sidebar.leadPromote.browser.test.tsx      | 98 +++++++++++++++++++
+ apps/web/src/components/Sidebar.tsx           |  7 +-
+ apps/web/src/components/ThreadGroupDialog.tsx | 27 ++++-
+ .../components/threadActionMenu.logic.test.ts | 13 +++
+ .../src/components/threadActionMenu.logic.ts  | 19 +++-
+ apps/web/src/contextMenuFallback.ts           |  9 ++
+ apps/web/src/hooks/useThreadActionMenu.ts     |  7 +-
+ .../legacy-mock-soup-allowlist.json           |  1 +
+ .../src/state/threadGroupLead.test.ts         | 12 +++
+ .../src/state/threadGroupLead.ts              |  4 +
+ .../client-runtime/src/state/threadGroups.ts  | 11 ++-
+ packages/contracts/src/orchestrationV2.ts     |  6 +-
+ 14 files changed, 211 insertions(+), 9 deletions(-)
+ create mode 100644 apps/web/src/components/Sidebar.leadPromote.browser.test.tsx
+
+diff --git a/apps/server/src/mcp/toolkits/thread/handlers.ts b/apps/server/src/mcp/toolkits/thread/handlers.ts
+index 98a4fb52b3..b75912ef2b 100644
+--- a/apps/server/src/mcp/toolkits/thread/handlers.ts
++++ b/apps/server/src/mcp/toolkits/thread/handlers.ts
+@@ -565,13 +565,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+       }
+       const icon =
+         input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
++      const lead =
++        input.group?.lead ?? (current?.id === input.group?.id ? current?.lead : undefined);
+       const result = yield* threads
+         .dispatch(
+           input.action === "group" && input.group
+             ? {
+                 ...common,
+                 type: "thread.group.set",
+-                group: { ...input.group, ...(icon ? { icon } : {}) },
++                group: { ...input.group, ...(icon ? { icon } : {}), ...(lead ? { lead } : {}) },
+                 expectedGroup: current,
+               }
+             : { ...common, type: "thread.group.set", group: null },
+diff --git a/apps/web/src/components/CommandPaletteThreadActions.tsx b/apps/web/src/components/CommandPaletteThreadActions.tsx
+index 185b5e45b7..627a9fadc1 100644
+--- a/apps/web/src/components/CommandPaletteThreadActions.tsx
++++ b/apps/web/src/components/CommandPaletteThreadActions.tsx
+@@ -5,6 +5,7 @@ import {
+   CircleCheckIcon,
+   ClockIcon,
+   CopyIcon,
++  CrownIcon,
+   FolderIcon,
+   FolderPlusIcon,
+   GitBranchIcon,
+@@ -37,6 +38,7 @@ import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadAction
+ const ICONS: Record<string, LucideIcon> = {
+   "list-tree": ListTreeIcon,
+   ungroup: UngroupIcon,
++  crown: CrownIcon,
+   archive: ArchiveIcon,
+   "circle-check": CircleCheckIcon,
+   clock: ClockIcon,
+diff --git a/apps/web/src/components/Sidebar.leadPromote.browser.test.tsx b/apps/web/src/components/Sidebar.leadPromote.browser.test.tsx
+new file mode 100644
+index 0000000000..bd40a2f8a8
+--- /dev/null
++++ b/apps/web/src/components/Sidebar.leadPromote.browser.test.tsx
+@@ -0,0 +1,98 @@
++import { createMemoryHistory } from "@tanstack/react-router";
++import { ThreadId } from "@t3tools/contracts";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++
++import { AppRoot } from "~/AppRoot";
++import "~/components/ChatView";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { getRouter } from "~/router";
++import {
++  dispatchedCommands,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../test/fakeEnvironment";
++import { render } from "../../test/render";
++
++vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
++  const [actual, { fakeDriver }, Layer] = await Promise.all([
++    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++    import("../../test/fakeEnvironment"),
++    import("effect/Layer"),
++  ]);
++  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++});
++
++const group = { id: "group-port", name: "Port group" };
++const lead = threadWithHistory("lead", 1);
++const conflict = threadWithHistory("conflict", 1);
++const fixtures = (portGroup: { id: string; name: string; lead?: ThreadId } = group) => [
++  { ...lead, group: portGroup },
++  { ...conflict, group: portGroup, openedByThreadId: lead.id },
++  { ...threadWithHistory("ios", 1), group: portGroup, openedByThreadId: lead.id },
++  { ...threadWithHistory("plain", 1), group: { id: "group-plain", name: "Plain group" } },
++  { ...threadWithHistory("plain2", 1), group: { id: "group-plain", name: "Plain group" } },
++  threadWithHistory("solo", 1),
++];
++
++it("makes another member the lead from its menu", async () => {
++  localStorage.clear();
++  await page.viewport(1280, 800);
++  using _environment = installFakeEnvironment(fixtures(), {
++    acceptCommands: true,
++    settings: { threadGroupsEnabled: true },
++  });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++
++  await expect.element(page.getByText("Thread conflict")).toBeInTheDocument();
++  page
++    .getByText("Thread conflict")
++    .element()
++    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
++  await userEvent.click(page.getByRole("menuitem", { name: "Organize" }));
++  await userEvent.click(page.getByRole("menuitem", { name: "Make group lead" }));
++  await expect
++    .poll(() =>
++      dispatchedCommands().flatMap((command) =>
++        command.type === "thread.group.set" ? [[command.threadId, command.group?.lead]] : [],
++      ),
++    )
++    .toEqual(
++      expect.arrayContaining([
++        [ThreadId.make(lead.id), ThreadId.make(conflict.id)],
++        [ThreadId.make(conflict.id), ThreadId.make(conflict.id)],
++      ]),
++    );
++});
++
++it("shows a promoted member as the heading", async () => {
++  localStorage.clear();
++  await page.viewport(1280, 800);
++  using _environment = installFakeEnvironment(
++    fixtures({ ...group, lead: ThreadId.make(conflict.id) }),
++    { settings: { threadGroupsEnabled: true } },
++  );
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++
++  const chevron = page.getByRole("button", { name: /^Port group/ });
++  await userEvent.click(chevron);
++  await expect.element(page.getByText("Thread lead", { exact: true })).not.toBeInTheDocument();
++  await expect.element(page.getByText("Thread conflict")).toBeVisible();
++});
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index 05ca3b8923..662e86c8a1 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -265,8 +265,10 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+ import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+ import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+ import {
++  canLeadThreadGroup,
+   joinableGroups,
+   openThreadGroupDialog,
++  promotedToGroupLead,
+   ungrouped,
+   useSetThreadGroups,
+ } from "./ThreadGroupDialog";
+@@ -3401,7 +3403,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                 ),
+                 canTriage: threadTriagePermitted(threadRef.environmentId),
+                 ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
+-                  ? { grouped: !!thread.group }
++                  ? { grouped: !!thread.group, canLead: canLeadThreadGroup(thread) }
+                   : {}),
+                 branch: thread.branch ?? null,
+                 isPinned,
+@@ -3468,6 +3470,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           case "ungroup":
+             void setThreadGroups(ungrouped([thread]));
+             return;
++          case "group-lead":
++            void setThreadGroups(promotedToGroupLead(thread));
++            return;
+           case "popout":
+             if (wasPoppedOut) closeThreadPopout(threadRef);
+             else popOutThread(threadRef, messages);
+diff --git a/apps/web/src/components/ThreadGroupDialog.tsx b/apps/web/src/components/ThreadGroupDialog.tsx
+index eb5fbfcb28..07d0b0f895 100644
+--- a/apps/web/src/components/ThreadGroupDialog.tsx
++++ b/apps/web/src/components/ThreadGroupDialog.tsx
+@@ -6,6 +6,8 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
+ import {
+   createListedThreadGroupsCache,
+   listedThreadGroups,
++  threadGroupEditTargets,
++  threadGroupLead,
+ } from "@t3tools/client-runtime/state/thread-groups";
+ import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+ import type { ThreadGroup } from "@t3tools/contracts";
+@@ -82,6 +84,21 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
+   );
+ }
+ 
++export function canLeadThreadGroup(thread: Thread) {
++  if (!thread.group) return false;
++  const lead = threadGroupLead(threadGroupEditTargets(readThreadShells(), thread.group.id));
++  return lead?.id !== thread.id || lead.environmentId !== thread.environmentId;
++}
++
++export function promotedToGroupLead(thread: Thread): GroupChange[] {
++  const group = thread.group;
++  if (!group) return [];
++  return threadGroupEditTargets(readThreadShells(), group.id).map((member) => ({
++    thread: member,
++    group: { ...member.group!, lead: thread.id },
++  }));
++}
++
+ /**
+  * Moves threads into or out of groups, each on its own environment. A thread that changed group
+  * since the caller read it keeps its newer group.
+@@ -166,7 +183,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () =>
+       request.kind === "add"
+         ? request.threads
+         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
+-    await setGroups(targets.map((thread) => ({ thread, group: target })));
++    await setGroups(
++      targets.map((thread) => ({
++        thread,
++        group:
++          target && request.kind === "rename" && thread.group?.lead
++            ? { ...target, lead: thread.group.lead }
++            : target,
++      })),
++    );
+     close();
+   };
+ 
+diff --git a/apps/web/src/components/threadActionMenu.logic.test.ts b/apps/web/src/components/threadActionMenu.logic.test.ts
+index 671dac30b0..892092dacd 100644
+--- a/apps/web/src/components/threadActionMenu.logic.test.ts
++++ b/apps/web/src/components/threadActionMenu.logic.test.ts
+@@ -114,4 +114,17 @@ describe("buildSidebarThreadMenuItems", () => {
+       "delete",
+     ]);
+   });
++
++  it("offers to make a grouped thread its group's lead only when it does not lead", () => {
++    const ids = (list: ReadonlyArray<ContextMenuItem>): string[] =>
++      list.flatMap((item) => [item.id, ...ids(item.children ?? [])]);
++    const offers = (canLead: boolean) => [
++      ids(buildThreadActionMenuItems({ ...baseState, grouped: true, canLead })),
++      ids(
++        buildSidebarThreadMenuItems({ ...baseState, confirmsDelete: true, grouped: true, canLead }),
++      ),
++    ];
++    for (const list of offers(true)) expect(list).toContain("group-lead");
++    for (const list of offers(false)) expect(list).not.toContain("group-lead");
++  });
+ });
+diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
+index 8c81379474..8f979e42f7 100644
+--- a/apps/web/src/components/threadActionMenu.logic.ts
++++ b/apps/web/src/components/threadActionMenu.logic.ts
+@@ -38,7 +38,7 @@ export type ThreadActionMenuId =
+   | "delete";
+ 
+ /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
+-export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
++export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup" | "group-lead";
+ 
+ export type DraftActionMenuId =
+   | "copy"
+@@ -112,6 +112,7 @@ export interface ThreadActionMenuState {
+   /** False where no inline title editor is rendered, such as sidebar search results. */
+   readonly canRename?: boolean;
+   readonly grouped?: boolean;
++  readonly canLead?: boolean;
+   /** The groups this thread can join. */
+   readonly groups?: ReadonlyArray<ThreadGroup>;
+   readonly branch: string | null;
+@@ -203,6 +204,7 @@ export function isThreadTriageAction(action: string): boolean {
+ export function buildGroupMenuItems(
+   state: {
+     readonly grouped: boolean;
++    readonly canLead?: boolean;
+     readonly groups: ReadonlyArray<ThreadGroup>;
+     readonly disabled?: boolean;
+   },
+@@ -242,6 +244,9 @@ export function buildGroupMenuItems(
+           },
+         ]
+       : []),
++    ...(state.canLead
++      ? [{ id: "group-lead" as const, label: resolve(msg("Make group lead")), icon: "crown", ...lock }]
++      : []),
+   ];
+ }
+ 
+@@ -420,6 +425,9 @@ export function buildSidebarThreadMenuItems(
+           ...(state.grouped
+             ? [{ id: "ungroup" as const, label: resolve(msg("Remove from group")) }]
+             : []),
++          ...(state.canLead
++            ? [{ id: "group-lead" as const, label: resolve(msg("Make group lead")) }]
++            : []),
+         ]
+       : []),
+     ...(state.canMoveWorkspace
+@@ -595,7 +603,14 @@ export function buildThreadActionMenuItems(
+         ]
+       : []),
+     ...(state.grouped !== undefined
+-      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
++      ? buildGroupMenuItems(
++          {
++            grouped: state.grouped,
++            groups: state.groups ?? [],
++            ...(state.canLead ? { canLead: true } : {}),
++          },
++          resolve,
++        )
+       : []),
+     {
+       id: "rename",
+diff --git a/apps/web/src/contextMenuFallback.ts b/apps/web/src/contextMenuFallback.ts
+index 13b96aeb83..e3a711dc2a 100644
+--- a/apps/web/src/contextMenuFallback.ts
++++ b/apps/web/src/contextMenuFallback.ts
+@@ -129,6 +129,15 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
+     },
+     { tag: "circle", attrs: { cx: "12", cy: "12", r: "3" } },
+   ],
++  crown: [
++    {
++      tag: "path",
++      attrs: {
++        d: "M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z",
++      },
++    },
++    { tag: "path", attrs: { d: "M5 21h14" } },
++  ],
+   ungroup: [
+     { tag: "rect", attrs: { width: "8", height: "6", x: "5", y: "4", rx: "1" } },
+     { tag: "rect", attrs: { width: "8", height: "6", x: "11", y: "14", rx: "1" } },
+diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
+index eb915c7e31..fbe4c23822 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.ts
+@@ -1,6 +1,8 @@
+ import {
++  canLeadThreadGroup,
+   joinableGroups,
+   openThreadGroupDialog,
++  promotedToGroupLead,
+   ungrouped,
+   useSetThreadGroups,
+ } from "../components/ThreadGroupDialog";
+@@ -164,7 +166,7 @@ export function useThreadActionMenu(input: {
+         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
+         isPoppedOut: wasPoppedOut,
+         canRename: onStartRename !== undefined,
+-        ...(groups ? { grouped: !!thread.group, groups } : {}),
++        ...(groups ? { grouped: !!thread.group, canLead: canLeadThreadGroup(thread), groups } : {}),
+         branch: thread.branch ?? null,
+         isPinned: thread.pinnedAt != null,
+         isSettled: supports.settlement && thread.settledOverride === "settled",
+@@ -244,6 +246,9 @@ export function useThreadActionMenu(input: {
+         case "ungroup":
+           void setThreadGroups(ungrouped([thread]));
+           return;
++        case "group-lead":
++          void setThreadGroups(promotedToGroupLead(thread));
++          return;
+         case "find":
+           onFind?.(threadRef);
+           return;
+diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+index 6433a3c2fc..bdda8bce36 100644
+--- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
++++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+@@ -221,6 +221,7 @@
+   "apps/web/src/components/Sidebar.browser.test.tsx",
+   "apps/web/src/components/Sidebar.folderPins.browser.test.tsx",
+   "apps/web/src/components/Sidebar.leadGroup.browser.test.tsx",
++  "apps/web/src/components/Sidebar.leadPromote.browser.test.tsx",
+   "apps/web/src/components/Sidebar.search.browser.test.tsx",
+   "apps/web/src/components/Sidebar.shortcuts.browser.test.tsx",
+   "apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts",
+diff --git a/packages/client-runtime/src/state/threadGroupLead.test.ts b/packages/client-runtime/src/state/threadGroupLead.test.ts
+index 200f5ddafb..49f46ec4f7 100644
+--- a/packages/client-runtime/src/state/threadGroupLead.test.ts
++++ b/packages/client-runtime/src/state/threadGroupLead.test.ts
+@@ -32,4 +32,16 @@ describe("threadGroupLead", () => {
+       threadGroupLead([thread("lead", undefined, other), thread("x", "lead")]),
+     ).toBeUndefined();
+   });
++
++  it("is the promoted member, over the one the others were launched by", () => {
++    const pick = { ...thread("pick"), group: { lead: "pick" as ThreadId } };
++    const members = [thread("lead"), thread("x", "lead"), pick];
++    expect(threadGroupLead(members)).toBe(pick);
++  });
++
++  it("falls back to the launcher while the promoted member is not listed", () => {
++    const lead = thread("lead");
++    const members = [lead, { ...thread("x", "lead"), group: { lead: "gone" as ThreadId } }];
++    expect(threadGroupLead(members)).toBe(lead);
++  });
+ });
+diff --git a/packages/client-runtime/src/state/threadGroupLead.ts b/packages/client-runtime/src/state/threadGroupLead.ts
+index 0a5bf1b8cc..1dbbe52fda 100644
+--- a/packages/client-runtime/src/state/threadGroupLead.ts
++++ b/packages/client-runtime/src/state/threadGroupLead.ts
+@@ -4,9 +4,13 @@ type Member = {
+   readonly environmentId: EnvironmentId;
+   readonly id: ThreadId;
+   readonly openedByThreadId?: ThreadId | undefined;
++  readonly group?: { readonly lead?: ThreadId | undefined } | null | undefined;
+ };
+ 
+ export function threadGroupLead<T extends Member>(members: readonly T[]): T | undefined {
++  const chosen = members.find((member) => member.group?.lead)?.group?.lead;
++  const promoted = chosen && members.find((member) => member.id === chosen);
++  if (promoted) return promoted;
+   const opened = new Map<string, number>();
+   for (const member of members) {
+     if (member.openedByThreadId === undefined) continue;
+diff --git a/packages/client-runtime/src/state/threadGroups.ts b/packages/client-runtime/src/state/threadGroups.ts
+index 89f6f8d584..e7f8c2f086 100644
+--- a/packages/client-runtime/src/state/threadGroups.ts
++++ b/packages/client-runtime/src/state/threadGroups.ts
+@@ -248,7 +248,11 @@ export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+   // A member that joined from an older client may lack the icon.
+   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
+     .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
+-    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
++    .map((members) => {
++      const group = (members.find((thread) => thread.group?.icon) ?? members[0]!).group!;
++      const lead = members.find((thread) => thread.group?.lead)?.group?.lead;
++      return lead && !group.lead ? { ...group, lead } : group;
++    })
+     .sort((a, b) => a.name.localeCompare(b.name));
+ }
+ 
+@@ -262,7 +266,10 @@ export function createListedThreadGroupsCache() {
+   return (threads: readonly Listed[]) => {
+     const groups = listedThreadGroups(threads);
+     const key = groups
+-      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
++      .map(
++        (group) =>
++          `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}\u0000${group.lead ?? ""}`,
++      )
+       .join("\n");
+     if (key !== previousKey) {
+       previous = groups;
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index 267a65daa1..b57eedd036 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -592,6 +592,7 @@ export const ThreadGroup = Schema.Struct({
+   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
+   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+   icon: Schema.optional(ProjectIconOverride),
++  lead: Schema.optional(ThreadId),
+ });
+ export type ThreadGroup = typeof ThreadGroup.Type;
+ 
+@@ -605,7 +606,10 @@ const iconKey = (icon: ProjectIconOverride | undefined) =>
+ export const sameThreadGroup = (
+   a: ThreadGroup | null | undefined,
+   b: ThreadGroup | null | undefined,
+-) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
++) => a?.id === b?.id &&
++  a?.name === b?.name &&
++  a?.lead === b?.lead &&
++  iconKey(a?.icon) === iconKey(b?.icon);
+ 
+ export const OrchestrationV2AppThread = Schema.Struct({
+   ...OrchestrationV2CreationFields,

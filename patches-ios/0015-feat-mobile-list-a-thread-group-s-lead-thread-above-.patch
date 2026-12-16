@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 16 Dec 2026 16:45:16 +0100
+Subject: [PATCH 15/17] feat(mobile): list a thread group's lead thread above
+ its heading
+
+---
+ .../features/threads/threadList.lead.test.ts  | 67 +++++++++++++++++++
+ .../src/state/threadListLayout.ts             | 16 ++++-
+ 2 files changed, 80 insertions(+), 3 deletions(-)
+ create mode 100644 apps/mobile/src/features/threads/threadList.lead.test.ts
+
+diff --git a/apps/mobile/src/features/threads/threadList.lead.test.ts b/apps/mobile/src/features/threads/threadList.lead.test.ts
+new file mode 100644
+index 0000000000..78ba8843cd
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadList.lead.test.ts
+@@ -0,0 +1,67 @@
++import { EnvironmentId, ThreadId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
++import { buildThreadListItems } from "./threadList";
++
++const environmentId = EnvironmentId.make("environment-1");
++const group = { id: "g", name: "Group" };
++const modelSelection = makeRawThreadShell({}).modelSelection;
++
++function settled(id: string, minute: number, openedBy?: string) {
++  return makeThreadShellFixture({
++    environmentId,
++    id: ThreadId.make(id),
++    title: id,
++    modelSelection,
++    group,
++    settledOverride: "settled",
++    settledAt: new Date(Date.UTC(2026, 4, 1, 0, minute)).toISOString(),
++    ...(openedBy ? { openedByThreadId: ThreadId.make(openedBy) } : {}),
++  });
++}
++
++function layout(expanded: boolean) {
++  return buildThreadListItems({
++    threads: [settled("c1", 99, "lead"), settled("lead", 98), settled("c2", 97, "lead")],
++    environmentId: null,
++    searchQuery: "",
++    now: "2026-06-02T00:00:00.000Z",
++    toggledGroupKeys: new Set(expanded ? ["settled:g"] : []),
++  });
++}
++
++describe("buildThreadListItems with a group lead", () => {
++  it("lists the lead first as a plain row and puts the heading under it", () => {
++    const { items, groupHeadings } = layout(true);
++    expect(items.map((item) => item.thread.id)).toEqual(["lead", "c1", "c2"]);
++    expect(items[0]!.outline).toBeUndefined();
++    expect(items[1]!.outline).toBeDefined();
++    expect(items[2]!.groupEnd).toBe(true);
++    expect(groupHeadings).toHaveLength(1);
++    expect(groupHeadings![0]!.index).toBe(1);
++    expect(groupHeadings![0]!.heading).toMatchObject({ count: 2, collapsed: false });
++  });
++
++  it("keeps the lead listed when the group is collapsed", () => {
++    const { items, groupHeadings } = layout(false);
++    expect(items.map((item) => item.thread.id)).toEqual(["lead"]);
++    expect(groupHeadings![0]!.heading).toMatchObject({ count: 2, collapsed: true });
++  });
++
++  it("keeps a plain heading when the lead is the group's only thread", () => {
++    const only = makeThreadShellFixture({
++      ...settled("lead", 98),
++      group: { ...group, lead: ThreadId.make("lead") },
++    });
++    const { items, groupHeadings } = buildThreadListItems({
++      threads: [only],
++      environmentId: null,
++      searchQuery: "",
++      now: "2026-06-02T00:00:00.000Z",
++      toggledGroupKeys: new Set(["settled:g"]),
++    });
++    expect(items.map((item) => item.thread.id)).toEqual(["lead"]);
++    expect(groupHeadings![0]!.heading).toMatchObject({ count: 1 });
++  });
++});
+diff --git a/packages/client-runtime/src/state/threadListLayout.ts b/packages/client-runtime/src/state/threadListLayout.ts
+index d63150c511..405a8b8f61 100644
+--- a/packages/client-runtime/src/state/threadListLayout.ts
++++ b/packages/client-runtime/src/state/threadListLayout.ts
+@@ -7,6 +7,7 @@ import {
+   threadGroupCollapsed,
+   threadGroups,
+   threadGroupPullRequestCount,
++  threadGroupLead,
+ } from "./threadGroups.ts";
+ import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+ import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t3tools/contracts";
+@@ -663,7 +664,9 @@ export function layoutThreadGroupSection(input: {
+   const outlines = threadGroupRows(threads);
+   const shown: EnvironmentThreadShell[] = [];
+   const collapsedIds = new Set<string>();
++  const leads = new Set<EnvironmentThreadShell>();
+   for (const thread of threads) {
++    if (leads.has(thread)) continue;
+     const key = `${thread.environmentId}:${thread.id}`;
+     const group = thread.group;
+     if (!group) {
+@@ -679,8 +682,14 @@ export function layoutThreadGroupSection(input: {
+       const selected = members.find(
+         (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
+       );
+-      const last = collapsed ? selected : members.at(-1);
+-      if (last) ends.add(last);
++      const lead = members.length > 1 ? threadGroupLead(members) : undefined;
++      if (lead) {
++        leads.add(lead);
++        outlines.delete(lead);
++        shown.push(lead);
++      }
++      const last = collapsed ? selected : members.findLast((member) => member !== lead);
++      if (last && last !== lead) ends.add(last);
+       if (selected) activeIds.add(group.id);
+       headings.push({
+         index: input.startIndex + shown.length,
+@@ -688,7 +697,7 @@ export function layoutThreadGroupSection(input: {
+           key: `group:${section}:${group.id}`,
+           group: members[0]!.group!,
+           section,
+-          count: members.length,
++          count: lead ? members.length - 1 : members.length,
+           partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
+           collapsed,
+           active: selected !== undefined,
+@@ -702,6 +711,7 @@ export function layoutThreadGroupSection(input: {
+         },
+       });
+     }
++    if (leads.has(thread)) continue;
+     if (!collapsedIds.has(group.id) || key === input.selectedThreadKey) shown.push(thread);
+   }
+   return { threads: shown, outlines, headings, ends, activeIds };
