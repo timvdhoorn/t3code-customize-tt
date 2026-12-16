@@ -5,6 +5,9 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6329: #50768 made adapters lazy: `CodexDriver` uses `makeLazyProviderAdapter` (usage-limits reader in its options).
+- 6329: the Claude session interface moved to `ClaudeAdapterSupport.ts` (`contextCategories` there).
+- 6329: #56956 landed, old tt `0025` dropped; `0006` keeps upstream's `formatSelectedEffort` with the default-effort fallback.
 - 6316: the Boring sidebar folder name gets a tooltip when cut off (`cutOffName`, `observeResize`); `0017` keeps it beside its `useSortable` drag.
 - 6316: #56954, #56986, #56985 landed; the 6303 cherry-picks went and #56959's new head is rebased on 6316, so `0026` is its three commits squashed.
 - 6303: the global `m` resolver is gone on web and mobile (`~/i18n/messages` only exports types) and `gt-i18n` has no `mFallback`; default resolvers use `mSource`, components `useMessages()`.
@@ -110,4 +113,3 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - Browser tests on a fake clock: vitest-browser advances it 50 ms per 50 ms of real time a command (`userEvent.hover`, `click`) is pending.
 - So a check that something has not happened yet after such a command holds the clock during it (`hoverWithClockHeld` in `SidebarThreadRow.workers.browser.test.tsx`); the Macs' hovers take 50 to 160 ms, devbox1's less.
 - 5138: a browser test file that fails with `Failed to fetch dynamically imported module` right after a fresh install is a Vite flake; rerun `checks`.
-- 5098: the sidebar meta line shows the environment, not the branch (#40736); row fixtures pass `environmentLabel`.
