@@ -1,30 +1,31 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Wed, 16 Dec 2026 16:40:02 +0100
-Subject: [PATCH 27/29] feat(web): show a thread group's lead thread as its
+Subject: [PATCH 26/28] feat(web): show a thread group's lead thread as its
  heading
 
 ---
- .../Sidebar.leadGroup.browser.test.tsx        | 81 +++++++++++++++++++
- apps/web/src/components/Sidebar.tsx           | 15 +++-
- .../components/sidebar/SidebarThreadGroup.tsx | 28 ++++++-
- apps/web/test/fakeEnvironment.ts              |  6 ++
- .../legacy-mock-soup-allowlist.json           |  1 +
- packages/client-runtime/src/state/models.ts   |  2 +
- .../src/state/threadGroupLead.test.ts         | 35 ++++++++
- .../src/state/threadGroupLead.ts              | 32 ++++++++
- .../client-runtime/src/state/threadGroups.ts  |  2 +
- 9 files changed, 196 insertions(+), 6 deletions(-)
+ .../Sidebar.leadGroup.browser.test.tsx        | 131 ++++++++++++++++++
+ apps/web/src/components/Sidebar.tsx           |  25 ++--
+ .../components/sidebar/SidebarThreadGroup.tsx |  31 ++++-
+ .../components/sidebar/SidebarThreadRow.tsx   |   9 +-
+ apps/web/test/fakeEnvironment.ts              |   6 +
+ .../legacy-mock-soup-allowlist.json           |   1 +
+ packages/client-runtime/src/state/models.ts   |   2 +
+ .../src/state/threadGroupLead.test.ts         |  35 +++++
+ .../src/state/threadGroupLead.ts              |  32 +++++
+ .../client-runtime/src/state/threadGroups.ts  |   2 +
+ 10 files changed, 260 insertions(+), 14 deletions(-)
  create mode 100644 apps/web/src/components/Sidebar.leadGroup.browser.test.tsx
  create mode 100644 packages/client-runtime/src/state/threadGroupLead.test.ts
  create mode 100644 packages/client-runtime/src/state/threadGroupLead.ts
 
 diff --git a/apps/web/src/components/Sidebar.leadGroup.browser.test.tsx b/apps/web/src/components/Sidebar.leadGroup.browser.test.tsx
 new file mode 100644
-index 0000000000..de25d9e13a
+index 0000000000..06f3bfdb58
 --- /dev/null
 +++ b/apps/web/src/components/Sidebar.leadGroup.browser.test.tsx
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,131 @@
 +import { createMemoryHistory } from "@tanstack/react-router";
 +import { ThreadId } from "@t3tools/contracts";
 +import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -39,11 +40,12 @@ index 0000000000..de25d9e13a
 +import { __setClientSettingsForTests } from "~/hooks/useSettings";
 +import { getRouter } from "~/router";
 +import {
++  dispatchedCommands,
 +  installFakeEnvironment,
 +  threadWithHistory,
 +  type FakeDriver,
 +} from "../../test/fakeEnvironment";
-+import { render } from "../../test/render";
++import { act, render } from "../../test/render";
 +
 +vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
 +  const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -106,11 +108,60 @@ index 0000000000..de25d9e13a
 +  await expect.element(page.getByText("Thread conflict")).not.toBeInTheDocument();
 +  await expect.element(page.getByText("Thread lead", { exact: true }).first()).toBeVisible();
 +});
++
++it("reorders another group's members while a group shows its lead", async () => {
++  localStorage.clear();
++  await page.viewport(1280, 800);
++  using _environment = installFakeEnvironment(fixtures(), {
++    acceptCommands: true,
++    settings: { threadGroupsEnabled: true },
++  });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++
++  await expect.element(page.getByText("Thread plain2")).toBeVisible();
++  const row = (name: string) =>
++    page.getByText(name, { exact: true }).element().closest("li")!.getBoundingClientRect();
++  const frame = () => act(() => Promise.resolve());
++  const pointer = (type: string, y: number, buttons: number) =>
++    new PointerEvent(type, {
++      bubbles: true,
++      cancelable: true,
++      isPrimary: true,
++      pointerId: 1,
++      button: 0,
++      buttons,
++      clientX: row("Thread plain").left + 40,
++      clientY: y,
++    });
++  const start = row("Thread plain").top + row("Thread plain").height / 2;
++  const end = row("Thread plain2").bottom - row("Thread plain2").height / 4;
++  page
++    .getByText("Thread plain", { exact: true })
++    .element()
++    .dispatchEvent(pointer("pointerdown", start, 1));
++  for (let step = 0; step <= 8; step++) {
++    await frame();
++    document.dispatchEvent(pointer("pointermove", start + 8 + ((end - start - 8) * step) / 8, 1));
++  }
++  await frame();
++  document.dispatchEvent(pointer("pointerup", end, 0));
++
++  await expect
++    .poll(() => dispatchedCommands().map((command) => command.type))
++    .toContain("thread.active.reorder");
++  expect(dispatchedCommands().filter((command) => command.type === "thread.group.set")).toEqual([]);
++});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index ae865b6ec3..05ca3b8923 100644
+index 52be6ba7e4..3a21c7c4ac 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -2470,7 +2470,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2468,7 +2468,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              section,
              group,
              // A collapsed group keeps the open thread's row, so the user can see where they are.
@@ -121,23 +172,23 @@ index ae865b6ec3..05ca3b8923 100644
            },
          ];
        });
-@@ -3994,7 +3996,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3992,8 +3994,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                        );
                        const isCard =
                          section === "active" || section === "pinned" || section === "working";
 -                      const outline = outlines.get(threadKey);
+-                      const rowVariant = outline
 +                      const grouped = outlines.get(threadKey);
 +                      const outline = grouped?.lead === thread ? undefined : grouped;
-                       const rowVariant = outline
++                      const rowVariant = grouped
                          ? "outline"
                          : folderRow
-@@ -4012,12 +4015,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-                           sortableDisabled={
-                             renamingThreadKey === threadKey ||
+                           ? folderRowsMultiline
+@@ -4012,17 +4015,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              !draggableThreadKeys.has(threadKey) ||
-+                            grouped !== outline ||
                              optimisticDrop !== null
                            }
++                          sortableInert={grouped !== outline}
                            thread={thread}
                            variant={rowVariant}
                            lastInGroup={
@@ -148,18 +199,29 @@ index ae865b6ec3..05ca3b8923 100644
                            }
                            followsGroupDrag={outline !== undefined && outline === draggedOutline}
                            dragInGroup={
-@@ -4170,6 +4176,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+-                            dragState?.activeKey === threadKey && !isContextDrag
+-                              ? dragState.targetSection !== "settled" &&
+-                                dragState.targetGroup !== null
+-                              : null
++                            grouped !== outline
++                              ? false
++                              : dragState?.activeKey === threadKey && !isContextDrag
++                                ? dragState.targetSection !== "settled" &&
++                                  dragState.targetGroup !== null
++                                : null
+                           }
+                           activeGroup={outline?.active}
+                           groupTint={
+@@ -4168,6 +4176,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                  attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                              }}
                              onToggle={() => toggleGroup(outline.section, outline.group.id)}
-+                            leadRow={
-+                              outline.lead && renderThreadRow(outline.lead, outline.section)
-+                            }
++                            leadRow={outline.lead && renderThreadRow(outline.lead, outline.section)}
                              onSettle={() => {
                                if (!checkThreadOperations(outline.members, true, messages)) return;
                                if (outline.section === "settled") {
 diff --git a/apps/web/src/components/sidebar/SidebarThreadGroup.tsx b/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
-index d4e779aa5e..4404c05542 100644
+index d4e779aa5e..fbf3abdc3d 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
 @@ -1,6 +1,6 @@
@@ -249,18 +311,57 @@ index d4e779aa5e..4404c05542 100644
        <SidebarGroupNewThreadButton
          groupName={group.name}
          countLabel={`${members.length}${props.outline.partial ? "+" : ""}`}
-@@ -565,6 +582,11 @@ export function SidebarThreadGroup(props: {
+@@ -565,6 +582,14 @@ export function SidebarThreadGroup(props: {
            </MenuItem>
          </MenuPopup>
        </Menu>
 +      {props.leadRow ? (
-+        <ul className="ms-6 min-w-0 basis-[calc(100%-1.5rem)] rounded-lg ring-1 ring-border">
++        <ul
++          data-group-lead-row
++          className="ms-5 min-w-0 basis-[calc(100%-1.25rem)] rounded-lg ring-1 ring-border"
++        >
 +          {props.leadRow}
 +        </ul>
 +      ) : null}
      </li>
    );
  }
+diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+index 9fc4a69d2d..094fbae643 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+@@ -613,6 +613,7 @@ export function sidebarCardHeightRem(input: {
+ export const SIDEBAR_GROUP_DRAG_OFFSET = "--sidebar-group-drag-y";
+ export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
+ export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
++export const SIDEBAR_SORTABLE_INERT = { draggable: true, droppable: true } as const;
+ 
+ // Takes the row's props rather than a render function: a closure from the
+ // sidebar body is new on every sidebar render, which rebuilt the bag and
+@@ -621,18 +622,20 @@ export function SortableThreadRow(
+   props: Omit<SidebarThreadRowProps, "sortable"> & {
+     sortableId: string;
+     sortableDisabled: boolean;
++    sortableInert?: boolean;
+     contextDrag: boolean;
+   },
+ ) {
+-  const { sortableId, sortableDisabled, contextDrag, ...rowProps } = props;
++  const { sortableId, sortableDisabled, sortableInert, contextDrag, ...rowProps } = props;
+   const canOperateThread = useEnvironmentScope(
+     rowProps.thread.environmentId,
+     AuthOrchestrationOperateScope,
+   );
+   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+     id: sortableId,
+-    disabled:
+-      sortableDisabled || !canOperateThread
++    disabled: sortableInert
++      ? SIDEBAR_SORTABLE_INERT
++      : sortableDisabled || !canOperateThread
+         ? SIDEBAR_SORTABLE_DRAG_DISABLED
+         : SIDEBAR_SORTABLE_DRAG_ENABLED,
+     animateLayoutChanges: animateSidebarLayoutChanges,
 diff --git a/apps/web/test/fakeEnvironment.ts b/apps/web/test/fakeEnvironment.ts
 index 1628c4ca90..a720d22bb0 100644
 --- a/apps/web/test/fakeEnvironment.ts

@@ -1,0 +1,728 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 16 Dec 2026 16:44:54 +0100
+Subject: [PATCH 27/28] feat(web): toggle ttmode for the next message from a
+ composer pill
+
+---
+ apps/server/src/auth/RpcAuthorization.ts      |   1 +
+ .../src/observability/RpcInstrumentation.ts   |   1 +
+ .../src/orchestration-v2/ThreadTtmode.test.ts | 117 ++++++++++++++++++
+ .../src/orchestration-v2/ThreadTtmode.ts      |  35 ++++++
+ apps/server/src/ws.ts                         |  11 ++
+ apps/web/src/components/ChatView.tsx          |  12 ++
+ apps/web/src/components/chat/ChatComposer.tsx |   5 +
+ .../components/chat/ComposerControlsBar.tsx   |  11 ++
+ .../ComposerTtmodeToggle.browser.test.tsx     |  63 ++++++++++
+ .../components/chat/ComposerTtmodeToggle.tsx  |  34 +++++
+ apps/web/src/state/threadTtmode.ts            |  25 ++++
+ .../legacy-mock-soup-allowlist.json           |   1 +
+ packages/client-runtime/package.json          |   4 +
+ .../client-runtime/src/state/orchestration.ts |   4 +
+ .../client-runtime/src/state/ttmode.test.ts   |  48 +++++++
+ packages/client-runtime/src/state/ttmode.ts   |  34 +++++
+ packages/contracts/src/index.ts               |   1 +
+ packages/contracts/src/orchestrationV2.ts     |   9 ++
+ packages/contracts/src/rpc.ts                 |   7 ++
+ packages/contracts/src/threadTtmode.ts        |  12 ++
+ 20 files changed, 435 insertions(+)
+ create mode 100644 apps/server/src/orchestration-v2/ThreadTtmode.test.ts
+ create mode 100644 apps/server/src/orchestration-v2/ThreadTtmode.ts
+ create mode 100644 apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx
+ create mode 100644 apps/web/src/components/chat/ComposerTtmodeToggle.tsx
+ create mode 100644 apps/web/src/state/threadTtmode.ts
+ create mode 100644 packages/client-runtime/src/state/ttmode.test.ts
+ create mode 100644 packages/client-runtime/src/state/ttmode.ts
+ create mode 100644 packages/contracts/src/threadTtmode.ts
+
+diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
+index 02fbf0cbb0..4775a8aa1b 100644
+--- a/apps/server/src/auth/RpcAuthorization.ts
++++ b/apps/server/src/auth/RpcAuthorization.ts
+@@ -61,6 +61,7 @@ export const RPC_REQUIRED_SCOPES = {
+   [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.getThreadActivity]: AuthOrchestrationReadScope,
++  [ORCHESTRATION_V2_WS_METHODS.getThreadTtmode]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: AuthOrchestrationReadScope,
+   [ORCHESTRATION_V2_WS_METHODS.launchThread]: AuthOrchestrationOperateScope,
+diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
+index 5b80461b5f..1c265c8755 100644
+--- a/apps/server/src/observability/RpcInstrumentation.ts
++++ b/apps/server/src/observability/RpcInstrumentation.ts
+@@ -30,6 +30,7 @@ const RPC_AGGREGATES = {
+   [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: "orchestration",
+   [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: "orchestration",
+   [ORCHESTRATION_V2_WS_METHODS.getThreadActivity]: "orchestration",
++  [ORCHESTRATION_V2_WS_METHODS.getThreadTtmode]: "orchestration",
+   [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: "orchestrationV2",
+   [ORCHESTRATION_V2_WS_METHODS.launchThread]: "orchestration",
+   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: "orchestrationV2",
+diff --git a/apps/server/src/orchestration-v2/ThreadTtmode.test.ts b/apps/server/src/orchestration-v2/ThreadTtmode.test.ts
+new file mode 100644
+index 0000000000..1acc93290d
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/ThreadTtmode.test.ts
+@@ -0,0 +1,117 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { ThreadId } from "@t3tools/contracts";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import { assert, it } from "@effect/vitest";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Path from "effect/Path";
++import * as SqlClient from "effect/sql/SqlClient";
++
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import { readThreadTtmode } from "./ThreadTtmode.ts";
++
++const insertThread = (
++  sql: SqlClient.SqlClient,
++  thread: {
++    readonly id: string;
++    readonly activeProviderThreadId: string | null;
++  },
++) =>
++  sql`
++    INSERT INTO orchestration_v2_projection_threads (
++      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
++      active_provider_thread_id, created_at, updated_at, payload_json
++    ) VALUES (
++      ${thread.id}, 'project-1', ${thread.id}, 'claudeAgent', 'full-access', 'default',
++      ${thread.activeProviderThreadId}, '2026-12-16T10:00:00.000Z', '2026-12-16T10:00:00.000Z', '{}'
++    )
++  `;
++
++const insertProviderThread = (
++  sql: SqlClient.SqlClient,
++  providerThread: { readonly id: string; readonly threadId: string; readonly payload: string },
++) =>
++  sql`
++    INSERT INTO orchestration_v2_projection_provider_threads (
++      provider_thread_id, thread_id, provider, status, updated_at, payload_json
++    ) VALUES (
++      ${providerThread.id}, ${providerThread.threadId}, 'claudeAgent', 'idle',
++      '2026-12-16T10:00:00.000Z', ${providerThread.payload}
++    )
++  `;
++
++const nativeRef = (nativeId: string) =>
++  JSON.stringify({ nativeThreadRef: { driver: "claudeAgent", nativeId, strength: "strong" } });
++
++it.effect(
++  "reports ttmode when the active provider session has a marker in the home directory",
++  () =>
++    Effect.gen(function* () {
++      const sql = yield* SqlClient.SqlClient;
++      const fileSystem = yield* FileSystem.FileSystem;
++      const path = yield* Path.Path;
++      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ttmode-" });
++      const markers = path.join(home, ".local", "state", "ttmode");
++      yield* fileSystem.makeDirectory(markers, { recursive: true });
++      yield* fileSystem.writeFileString(path.join(markers, "session-current"), "");
++      yield* fileSystem.writeFileString(path.join(markers, "session-old"), "");
++
++      yield* insertProviderThread(sql, {
++        id: "provider-old",
++        threadId: "marked",
++        payload: nativeRef("session-old"),
++      });
++      yield* insertProviderThread(sql, {
++        id: "provider-current",
++        threadId: "marked",
++        payload: nativeRef("session-current"),
++      });
++      yield* insertThread(sql, { id: "marked", activeProviderThreadId: "provider-current" });
++
++      yield* insertProviderThread(sql, {
++        id: "provider-switched",
++        threadId: "switched",
++        payload: nativeRef("session-unmarked"),
++      });
++      yield* insertProviderThread(sql, {
++        id: "provider-before-switch",
++        threadId: "switched",
++        payload: nativeRef("session-old"),
++      });
++      yield* insertThread(sql, { id: "switched", activeProviderThreadId: "provider-switched" });
++
++      yield* insertProviderThread(sql, {
++        id: "provider-escape",
++        threadId: "escape",
++        payload: nativeRef("../ttmode/session-current"),
++      });
++      yield* insertThread(sql, { id: "escape", activeProviderThreadId: "provider-escape" });
++
++      yield* insertProviderThread(sql, {
++        id: "provider-broken",
++        threadId: "broken",
++        payload: "not json",
++      });
++      yield* insertThread(sql, { id: "broken", activeProviderThreadId: "provider-broken" });
++
++      yield* insertThread(sql, { id: "unstarted", activeProviderThreadId: null });
++
++      const read = (threadId: string) =>
++        readThreadTtmode(sql, ThreadId.make(threadId)).pipe(
++          Effect.provideService(HostProcess.HomeDirectory, home),
++        );
++      assert.deepEqual(yield* read("marked"), { ttmode: true });
++      assert.deepEqual(yield* read("switched"), { ttmode: false });
++      assert.deepEqual(yield* read("escape"), { ttmode: false });
++      assert.deepEqual(yield* read("broken"), { ttmode: false });
++      assert.deepEqual(yield* read("unstarted"), { ttmode: false });
++      assert.deepEqual(yield* read("unknown"), { ttmode: false });
++
++      yield* fileSystem.remove(markers, { recursive: true });
++      assert.deepEqual(yield* read("marked"), { ttmode: false });
++    }).pipe(
++      Effect.scoped,
++      Effect.provide(Layer.merge(SqlitePersistence.layerMemory, NodeServices.layer)),
++    ),
++);
+diff --git a/apps/server/src/orchestration-v2/ThreadTtmode.ts b/apps/server/src/orchestration-v2/ThreadTtmode.ts
+new file mode 100644
+index 0000000000..278918a134
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/ThreadTtmode.ts
+@@ -0,0 +1,35 @@
++import type { OrchestrationV2ThreadTtmode, ThreadId } from "@t3tools/contracts";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++import * as SqlClient from "effect/sql/SqlClient";
++
++const SESSION_ID = /^[\w.-]{1,128}$/;
++
++export const readThreadTtmode = Effect.fn("ThreadTtmode.readThreadTtmode")(function* (
++  sql: SqlClient.SqlClient,
++  threadId: ThreadId,
++) {
++  const rows = yield* sql<{ readonly native_id: unknown }>`
++    SELECT CASE WHEN json_valid(provider.payload_json)
++      THEN json_extract(provider.payload_json, '$.nativeThreadRef.nativeId')
++      END AS native_id
++    FROM orchestration_v2_projection_threads AS thread
++    JOIN orchestration_v2_projection_provider_threads AS provider
++      ON provider.provider_thread_id = thread.active_provider_thread_id
++    WHERE thread.thread_id = ${threadId}
++  `.pipe(NodeSqliteClient.readOnly);
++  const sessionId = rows[0]?.native_id;
++  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId)) {
++    return { ttmode: false } satisfies OrchestrationV2ThreadTtmode;
++  }
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  const homeDir = yield* HostProcess.HomeDirectory;
++  const ttmode = yield* fileSystem
++    .exists(path.join(homeDir, ".local", "state", "ttmode", sessionId))
++    .pipe(Effect.orElseSucceed(() => false));
++  return { ttmode } satisfies OrchestrationV2ThreadTtmode;
++});
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 9d3a1e1757..190816f65c 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -196,6 +196,7 @@ import {
+   type ShellApplicationEvent,
+ } from "./orchestration-v2/ShellStream.ts";
+ import { readThreadActivity } from "./orchestration-v2/ThreadActivity.ts";
++import { readThreadTtmode } from "./orchestration-v2/ThreadTtmode.ts";
+ import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
+ import {
+   ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+@@ -3746,6 +3747,16 @@ const layerWsRpc = (
+                   }),
+               ),
+             ),
++          [ORCHESTRATION_V2_WS_METHODS.getThreadTtmode]: (input) =>
++            readThreadTtmode(sql, input.threadId).pipe(
++              Effect.mapError(
++                (cause) =>
++                  new OrchestrationV2GetShellSnapshotError({
++                    message: "Failed to load the thread's ttmode",
++                    cause,
++                  }),
++              ),
++            ),
+           [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
+             taskFolders.worktreeThreadIds(input.worktreePath).pipe(
+               Effect.map((threadIds) => ({ threadIds })),
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 68003f5b8c..c86109416b 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -69,6 +69,8 @@ import {
+ import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
+ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
++import { threadTtmode } from "@t3tools/client-runtime/state/ttmode";
++import { useServerThreadTtmode } from "../state/threadTtmode";
+ import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
+ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+@@ -905,6 +907,15 @@ export default function ChatView(props: ChatViewProps) {
+     setHeldOptimisticUserMessages(optimisticState);
+   }
+   const optimisticUserMessages = optimisticState.messages;
++  const serverTtmode = useServerThreadTtmode(
++    environmentId,
++    threadId,
++    serverProjection?.messages.at(-1)?.id,
++  );
++  const ttmodeActive = threadTtmode(
++    [...(serverProjection?.messages ?? []), ...optimisticUserMessages],
++    serverTtmode,
++  );
+   const setOptimisticUserMessages = (action: SetStateAction<ChatMessage[]>) =>
+     setHeldOptimisticUserMessages((state) =>
+       applyOptimisticUserMessagesAction(state, threadId, action),
+@@ -4425,6 +4436,7 @@ export default function ChatView(props: ChatViewProps) {
+                                 supportsQuestionAttachments={supportsQuestionAttachments}
+                                 maxFileAttachmentBytes={maxFileAttachmentBytes}
+                                 routeKind={routeKind}
++                                ttmodeActive={ttmodeActive}
+                                 routeThreadRef={routeThreadRef}
+                                 draftId={draftId}
+                                 activeThreadId={activeThreadId}
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index e5d0d430cd..b4bbef3954 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -279,6 +279,7 @@ import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
+ import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
+ import { readPromptUltrathink } from "./TraitsPicker";
++import { promptTtmode } from "@t3tools/client-runtime/state/ttmode";
+ import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
+ import {
+   buildAttachmentVideoPreview,
+@@ -487,6 +488,7 @@ export interface ChatComposerProps {
+   routeKind: "server" | "draft";
+   routeThreadRef: ScopedThreadRef;
+   draftId: DraftId | null;
++  ttmodeActive?: boolean | undefined;
+   multipleModelSelections: ReadonlyArray<ModelSelection> | null;
+   supportsMultipleModels: boolean;
+   onMultipleModelSelectionsChange: React.Dispatch<
+@@ -1548,6 +1550,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   };
+   const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
+   const promptUltrathink = readPromptUltrathink(prompt);
++  const ttmodeActive = props.ttmodeActive === true;
+ 
+   const [inlineRestingControlsHost, setInlineRestingControlsHost] = useState<HTMLDivElement | null>(
+     null,
+@@ -3284,6 +3287,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+         composerModelOptions={composerModelOptions}
+         reportedModelSelection={reportedModelSelection}
+         promptUltrathink={promptUltrathink}
++        ttmodeActive={ttmodeActive}
++        promptTtmode={promptTtmode(prompt, ttmodeActive)}
+         onPromptEdit={editPromptFromTraitsStable}
+         compatibleRuntimeMode={compatibleRuntimeMode}
+         defaultRuntimeMode={props.defaultRuntimeMode}
+diff --git a/apps/web/src/components/chat/ComposerControlsBar.tsx b/apps/web/src/components/chat/ComposerControlsBar.tsx
+index a155da887a..bd56eff10f 100644
+--- a/apps/web/src/components/chat/ComposerControlsBar.tsx
++++ b/apps/web/src/components/chat/ComposerControlsBar.tsx
+@@ -6,6 +6,7 @@ import { useGT, useMessages } from "gt-react";
+ import { CircleAlertIcon } from "lucide-react";
+ import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+ import { ComposerControl } from "./ComposerControl";
++import { ComposerTtmodeToggle } from "./ComposerTtmodeToggle";
+ import {
+   ComposerFooterModeControls,
+   ComposerModelPicker,
+@@ -53,6 +54,8 @@ export function ComposerControlsBar(props: {
+   composerModelOptions: ReturnType<typeof useComposerProviderModel>["composerModelOptions"];
+   reportedModelSelection: ChatComposerProps["reportedModelSelection"];
+   promptUltrathink: PromptUltrathink;
++  ttmodeActive: boolean;
++  promptTtmode: boolean;
+   onPromptEdit: (edit: (prompt: string) => string) => void;
+   effortDisplay: EffortDisplay;
+   /** The strip under a new thread names the permissions, so the row does not repeat them. */
+@@ -269,6 +272,14 @@ export function ComposerControlsBar(props: {
+   ) : (
+     <>
+       {composerModelPicker}
++      <ComposerTtmodeToggle
++        threadActive={props.ttmodeActive}
++        active={props.promptTtmode}
++        provider={selectedProvider}
++        size={controlSize}
++        iconOnly={composerControlsCollapsed}
++        onPromptEdit={onPromptEdit}
++      />
+ 
+       <>
+         {restingBlockDefs.map((def, index) => {
+diff --git a/apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx b/apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx
+new file mode 100644
+index 0000000000..6371d04b75
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx
+@@ -0,0 +1,63 @@
++import { createMemoryHistory } from "@tanstack/react-router";
++import { ThreadId } from "@t3tools/contracts";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++
++import { AppRoot } from "~/AppRoot";
++import "~/components/ChatView";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { getRouter } from "~/router";
++import {
++  ENVIRONMENT_ID,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../../test/fakeEnvironment";
++import { render } from "../../../test/render";
++
++vi.mock(
++  "../../../../../packages/client-runtime/src/connection/driver.ts",
++  async (importOriginal) => {
++    const [actual, { fakeDriver }, Layer] = await Promise.all([
++      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++      import("../../../test/fakeEnvironment"),
++      import("effect/Layer"),
++    ]);
++    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++  },
++);
++
++const fixtures = () => [threadWithHistory("lead", 1)];
++
++it.each([
++  [390, 844],
++  [1280, 800],
++] as const)(
++  "toggles ttmode for the next message from the composer at %ipx",
++  async (width, height) => {
++    localStorage.clear();
++    await page.viewport(width, height);
++    using _environment = installFakeEnvironment(fixtures());
++    __setClientSettingsForTests({
++      ...DEFAULT_CLIENT_SETTINGS,
++      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++    });
++    const router = getRouter(
++      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${ThreadId.make("lead")}`] }),
++    );
++    await router.load();
++    await using _app = await render(<AppRoot router={router} />, { router: false });
++
++    const pill = page.getByRole("button", { name: "ttmode", exact: true });
++    await expect.element(pill).toHaveAttribute("aria-pressed", "false");
++    await userEvent.click(pill);
++    await expect.element(pill).toHaveAttribute("aria-pressed", "true");
++    await expect.element(page.getByText("$ttmode", { exact: false }).first()).toBeVisible();
++    await userEvent.click(pill);
++    await expect.element(pill).toHaveAttribute("aria-pressed", "false");
++  },
++);
+diff --git a/apps/web/src/components/chat/ComposerTtmodeToggle.tsx b/apps/web/src/components/chat/ComposerTtmodeToggle.tsx
+new file mode 100644
+index 0000000000..4adbfbde89
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerTtmodeToggle.tsx
+@@ -0,0 +1,34 @@
++import { toggleTtmodePrompt } from "@t3tools/client-runtime/state/ttmode";
++import type { ProviderDriverKind } from "@t3tools/contracts";
++import { useGT } from "gt-react";
++import { ListChecksIcon } from "lucide-react";
++
++import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
++
++export function ComposerTtmodeToggle(props: {
++  threadActive: boolean;
++  active: boolean;
++  provider: ProviderDriverKind;
++  size: ComposerControlSize;
++  iconOnly: boolean;
++  onPromptEdit: (edit: (prompt: string) => string) => void;
++}) {
++  const gt = useGT();
++  const command = props.provider === "codex" ? "$ttmode" : "/ttmode";
++  return (
++    <ComposerControl
++      size={props.size}
++      className="aria-pressed:border-primary/40 aria-pressed:bg-primary/16 aria-pressed:text-primary aria-pressed:hover:bg-primary/22 dark:aria-pressed:text-info-foreground aria-pressed:[&_svg]:text-current!"
++      title={gt`ttmode for the next message`}
++      aria-pressed={props.active}
++      aria-label="ttmode"
++      data-composer-ttmode
++      onClick={() =>
++        props.onPromptEdit((prompt) => toggleTtmodePrompt(prompt, props.threadActive, command))
++      }
++    >
++      <ComposerControlIcon icon={ListChecksIcon} size={props.size} />
++      {props.iconOnly ? null : <span data-composer-control-label>ttmode</span>}
++    </ComposerControl>
++  );
++}
+diff --git a/apps/web/src/state/threadTtmode.ts b/apps/web/src/state/threadTtmode.ts
+new file mode 100644
+index 0000000000..370908966e
+--- /dev/null
++++ b/apps/web/src/state/threadTtmode.ts
+@@ -0,0 +1,25 @@
++import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
++import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
++import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
++import type { AsyncResult } from "effect/reactivity";
++import { useEffect } from "react";
++
++import { orchestrationEnvironment } from "./orchestration";
++
++const selectTtmode = <E>(
++  result: AsyncResult.AsyncResult<{ readonly ttmode: boolean }, E>,
++): boolean | undefined => selectEnvironmentQueryData(result)?.ttmode;
++
++export function useServerThreadTtmode(
++  environmentId: EnvironmentId,
++  threadId: ThreadId,
++  refreshKey: string | undefined,
++): boolean | undefined {
++  const query = orchestrationEnvironment.threadTtmode({ environmentId, input: { threadId } });
++  const refresh = useAtomRefresh(query);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetches the ttmode hook's marker file, written outside T3 on each prompt
++  useEffect(() => {
++    if (refreshKey !== undefined) refresh();
++  }, [refreshKey, refresh]);
++  return useAtomValue(query, selectTtmode);
++}
+diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+index c24b87a7c4..6433a3c2fc 100644
+--- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
++++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+@@ -236,6 +236,7 @@
+   "apps/web/src/components/chat/ChildThreadApprovals.browser.test.tsx",
+   "apps/web/src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx",
+   "apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx",
++  "apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx",
+   "apps/web/src/components/chat/DraftHeroHeadline.browser.test.tsx",
+   "apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx",
+   "apps/web/src/components/chat/McpAppFrame.browser.test.tsx",
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 551a75723b..b8394c35e5 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -343,6 +343,10 @@
+       "types": "./src/state/models.ts",
+       "default": "./src/state/models.ts"
+     },
++    "./state/ttmode": {
++      "types": "./src/state/ttmode.ts",
++      "default": "./src/state/ttmode.ts"
++    },
+     "./state/orchestration": {
+       "types": "./src/state/orchestration.ts",
+       "default": "./src/state/orchestration.ts"
+diff --git a/packages/client-runtime/src/state/orchestration.ts b/packages/client-runtime/src/state/orchestration.ts
+index fd33506d87..bc0e4e4d0e 100644
+--- a/packages/client-runtime/src/state/orchestration.ts
++++ b/packages/client-runtime/src/state/orchestration.ts
+@@ -274,5 +274,9 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
+       staleTimeMs: 0,
+       idleTtlMs: 0,
+     }),
++    threadTtmode: createEnvironmentRpcQueryAtomFamily(runtime, {
++      label: "environment-data:orchestration:thread-ttmode",
++      tag: ORCHESTRATION_V2_WS_METHODS.getThreadTtmode,
++    }),
+   };
+ }
+diff --git a/packages/client-runtime/src/state/ttmode.test.ts b/packages/client-runtime/src/state/ttmode.test.ts
+new file mode 100644
+index 0000000000..d4fb648a97
+--- /dev/null
++++ b/packages/client-runtime/src/state/ttmode.test.ts
+@@ -0,0 +1,48 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { promptTtmode, threadTtmode, toggleTtmodePrompt } from "./ttmode.ts";
++
++const user = (text: string) => ({ role: "user", text });
++
++describe("threadTtmode", () => {
++  it("follows the last user message that names ttmode", () => {
++    expect(threadTtmode([])).toBe(false);
++    expect(threadTtmode([user("/ttmode fix the bug"), user("next step")])).toBe(true);
++    expect(threadTtmode([user("$ttmode go"), user("ttmode uit")])).toBe(false);
++    expect(threadTtmode([user("ttmode uit"), user("nieuwe taak $ttmode")])).toBe(true);
++  });
++
++  it("ignores assistant messages and words that only contain ttmode", () => {
++    expect(threadTtmode([{ role: "assistant", text: "/ttmode" }])).toBe(false);
++    expect(threadTtmode([user("see path/ttmode-notes")])).toBe(false);
++  });
++
++  it("falls back to the server's answer when no loaded user message names ttmode", () => {
++    expect(threadTtmode([], true)).toBe(true);
++    expect(threadTtmode([user("next step"), { role: "assistant", text: "/ttmode" }], true)).toBe(
++      true,
++    );
++    expect(threadTtmode([user("next step")], false)).toBe(false);
++  });
++
++  it("lets a loaded user message that names ttmode win over the server's answer", () => {
++    expect(threadTtmode([user("next step"), user("ttmode uit")], true)).toBe(false);
++    expect(threadTtmode([user("/ttmode fix the bug"), user("next step")], false)).toBe(true);
++  });
++});
++
++describe("toggleTtmodePrompt", () => {
++  it("adds the command or the off phrase and removes either again", () => {
++    expect(toggleTtmodePrompt("fix it", false, "/ttmode")).toBe("/ttmode fix it");
++    expect(toggleTtmodePrompt("fix it", false, "$ttmode")).toBe("$ttmode fix it");
++    expect(toggleTtmodePrompt("fix it", true, "/ttmode")).toBe("ttmode uit fix it");
++    expect(toggleTtmodePrompt("/ttmode fix it", false, "/ttmode")).toBe("fix it");
++    expect(toggleTtmodePrompt("ttmode uit fix it", true, "/ttmode")).toBe("fix it");
++  });
++
++  it("reads the state the prompt will leave the thread in", () => {
++    expect(promptTtmode("fix it", true)).toBe(true);
++    expect(promptTtmode("ttmode uit", true)).toBe(false);
++    expect(promptTtmode("/ttmode fix it", false)).toBe(true);
++  });
++});
+diff --git a/packages/client-runtime/src/state/ttmode.ts b/packages/client-runtime/src/state/ttmode.ts
+new file mode 100644
+index 0000000000..6f01e0b0b9
+--- /dev/null
++++ b/packages/client-runtime/src/state/ttmode.ts
+@@ -0,0 +1,34 @@
++const TTMODE_ON = /(^|\s)[/$]ttmode\b/;
++const TTMODE_OFF = /\bttmode\s+uit\b/i;
++const TTMODE_PREFIX = /^\s*(?:[/$]ttmode|ttmode\s+uit)\b\s*/i;
++
++type Message = { readonly role: string; readonly text: string };
++
++function ttmodeOf(text: string): boolean | undefined {
++  if (TTMODE_OFF.test(text)) return false;
++  if (TTMODE_ON.test(text)) return true;
++  return undefined;
++}
++
++export function threadTtmode(messages: readonly Message[], serverActive = false): boolean {
++  for (let index = messages.length - 1; index >= 0; index -= 1) {
++    const message = messages[index]!;
++    if (message.role !== "user") continue;
++    const state = ttmodeOf(message.text);
++    if (state !== undefined) return state;
++  }
++  return serverActive;
++}
++
++export function promptTtmode(prompt: string, threadActive: boolean): boolean {
++  return ttmodeOf(prompt) ?? threadActive;
++}
++
++export function toggleTtmodePrompt(
++  prompt: string,
++  threadActive: boolean,
++  command: "/ttmode" | "$ttmode",
++): string {
++  if (TTMODE_PREFIX.test(prompt)) return prompt.replace(TTMODE_PREFIX, "");
++  return `${threadActive ? "ttmode uit" : command} ${prompt}`;
++}
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index b7444b5d5f..676f042bd4 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -43,6 +43,7 @@ export * from "./orchestrationDispatch.ts";
+ export * from "./orchestrationProject.ts";
+ export * from "./orchestrationV2.ts";
+ export * from "./threadActivity.ts";
++export * from "./threadTtmode.ts";
+ export * from "./guestShare.ts";
+ export * from "./guestStream.ts";
+ export * from "./applicationEvent.ts";
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index f542d31aca..f999ffa630 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -57,6 +57,10 @@ import {
+   OrchestrationV2GetThreadActivityInput,
+   OrchestrationV2ThreadActivity,
+ } from "./threadActivity.ts";
++import {
++  OrchestrationV2GetThreadTtmodeInput,
++  OrchestrationV2ThreadTtmode,
++} from "./threadTtmode.ts";
+ import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+ import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
+ import { ThreadToolOverrides } from "./agentTools.ts";
+@@ -4437,6 +4441,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
+   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
+   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
+   getThreadActivity: "orchestration.getThreadActivity",
++  getThreadTtmode: "orchestration.getThreadTtmode",
+   getThreadProjection: "orchestration.getThreadProjection",
+   getWorkflowScript: "orchestration.getWorkflowScript",
+   getNativeChildWork: "orchestration.getNativeChildWork",
+@@ -5295,6 +5300,10 @@ export const OrchestrationV2RpcSchemas = {
+     input: OrchestrationV2GetThreadActivityInput,
+     output: OrchestrationV2ThreadActivity,
+   },
++  getThreadTtmode: {
++    input: OrchestrationV2GetThreadTtmodeInput,
++    output: OrchestrationV2ThreadTtmode,
++  },
+   getThreadProjection: {
+     input: OrchestrationV2GetThreadProjectionInput,
+     output: OrchestrationV2ThreadProjection,
+diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
+index d476799ba0..f5e0f0b5c4 100644
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -2469,6 +2469,12 @@ const WsOrchestrationV2GetThreadActivityRpc = Rpc.make(
+   },
+ );
+ 
++const WsOrchestrationV2GetThreadTtmodeRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getThreadTtmode, {
++  payload: OrchestrationV2RpcSchemas.getThreadTtmode.input,
++  success: OrchestrationV2RpcSchemas.getThreadTtmode.output,
++  error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
++});
++
+ const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
+   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+   {
+@@ -3064,6 +3070,7 @@ export const WsRpcGroup = RpcGroup.make(
+   WsOrchestrationV2GetWorktreeThreadIdsRpc,
+   WsOrchestrationV2GetOlderSettledThreadsRpc,
+   WsOrchestrationV2GetThreadActivityRpc,
++  WsOrchestrationV2GetThreadTtmodeRpc,
+   WsOrchestrationV2GetThreadProjectionRpc,
+   WsOrchestrationV2LaunchThreadRpc,
+   WsOrchestrationV2SubscribeShellRpc,
+diff --git a/packages/contracts/src/threadTtmode.ts b/packages/contracts/src/threadTtmode.ts
+new file mode 100644
+index 0000000000..e128af45d8
+--- /dev/null
++++ b/packages/contracts/src/threadTtmode.ts
+@@ -0,0 +1,12 @@
++import * as Schema from "effect/Schema";
++
++import { ThreadId } from "./baseSchemas.ts";
++
++export const OrchestrationV2GetThreadTtmodeInput = Schema.Struct({
++  threadId: ThreadId,
++});
++
++export const OrchestrationV2ThreadTtmode = Schema.Struct({
++  ttmode: Schema.Boolean,
++});
++export type OrchestrationV2ThreadTtmode = typeof OrchestrationV2ThreadTtmode.Type;
