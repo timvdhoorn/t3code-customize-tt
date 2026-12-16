@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-16 change | Group lead as heading, Make group lead, ttmode pill: `patches-tt/0027`-`0029`, ios `0015`-`0017` | porting/current-port.md | docs/fork-changes.md, checks-tt.json, checks-ios.json
 - 2026-12-16 change | #56959 rebased to head `319544a1df5d`, first commit merged as #57411; `0026` code unchanged | porting/current-port.md | ported-prs.json, docs/fork-changes.md
 - 2026-12-16 change | Patches ported to nightly 0.1.17-nightly.20261216.6316; #56959 at head `4564f2533d79` as tt `0026` | porting/current-port.md | patches-tt/, ported-prs.json
 - 2026-12-16 change | Patches ported to nightly 0.1.17-nightly.20261216.6303; #56956, #56959 stack as tt `0025`-`0029` | porting/current-port.md | patches-port/, patches-tt/, patches-ios/, docs/fork-changes.md

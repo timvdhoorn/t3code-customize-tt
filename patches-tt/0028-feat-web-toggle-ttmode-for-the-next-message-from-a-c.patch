@@ -1,0 +1,339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 16 Dec 2026 16:44:54 +0100
+Subject: [PATCH 28/29] feat(web): toggle ttmode for the next message from a
+ composer pill
+
+---
+ apps/web/src/components/ChatView.tsx          |  6 ++
+ apps/web/src/components/chat/ChatComposer.tsx |  5 ++
+ .../components/chat/ComposerControlsBar.tsx   | 11 ++++
+ .../ComposerTtmodeToggle.browser.test.tsx     | 63 +++++++++++++++++++
+ .../components/chat/ComposerTtmodeToggle.tsx  | 30 +++++++++
+ .../legacy-mock-soup-allowlist.json           |  1 +
+ packages/client-runtime/package.json          |  4 ++
+ .../client-runtime/src/state/ttmode.test.ts   | 35 +++++++++++
+ packages/client-runtime/src/state/ttmode.ts   | 34 ++++++++++
+ 9 files changed, 189 insertions(+)
+ create mode 100644 apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx
+ create mode 100644 apps/web/src/components/chat/ComposerTtmodeToggle.tsx
+ create mode 100644 packages/client-runtime/src/state/ttmode.test.ts
+ create mode 100644 packages/client-runtime/src/state/ttmode.ts
+
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 7f2073b7f9..ae0ab4a239 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -68,6 +68,7 @@ import {
+ import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
+ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
++import { threadTtmode } from "@t3tools/client-runtime/state/ttmode";
+ import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
+ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+@@ -892,6 +893,10 @@ export default function ChatView(props: ChatViewProps) {
+     setHeldOptimisticUserMessages(optimisticState);
+   }
+   const optimisticUserMessages = optimisticState.messages;
++  const ttmodeActive = threadTtmode([
++    ...(serverProjection?.messages ?? []),
++    ...optimisticUserMessages,
++  ]);
+   const setOptimisticUserMessages = (action: SetStateAction<ChatMessage[]>) =>
+     setHeldOptimisticUserMessages((state) =>
+       applyOptimisticUserMessagesAction(state, threadId, action),
+@@ -4393,6 +4398,7 @@ export default function ChatView(props: ChatViewProps) {
+                                 supportsQuestionAttachments={supportsQuestionAttachments}
+                                 maxFileAttachmentBytes={maxFileAttachmentBytes}
+                                 routeKind={routeKind}
++                                ttmodeActive={ttmodeActive}
+                                 routeThreadRef={routeThreadRef}
+                                 draftId={draftId}
+                                 activeThreadId={activeThreadId}
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index e5d0d430cd..b4bbef3954 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -279,6 +279,7 @@ import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
+ import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
+ import { readPromptUltrathink } from "./TraitsPicker";
++import { promptTtmode } from "@t3tools/client-runtime/state/ttmode";
+ import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
+ import {
+   buildAttachmentVideoPreview,
+@@ -487,6 +488,7 @@ export interface ChatComposerProps {
+   routeKind: "server" | "draft";
+   routeThreadRef: ScopedThreadRef;
+   draftId: DraftId | null;
++  ttmodeActive?: boolean | undefined;
+   multipleModelSelections: ReadonlyArray<ModelSelection> | null;
+   supportsMultipleModels: boolean;
+   onMultipleModelSelectionsChange: React.Dispatch<
+@@ -1548,6 +1550,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   };
+   const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
+   const promptUltrathink = readPromptUltrathink(prompt);
++  const ttmodeActive = props.ttmodeActive === true;
+ 
+   const [inlineRestingControlsHost, setInlineRestingControlsHost] = useState<HTMLDivElement | null>(
+     null,
+@@ -3284,6 +3287,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+         composerModelOptions={composerModelOptions}
+         reportedModelSelection={reportedModelSelection}
+         promptUltrathink={promptUltrathink}
++        ttmodeActive={ttmodeActive}
++        promptTtmode={promptTtmode(prompt, ttmodeActive)}
+         onPromptEdit={editPromptFromTraitsStable}
+         compatibleRuntimeMode={compatibleRuntimeMode}
+         defaultRuntimeMode={props.defaultRuntimeMode}
+diff --git a/apps/web/src/components/chat/ComposerControlsBar.tsx b/apps/web/src/components/chat/ComposerControlsBar.tsx
+index a155da887a..bd56eff10f 100644
+--- a/apps/web/src/components/chat/ComposerControlsBar.tsx
++++ b/apps/web/src/components/chat/ComposerControlsBar.tsx
+@@ -6,6 +6,7 @@ import { useGT, useMessages } from "gt-react";
+ import { CircleAlertIcon } from "lucide-react";
+ import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+ import { ComposerControl } from "./ComposerControl";
++import { ComposerTtmodeToggle } from "./ComposerTtmodeToggle";
+ import {
+   ComposerFooterModeControls,
+   ComposerModelPicker,
+@@ -53,6 +54,8 @@ export function ComposerControlsBar(props: {
+   composerModelOptions: ReturnType<typeof useComposerProviderModel>["composerModelOptions"];
+   reportedModelSelection: ChatComposerProps["reportedModelSelection"];
+   promptUltrathink: PromptUltrathink;
++  ttmodeActive: boolean;
++  promptTtmode: boolean;
+   onPromptEdit: (edit: (prompt: string) => string) => void;
+   effortDisplay: EffortDisplay;
+   /** The strip under a new thread names the permissions, so the row does not repeat them. */
+@@ -269,6 +272,14 @@ export function ComposerControlsBar(props: {
+   ) : (
+     <>
+       {composerModelPicker}
++      <ComposerTtmodeToggle
++        threadActive={props.ttmodeActive}
++        active={props.promptTtmode}
++        provider={selectedProvider}
++        size={controlSize}
++        iconOnly={composerControlsCollapsed}
++        onPromptEdit={onPromptEdit}
++      />
+ 
+       <>
+         {restingBlockDefs.map((def, index) => {
+diff --git a/apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx b/apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx
+new file mode 100644
+index 0000000000..6371d04b75
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx
+@@ -0,0 +1,63 @@
++import { createMemoryHistory } from "@tanstack/react-router";
++import { ThreadId } from "@t3tools/contracts";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++
++import { AppRoot } from "~/AppRoot";
++import "~/components/ChatView";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { getRouter } from "~/router";
++import {
++  ENVIRONMENT_ID,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../../test/fakeEnvironment";
++import { render } from "../../../test/render";
++
++vi.mock(
++  "../../../../../packages/client-runtime/src/connection/driver.ts",
++  async (importOriginal) => {
++    const [actual, { fakeDriver }, Layer] = await Promise.all([
++      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++      import("../../../test/fakeEnvironment"),
++      import("effect/Layer"),
++    ]);
++    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++  },
++);
++
++const fixtures = () => [threadWithHistory("lead", 1)];
++
++it.each([
++  [390, 844],
++  [1280, 800],
++] as const)(
++  "toggles ttmode for the next message from the composer at %ipx",
++  async (width, height) => {
++    localStorage.clear();
++    await page.viewport(width, height);
++    using _environment = installFakeEnvironment(fixtures());
++    __setClientSettingsForTests({
++      ...DEFAULT_CLIENT_SETTINGS,
++      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++    });
++    const router = getRouter(
++      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${ThreadId.make("lead")}`] }),
++    );
++    await router.load();
++    await using _app = await render(<AppRoot router={router} />, { router: false });
++
++    const pill = page.getByRole("button", { name: "ttmode", exact: true });
++    await expect.element(pill).toHaveAttribute("aria-pressed", "false");
++    await userEvent.click(pill);
++    await expect.element(pill).toHaveAttribute("aria-pressed", "true");
++    await expect.element(page.getByText("$ttmode", { exact: false }).first()).toBeVisible();
++    await userEvent.click(pill);
++    await expect.element(pill).toHaveAttribute("aria-pressed", "false");
++  },
++);
+diff --git a/apps/web/src/components/chat/ComposerTtmodeToggle.tsx b/apps/web/src/components/chat/ComposerTtmodeToggle.tsx
+new file mode 100644
+index 0000000000..81782211ab
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerTtmodeToggle.tsx
+@@ -0,0 +1,30 @@
++import { toggleTtmodePrompt } from "@t3tools/client-runtime/state/ttmode";
++import type { ProviderDriverKind } from "@t3tools/contracts";
++import { ListChecksIcon } from "lucide-react";
++
++import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
++
++export function ComposerTtmodeToggle(props: {
++  threadActive: boolean;
++  active: boolean;
++  provider: ProviderDriverKind;
++  size: ComposerControlSize;
++  iconOnly: boolean;
++  onPromptEdit: (edit: (prompt: string) => string) => void;
++}) {
++  const command = props.provider === "codex" ? "$ttmode" : "/ttmode";
++  return (
++    <ComposerControl
++      size={props.size}
++      aria-pressed={props.active}
++      aria-label="ttmode"
++      data-composer-ttmode
++      onClick={() =>
++        props.onPromptEdit((prompt) => toggleTtmodePrompt(prompt, props.threadActive, command))
++      }
++    >
++      <ComposerControlIcon icon={ListChecksIcon} size={props.size} />
++      {props.iconOnly ? null : <span data-composer-control-label>ttmode</span>}
++    </ComposerControl>
++  );
++}
+diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+index c24b87a7c4..6433a3c2fc 100644
+--- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
++++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+@@ -236,6 +236,7 @@
+   "apps/web/src/components/chat/ChildThreadApprovals.browser.test.tsx",
+   "apps/web/src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx",
+   "apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx",
++  "apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx",
+   "apps/web/src/components/chat/DraftHeroHeadline.browser.test.tsx",
+   "apps/web/src/components/chat/MarkdownThreadLink.browser.test.tsx",
+   "apps/web/src/components/chat/McpAppFrame.browser.test.tsx",
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 551a75723b..b8394c35e5 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -343,6 +343,10 @@
+       "types": "./src/state/models.ts",
+       "default": "./src/state/models.ts"
+     },
++    "./state/ttmode": {
++      "types": "./src/state/ttmode.ts",
++      "default": "./src/state/ttmode.ts"
++    },
+     "./state/orchestration": {
+       "types": "./src/state/orchestration.ts",
+       "default": "./src/state/orchestration.ts"
+diff --git a/packages/client-runtime/src/state/ttmode.test.ts b/packages/client-runtime/src/state/ttmode.test.ts
+new file mode 100644
+index 0000000000..fcfde15dcb
+--- /dev/null
++++ b/packages/client-runtime/src/state/ttmode.test.ts
+@@ -0,0 +1,35 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { promptTtmode, threadTtmode, toggleTtmodePrompt } from "./ttmode.ts";
++
++const user = (text: string) => ({ role: "user", text });
++
++describe("threadTtmode", () => {
++  it("follows the last user message that names ttmode", () => {
++    expect(threadTtmode([])).toBe(false);
++    expect(threadTtmode([user("/ttmode fix the bug"), user("next step")])).toBe(true);
++    expect(threadTtmode([user("$ttmode go"), user("ttmode uit")])).toBe(false);
++    expect(threadTtmode([user("ttmode uit"), user("nieuwe taak $ttmode")])).toBe(true);
++  });
++
++  it("ignores assistant messages and words that only contain ttmode", () => {
++    expect(threadTtmode([{ role: "assistant", text: "/ttmode" }])).toBe(false);
++    expect(threadTtmode([user("see path/ttmode-notes")])).toBe(false);
++  });
++});
++
++describe("toggleTtmodePrompt", () => {
++  it("adds the command or the off phrase and removes either again", () => {
++    expect(toggleTtmodePrompt("fix it", false, "/ttmode")).toBe("/ttmode fix it");
++    expect(toggleTtmodePrompt("fix it", false, "$ttmode")).toBe("$ttmode fix it");
++    expect(toggleTtmodePrompt("fix it", true, "/ttmode")).toBe("ttmode uit fix it");
++    expect(toggleTtmodePrompt("/ttmode fix it", false, "/ttmode")).toBe("fix it");
++    expect(toggleTtmodePrompt("ttmode uit fix it", true, "/ttmode")).toBe("fix it");
++  });
++
++  it("reads the state the prompt will leave the thread in", () => {
++    expect(promptTtmode("fix it", true)).toBe(true);
++    expect(promptTtmode("ttmode uit", true)).toBe(false);
++    expect(promptTtmode("/ttmode fix it", false)).toBe(true);
++  });
++});
+diff --git a/packages/client-runtime/src/state/ttmode.ts b/packages/client-runtime/src/state/ttmode.ts
+new file mode 100644
+index 0000000000..1fa4f027c1
+--- /dev/null
++++ b/packages/client-runtime/src/state/ttmode.ts
+@@ -0,0 +1,34 @@
++const TTMODE_ON = /(^|\s)[/$]ttmode\b/;
++const TTMODE_OFF = /\bttmode\s+uit\b/i;
++const TTMODE_PREFIX = /^\s*(?:[/$]ttmode|ttmode\s+uit)\b\s*/i;
++
++type Message = { readonly role: string; readonly text: string };
++
++function ttmodeOf(text: string): boolean | undefined {
++  if (TTMODE_OFF.test(text)) return false;
++  if (TTMODE_ON.test(text)) return true;
++  return undefined;
++}
++
++export function threadTtmode(messages: readonly Message[]): boolean {
++  for (let index = messages.length - 1; index >= 0; index -= 1) {
++    const message = messages[index]!;
++    if (message.role !== "user") continue;
++    const state = ttmodeOf(message.text);
++    if (state !== undefined) return state;
++  }
++  return false;
++}
++
++export function promptTtmode(prompt: string, threadActive: boolean): boolean {
++  return ttmodeOf(prompt) ?? threadActive;
++}
++
++export function toggleTtmodePrompt(
++  prompt: string,
++  threadActive: boolean,
++  command: "/ttmode" | "$ttmode",
++): string {
++  if (TTMODE_PREFIX.test(prompt)) return prompt.replace(TTMODE_PREFIX, "");
++  return `${threadActive ? "ttmode uit" : command} ${prompt}`;
++}
