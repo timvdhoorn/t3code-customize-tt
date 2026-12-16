@@ -1,10 +1,19 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-14
+> Updated: 2026-12-16
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6303: the global `m` resolver is gone on web and mobile (`~/i18n/messages` only exports types) and `gt-i18n` has no `mFallback`; default resolvers use `mSource`, components `useMessages()`.
+- 6303: `ws.ts` split its RPC handlers over several layers; a service a handler uses is yielded in that handler's layer (`directPush` beside `relayClient`, `0003`).
+- 6303: `useThreadShells` removed (#56276); the heatmap (`0019`) reads `useQuietThreadShells()`.
+- 6303: `showAnchoredCopyErrorToast(ref, error, m)` takes the resolver (`0021`).
+- 6303: `HostResources` tests inject `HostSystemProbes` through `makeHostProbes` instead of a global `setup()` (`0011`).
+- 6303: upstream migrated every `apps/server` test off the mock-soup allowlist; `0002` re-adds its three own test files.
+- 6303: `shell-sync.test.ts` moved to `packages/client-runtime/stories/ShellSync.story.ts` (#57011); `checks-tt.json` follows.
+- 6303: provider instance badges redrawn (#35777); `0010` keeps only the web dot badge surface.
+- 6303: Vite can reload mid browser run after optimizing new deps ("Failed to fetch dynamically imported module"); rerun the checks before debugging.
 - 6233: adapters drop the V2 suffix (`68e94006ff`): `ClaudeAdapterV2` → `ClaudeAdapter`, `CodexAdapterV2` → `CodexAdapter`; own tests follow in `checks-tt.json`, shared in `checks.json`.
 - 6233: thread lists drop V2 names (#55593): mobile `threadList.ts`, `thread-list-items.tsx`, `buildThreadListItems`, `ThreadListGroupHeader`/`ThreadListRow`; `checks-ios.json` moves `threadList.test.ts`.
 - 6233: `reorderProjects(state, groups, from, to)` takes project order groups (`2ddbef8858`); `patches-tt/0017` keeps dnd-kit folder drag and calls it with `projectFolders`.

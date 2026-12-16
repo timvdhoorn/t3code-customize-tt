@@ -1,12 +1,12 @@
 # Status
 
 > Source: `./t3code-customize status` on each machine; GitHub PRs of `timvdhoorn/t3code-customize-tt`
-> Updated: 2026-12-14
+> Updated: 2026-12-16
 
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
 ## Live
-- Patches on `main` cover nightly 0.1.17-nightly.20261214.6233 (`covered-nightly.txt`).
+- Patches on `main` cover nightly 0.1.17-nightly.20261216.6303 (`covered-nightly.txt`).
   See [Current port](porting/current-port.md).
 
 ## In progress

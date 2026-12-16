@@ -1,0 +1,401 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 16 Dec 2026 10:26:34 +0100
+Subject: [PATCH 24/28] fix(mobile): restore the floating Agents bubble above
+ the composer and the Agents menu item
+
+Port of upstream pingdotgg/t3code#56956 (head d471c116820a), which splits the bubble fix out of
+the closed #56913. Upstream #54172 removed the floating Agents bubble and the header shortcut, so
+an iPhone thread only reached the Agents sheet from the agents label of the latest turn.
+---
+ .../features/thread/ThreadAgentsScreen.tsx    | 48 +++++++++++++++++++
+ .../src/features/thread/ThreadScreen.tsx      | 16 +++++--
+ .../features/threads/ThreadAgentsSheet.tsx    | 12 +++++
+ .../features/threads/ThreadDetailScreen.tsx   | 23 ++++++++-
+ .../features/threads/ThreadRouteScreen.tsx    | 14 +++++-
+ .../threads/floating-working-control.tsx      | 41 ++++++++++++++--
+ 6 files changed, 143 insertions(+), 11 deletions(-)
+
+diff --git a/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx b/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
+index b6d6063ef8..04be293f89 100644
+--- a/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
++++ b/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
+@@ -9,6 +9,7 @@ import {
+ import {
+   deriveThreadSubagentsOverview,
+   hasAnyThreadSubagents,
++  resolveSubagentPillSegment,
+   type SubagentThreadTarget,
+   subagentThreadTarget,
+   type ThreadSubagentOverviewRow,
+@@ -38,10 +39,14 @@ import {
+   environmentThreadShells,
+   threadFamilies,
+ } from "../../state/threads.ts";
++import { GlassSurface } from "../../ui/GlassSurface.tsx";
++import { Icon } from "../../ui/Icon.tsx";
+ import { NavigationBar } from "../../ui/NavigationBar.tsx";
++import { Pressable } from "../../ui/Pressable.tsx";
+ import { ScrollPage } from "../../ui/ScrollPage.tsx";
+ import { useTheme } from "../../ui/theme.ts";
+ import { TreeBranch, TreeCard, TreeRow, type TreeRowProps } from "../../ui/TreeRow.tsx";
++import { QueuedPill } from "./QueueSheet.tsx";
+ import {
+   MetaElapsed,
+   MetaSeparator,
+@@ -510,6 +515,49 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
+   );
+ }
+ 
++export function ThreadStatusPills(props: {
++  readonly threadRef: ScopedThreadRef;
++  readonly queuedCount: number;
++  readonly onOpenAgents?: (() => void) | undefined;
++}) {
++  const theme = useTheme();
++  const m = useMessages();
++  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
++  const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
++  const agents = resolveSubagentPillSegment(turn, m);
++  if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
++  return (
++    <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
++      <Pressable
++        onPress={() =>
++          props.onOpenAgents !== undefined
++            ? props.onOpenAgents()
++            : navigation.push("ThreadAgents", props.threadRef)
++        }
++      >
++        <GlassSurface
++          cornerRadius={22}
++          interactive
++          layout={{
++            height: 44,
++            flexDirection: "row",
++            alignItems: "center",
++            gap: 8,
++            paddingLeft: 12,
++            paddingRight: 12,
++          }}
++        >
++          <Icon name="person.2" size={13} color={theme.foreground} />
++          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
++            {agents.label}
++          </Text>
++        </GlassSurface>
++      </Pressable>
++      <QueuedPill target={props.threadRef} count={props.queuedCount} />
++    </View>
++  );
++}
++
+ /** Inline workflow cards rendered in the thread above the composer when workflows are active in the turn. */
+ export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
+   const m = useMessages();
+diff --git a/apps/mobile-nitro/src/features/thread/ThreadScreen.tsx b/apps/mobile-nitro/src/features/thread/ThreadScreen.tsx
+index 78f97ac233..51a5c6fccb 100644
+--- a/apps/mobile-nitro/src/features/thread/ThreadScreen.tsx
++++ b/apps/mobile-nitro/src/features/thread/ThreadScreen.tsx
+@@ -147,12 +147,12 @@ import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+ import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
+ import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
+ import { threadLinkStep } from "./messageLinks.ts";
+-import { QueuedPill } from "./QueueSheet.tsx";
+ import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
+ import { PendingApprovalCard } from "./RequestCards.tsx";
+ import {
+   ThreadAgentsScreen,
+   ThreadInlineWorkflowCards,
++  ThreadStatusPills,
+   useThreadHasSubagents,
+ } from "./ThreadAgentsScreen.tsx";
+ import {
+@@ -1679,6 +1679,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
+         : navigation.push("ThreadReview", { environmentId, threadId }),
+     [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
+   );
++  const toggleAgentsInspector = useCallback(
++    () => toggleInspectorMode("agents"),
++    [toggleInspectorMode],
++  );
+   const runHandlersRef = useRef({ stop, resume });
+   useLayoutEffect(() => {
+     runHandlersRef.current = { stop, resume };
+@@ -1739,9 +1743,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
+           />
+         ) : null}
+         <ThreadInlineWorkflowCards threadRef={threadRef} />
+-        {runControls.queuedCount > 0 ? (
+-          <QueuedPill target={threadRef} count={runControls.queuedCount} />
+-        ) : null}
++        <ThreadStatusPills
++          threadRef={threadRef}
++          queuedCount={runControls.queuedCount}
++          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
++        />
+         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
+         {approval ? (
+           <PendingApprovalCard
+@@ -1758,6 +1764,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
+       approval,
+       backgroundTasks.length,
+       canOperate,
++      canUseInspectorColumn,
+       environmentId,
+       guestShare,
+       hideAccessory,
+@@ -1767,6 +1774,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
+       shell,
+       sideChatsShown,
+       threadRef,
++      toggleAgentsInspector,
+     ],
+   );
+ 
+diff --git a/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx b/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
+index 3cb9b17af0..bcd9d9a81d 100644
+--- a/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
++++ b/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
+@@ -6,6 +6,7 @@ import {
+   subagentThreadTarget,
+   type SubagentThreadTarget,
+   type ThreadSubagentOverviewRow,
++  type ThreadTurnSubagents,
+ } from "@t3tools/client-runtime/state/thread-subagents";
+ import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
+ import {
+@@ -86,6 +87,9 @@ type ThreadAgentsSheetProps = StaticScreenProps<AgentsTarget> & {
+   readonly presentation?: "sheet" | "inspector";
+ };
+ 
++const EMPTY_TURN_SUBAGENTS_ATOM = Atom.make<ThreadTurnSubagents | null>(null).pipe(
++  Atom.withLabel("mobile-thread-turn-subagents:empty"),
++);
+ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
+   OrchestrationV2ThreadProjection,
+   "runs" | "subagents"
+@@ -108,6 +112,14 @@ function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "she
+   );
+ }
+ 
++export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnSubagents | null {
++  return useAtomValue(
++    target === null
++      ? EMPTY_TURN_SUBAGENTS_ATOM
++      : environmentThreadDetails.turnSubagentsAtom(target),
++  );
++}
++
+ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
+   useMountThreadFamily(target, "badge");
+   const subagentsSource = useAtomValue(
+diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
+index 5ee62d0072..ba7a097177 100644
+--- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
++++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
+@@ -82,6 +82,7 @@ import {
+   presentProviderGoal,
+   providerGoalControls,
+ } from "@t3tools/client-runtime/state/thread-execution";
++import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
+ import {
+   formatModelSelectionEffort,
+   type ProviderSubagentStatus,
+@@ -228,7 +229,7 @@ import {
+ import { ComposerPopoverHost } from "./ComposerPopoverHost";
+ import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+ import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
+-import { useThreadHasSubagents } from "./ThreadAgentsSheet";
++import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
+ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
+ import { useThreadQueuedCount } from "./ThreadQueueControl";
+ import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
+@@ -571,6 +572,8 @@ function ThreadDetailBody(
+     : false;
+   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
++  const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
++  const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
+   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
+   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
+   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
+@@ -990,7 +993,11 @@ function ThreadDetailBody(
+   })();
+   const showWorkingControl = floatingStatus !== null;
+   const showFloatingStatus =
+-    showWorkingControl || queuedCount > 0 || devicePreviewCount > 0 || browserTabCount > 0;
++    showWorkingControl ||
++    queuedCount > 0 ||
++    agentsSegment !== null ||
++    devicePreviewCount > 0 ||
++    browserTabCount > 0;
+   const selectedThreadFeed = props.selectedThreadFeed;
+   // A palette message result opens the thread at that message: earlier
+   // history loads until the message is in the feed, which then scrolls to it.
+@@ -1832,6 +1839,18 @@ function ThreadDetailBody(
+                     }
+                     showScrollToEnd={showScrollToEndButton}
+                     onScrollToEnd={handleScrollToEnd}
++                    agents={agentsSegment}
++                    onOpenAgents={() => {
++                      Keyboard.dismiss();
++                      if (props.onOpenAgentsInspector) {
++                        props.onOpenAgentsInspector();
++                        return;
++                      }
++                      navigation.navigate("ThreadAgents", {
++                        environmentId: props.environmentId,
++                        threadId: props.selectedThread.id,
++                      });
++                    }}
+                     queuedCount={queuedCount}
+                     onOpenQueue={() => {
+                       Keyboard.dismiss();
+diff --git a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
+index 83b823f549..2dd985622f 100644
+--- a/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
++++ b/apps/mobile/src/features/threads/ThreadRouteScreen.tsx
+@@ -101,7 +101,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
+ import { draftRouteIdentity } from "./thread-route-state";
+ import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
+ import { GitOverviewSheet } from "./git/GitOverviewSheet";
+-import { ThreadAgentsSheet } from "./ThreadAgentsSheet";
++import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
+ import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
+@@ -1011,6 +1011,7 @@ function ThreadRouteContent(
+   const renderAgentsInspector = () =>
+     environmentId !== null && threadId !== null ? (
+       <ThreadAgentsInspectorWhileVisible
++        key={`${environmentId}:${threadId}`}
+         active={inspectorMode === "agents"}
+         environmentId={environmentId}
+         threadId={ThreadId.make(threadId)}
+@@ -1515,7 +1516,18 @@ function ThreadRouteContent(
+     setActivity((current) =>
+       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
+     );
++  const hasSubagents = useThreadHasSubagents(
++    props.inspectorPresentation ? null : selectedThreadDetailRef,
++  );
+   const activityItems: AppBarMenuItem[] = [];
++  if (hasSubagents && !props.inspectorPresentation) {
++    activityItems.push({
++      id: "thread-agents",
++      title: gt`Agents`,
++      icon: "person.2",
++      onPress: handleOpenAgentsInspector,
++    });
++  }
+   if (canShowSideChats) {
+     activityItems.push({
+       id: "thread-side-chats",
+diff --git a/apps/mobile/src/features/threads/floating-working-control.tsx b/apps/mobile/src/features/threads/floating-working-control.tsx
+index 809ef7a018..ba266ac6c2 100644
+--- a/apps/mobile/src/features/threads/floating-working-control.tsx
++++ b/apps/mobile/src/features/threads/floating-working-control.tsx
+@@ -1,3 +1,4 @@
++import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
+ import { GlassContainer, GlassView } from "expo-glass-effect";
+ import { useGT, plural, part } from "gt-react-native";
+ import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+@@ -67,6 +68,8 @@ export function FloatingWorkingControl(props: {
+   readonly browserPreview: { readonly count: number; readonly onPress: () => void } | null;
+   readonly showScrollToEnd: boolean;
+   readonly onScrollToEnd: () => void;
++  readonly agents: SubagentPillSegment | null;
++  readonly onOpenAgents: () => void;
+   readonly queuedCount: number;
+   readonly onOpenQueue: () => void;
+   readonly lift?: SharedValue<number>;
+@@ -87,9 +90,12 @@ export function FloatingWorkingControl(props: {
+       : props.status?.kind === "stop" && props.status.action !== null
+         ? [props.status.action]
+         : [];
++  const [agentsWidth, setAgentsWidth] = useState(0);
+   const hasQueue = props.queuedCount > 0;
+   const hasPreview = props.devicePreview !== null || props.browserPreview !== null;
+   const [previewWidth, setPreviewWidth] = useState(0);
++  const agents = props.agents;
++  const hasAgents = agents !== null;
+   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
+   const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
+   const availableLabelWidth = Math.max(
+@@ -98,6 +104,7 @@ export function FloatingWorkingControl(props: {
+       reservedWidth -
+       (actions.length > 0 ? actionWidth : 0) -
+       (hasQueue ? queueWidth : 0) -
++      (hasAgents ? agentsWidth : 0) -
+       (hasPreview ? previewWidth : 0),
+   );
+   const labelWidth = Math.max(
+@@ -135,7 +142,7 @@ export function FloatingWorkingControl(props: {
+     capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
+   };
+   const hasStatus = props.status !== null;
+-  const hasCapsule = hasStatus || hasQueue || hasPreview;
++  const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
+   useEffect(() => {
+     if (!hasStatus) {
+@@ -157,14 +164,22 @@ export function FloatingWorkingControl(props: {
+   }
+ 
+   const previewCompact =
+-    hasStatus || hasQueue || (props.devicePreview !== null && props.browserPreview !== null);
++    hasStatus ||
++    hasAgents ||
++    hasQueue ||
++    (props.devicePreview !== null && props.browserPreview !== null);
+   const statusInteractive =
+     props.status?.kind === "connection" ||
+     props.status?.kind === "extension" ||
+     props.status?.kind === "child-input" ||
+     props.status?.kind === "goal";
+   const capsuleInteractive =
+-    statusInteractive || extensionStatus !== null || actions.length > 0 || hasQueue || hasPreview;
++    statusInteractive ||
++    extensionStatus !== null ||
++    actions.length > 0 ||
++    hasQueue ||
++    hasAgents ||
++    hasPreview;
+   const statusContent =
+     props.status !== null ? (
+       <View
+@@ -247,6 +262,22 @@ export function FloatingWorkingControl(props: {
+           ) : null}
+         </View>
+       ) : null}
++      {agents !== null ? (
++        <Pressable
++          accessibilityRole="button"
++          accessibilityLabel={gt`Open agents, ${{ agents: agents.accessibilityLabel }}`}
++          accessibilityHint={gt`Opens this turn's subagents`}
++          onPress={props.onOpenAgents}
++          onLayout={(event) => setAgentsWidth(settleWidth(event.nativeEvent.layout.width))}
++          className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
++        >
++          {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
++          <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
++          <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
++            {agents.label}
++          </Text>
++        </Pressable>
++      ) : null}
+       {hasQueue ? (
+         <Pressable
+           accessibilityRole="button"
+@@ -263,7 +294,9 @@ export function FloatingWorkingControl(props: {
+           style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
+           className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
+         >
+-          {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
++          {hasStatus || hasPreview || hasAgents ? (
++            <View className="absolute left-0 h-4 w-px bg-border" />
++          ) : null}
+           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
+           <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+             {gt`${plural(
