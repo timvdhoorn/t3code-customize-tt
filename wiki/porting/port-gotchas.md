@@ -21,7 +21,7 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6303: upstream migrated every `apps/server` test off the mock-soup allowlist; `0002` re-adds its three own test files.
 - 6303: `shell-sync.test.ts` moved to `packages/client-runtime/stories/ShellSync.story.ts` (#57011); `checks-tt.json` follows.
 - 6303: provider instance badges redrawn (#35777); `0010` keeps only the web dot badge surface.
-- 6303: Vite can reload mid browser run after optimizing new deps ("Failed to fetch dynamically imported module"); rerun the checks before debugging.
+- 6303: Vite may reload mid browser run ("Failed to fetch dynamically imported module"): rerun checks.
 - 6233: adapters drop the V2 suffix (`68e94006ff`): `ClaudeAdapterV2` → `ClaudeAdapter`, `CodexAdapterV2` → `CodexAdapter`; own tests follow in `checks-tt.json`, shared in `checks.json`.
 - 6233: thread lists drop V2 names (#55593): mobile `threadList.ts`, `thread-list-items.tsx`, `buildThreadListItems`, `ThreadListGroupHeader`/`ThreadListRow`; `checks-ios.json` moves `threadList.test.ts`.
 - 6233: `reorderProjects(state, groups, from, to)` takes project order groups (`2ddbef8858`); `patches-tt/0017` keeps dnd-kit folder drag and calls it with `projectFolders`.
@@ -113,3 +113,4 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - Browser tests on a fake clock: vitest-browser advances it 50 ms per 50 ms of real time a command (`userEvent.hover`, `click`) is pending.
 - So a check that something has not happened yet after such a command holds the clock during it (`hoverWithClockHeld` in `SidebarThreadRow.workers.browser.test.tsx`); the Macs' hovers take 50 to 160 ms, devbox1's less.
 - 5138: a browser test file that fails with `Failed to fetch dynamically imported module` right after a fresh install is a Vite flake; rerun `checks`.
+- 6373: export renumbers gaps: restore old names by subject.
