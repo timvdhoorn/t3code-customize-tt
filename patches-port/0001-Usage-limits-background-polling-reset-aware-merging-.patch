@@ -19,10 +19,10 @@ Subject: [PATCH 1/2] Usage limits: background polling, reset-aware merging and
  .../src/server/managedProvider.test.ts        | 241 +++++++-
  .../src/server/managedProvider.ts             |  80 ++-
  .../src/server/usageLimits.test.ts            | 217 ++++++-
- .../provider-core/src/server/usageLimits.ts   | 247 ++++++--
+ .../provider-core/src/server/usageLimits.ts   | 274 +++++++--
  .../provider-cursor/src/server/usageLimits.ts |   1 +
  .../src/server/usageLimits.ts                 |   3 +
- 17 files changed, 1792 insertions(+), 74 deletions(-)
+ 17 files changed, 1802 insertions(+), 91 deletions(-)
 
 diff --git a/apps/server/src/provider/CodexProvider.ts b/apps/server/src/provider/CodexProvider.ts
 index 41a6e907e2..5aa995df2d 100644
@@ -58,7 +58,7 @@ index 41a6e907e2..5aa995df2d 100644
  
    return buildServerProvider({
 diff --git a/apps/server/src/provider/Drivers/ClaudeDriver.ts b/apps/server/src/provider/Drivers/ClaudeDriver.ts
-index cb9eb9531d..f04cf55133 100644
+index fc3a3775af..7d564f8065 100644
 --- a/apps/server/src/provider/Drivers/ClaudeDriver.ts
 +++ b/apps/server/src/provider/Drivers/ClaudeDriver.ts
 @@ -177,6 +177,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
@@ -102,7 +102,7 @@ index cb9eb9531d..f04cf55133 100644
          resolveMaintenance().pipe(
            Effect.flatMap((maintenanceCapabilities) =>
 diff --git a/apps/server/src/provider/Drivers/CodexDriver.ts b/apps/server/src/provider/Drivers/CodexDriver.ts
-index 3e69678919..8c787c04f6 100644
+index b7df76d653..6a29bd530f 100644
 --- a/apps/server/src/provider/Drivers/CodexDriver.ts
 +++ b/apps/server/src/provider/Drivers/CodexDriver.ts
 @@ -1,5 +1,9 @@
@@ -124,7 +124,7 @@ index 3e69678919..8c787c04f6 100644
      const orchestrationAdapter = yield* makeLazyProviderAdapter({
        instanceId,
        driver: DRIVER_KIND,
-@@ -317,6 +322,14 @@ export const CodexDriver: ProviderDriver<
+@@ -318,6 +323,14 @@ export const CodexDriver: ProviderDriver<
                Effect.map((value) => value.models),
              ),
              compatibility: installation.compatibility,
@@ -139,8 +139,8 @@ index 3e69678919..8c787c04f6 100644
            },
          ),
      });
-@@ -361,6 +374,13 @@ export const CodexDriver: ProviderDriver<
-       checkProvider,
+@@ -371,6 +384,13 @@ export const CodexDriver: ProviderDriver<
+       }),
        checkUsageLimits,
        awaitEnrichmentOnRefresh: true,
 +      pollUsageLimits: Effect.fn("CodexDriver.pollUsageLimits")(function* () {
@@ -1103,10 +1103,10 @@ index d490e70311..48d7a656d5 100644
 +  });
  });
 diff --git a/apps/server/src/provider/claudeUsageLimits.ts b/apps/server/src/provider/claudeUsageLimits.ts
-index 20e9ba3552..8661f03adc 100644
+index 2c1538080c..c8962fb38b 100644
 --- a/apps/server/src/provider/claudeUsageLimits.ts
 +++ b/apps/server/src/provider/claudeUsageLimits.ts
-@@ -18,6 +18,7 @@ import {
+@@ -19,6 +19,7 @@ import {
  
  const SESSION_MINS = 5 * 60;
  const WEEK_MINS = 7 * 24 * 60;
@@ -1114,21 +1114,21 @@ index 20e9ba3552..8661f03adc 100644
  
  const WINDOWS: Readonly<
    Record<string, Pick<ServerProviderUsageWindow, "kind" | "label" | "windowDurationMins">>
-@@ -67,11 +68,13 @@ function scopedWindow(
+@@ -52,11 +53,13 @@ function scopedWindow(
    displayName: string,
    usedPercent: number,
    resetsAt: string | undefined,
 +  source: UsageSource,
  ): ServerProviderUsageWindow {
    return {
-     id: scopedWindowId(displayName),
+     id: claudeScopedWindowId(displayName),
      kind: "weekly",
      label: displayName,
 +    source,
      windowDurationMins: WEEK_MINS,
      usedPercent: clampPercent(usedPercent),
      ...(resetsAt ? { resetsAt } : {}),
-@@ -153,42 +156,84 @@ function makeWindow(
+@@ -138,42 +141,84 @@ function makeWindow(
    id: keyof typeof WINDOWS & string,
    usedPercent: number,
    resetsAt: string | undefined,
@@ -1224,7 +1224,7 @@ index 20e9ba3552..8661f03adc 100644
    if (!response.rate_limits_available || !response.rate_limits) {
      return {
        limits: makeUnavailableUsageLimits({
-@@ -202,14 +247,14 @@ export function claudeUsageResponseToLimits(input: {
+@@ -187,14 +232,14 @@ export function claudeUsageResponseToLimits(input: {
    for (const id of Object.keys(WINDOWS)) {
      const window = response.rate_limits[id as "five_hour" | "seven_day"];
      if (!window || typeof window.utilization !== "number") continue;
@@ -1241,7 +1241,7 @@ index 20e9ba3552..8661f03adc 100644
      );
      overageIncluded ??= entry.display_name;
    }
-@@ -239,3 +284,72 @@ export const recordClaudeUsageResponse = (
+@@ -224,3 +269,72 @@ export const recordClaudeUsageResponse = (
    const { limits, names } = claudeUsageResponseToLimits(input);
    return Ref.set(namesRef, names).pipe(Effect.as(limits));
  };
@@ -1277,7 +1277,7 @@ index 20e9ba3552..8661f03adc 100644
 +  ]);
 +  for (const name of names) {
 +    const raw =
-+      response[scopedWindowId(name)] ??
++      response[claudeScopedWindowId(name)] ??
 +      (name === input.names.overageIncluded ? response.seven_day_overage_included : undefined);
 +    const parsed = decodeOAuthWindow(raw);
 +    if (Option.isSome(parsed)) {
@@ -1295,7 +1295,7 @@ index 20e9ba3552..8661f03adc 100644
 +    const parsed = decodeOAuthWindow(entry);
 +    if (
 +      Option.isSome(parsed) &&
-+      !windows.some((window) => window.id === scopedWindowId(entry.display_name))
++      !windows.some((window) => window.id === claudeScopedWindowId(entry.display_name))
 +    ) {
 +      windows.push(
 +        scopedWindow(
@@ -1392,10 +1392,10 @@ index 37d0c102dc..1aa83cfd91 100644
            resetsAt: "2026-08-17T20:53:20.000Z",
          },
 diff --git a/apps/server/src/provider/codexUsageLimits.ts b/apps/server/src/provider/codexUsageLimits.ts
-index 42419c1d5c..802097232f 100644
+index a1c441453a..b911bdeca7 100644
 --- a/apps/server/src/provider/codexUsageLimits.ts
 +++ b/apps/server/src/provider/codexUsageLimits.ts
-@@ -59,6 +59,7 @@ function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
+@@ -60,6 +60,7 @@ function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
  /** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
  function codexRateLimitsToWindows(
    snapshot: CodexRateLimitSnapshot,
@@ -1403,7 +1403,7 @@ index 42419c1d5c..802097232f 100644
  ): ReadonlyArray<ServerProviderUsageWindow> {
    // Keep model-specific limits out of main allowance rows; older CLIs omit limit IDs.
    if (snapshot.limitId && snapshot.limitId !== "codex") return [];
-@@ -78,6 +79,7 @@ function codexRateLimitsToWindows(
+@@ -79,6 +80,7 @@ function codexRateLimitsToWindows(
        id,
        kind,
        label: labelForKind(kind),
@@ -1411,7 +1411,7 @@ index 42419c1d5c..802097232f 100644
        usedPercent: clampPercent(window.usedPercent),
        windowDurationMins,
        ...(resetsAt ? { resetsAt } : {}),
-@@ -90,6 +92,7 @@ function codexRateLimitsToWindows(
+@@ -91,6 +93,7 @@ function codexRateLimitsToWindows(
        id: "individual",
        kind: "monthly",
        label: "Monthly credit limit",
@@ -1419,7 +1419,7 @@ index 42419c1d5c..802097232f 100644
        usedPercent: clampPercent(100 - individualLimit.remainingPercent),
        ...(resetsAt ? { resetsAt } : {}),
      });
-@@ -123,7 +126,10 @@ export function codexRateLimitsToLimits(input: {
+@@ -124,7 +127,10 @@ export function codexRateLimitsToLimits(input: {
    readonly checkedAt: string;
  }): ServerProviderUsageLimits {
    const resetCredits = codexResetCreditsToContract(input.resetCredits);
@@ -1431,7 +1431,7 @@ index 42419c1d5c..802097232f 100644
    return {
      ...makeUsageLimits({
        checkedAt: input.checkedAt,
-@@ -137,9 +143,9 @@ export function codexRateLimitsToUpdate(
+@@ -138,9 +144,9 @@ export function codexRateLimitsToUpdate(
    snapshot: CodexRateLimitSnapshot,
    previous?: CodexRateLimitSnapshot,
  ): ProviderUsageLimitsUpdate | undefined {
@@ -1443,12 +1443,12 @@ index 42419c1d5c..802097232f 100644
      const existing = previousWindows.find((candidate) => candidate.id === window.id);
      return (
        !existing ||
-@@ -193,7 +199,7 @@ export function activeCodexUsageLimit(
+@@ -194,7 +200,7 @@ export function activeCodexUsageLimit(
    if (!snapshot) return undefined;
    const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
    let resetAt: string | undefined;
--  for (const window of codexRateLimitsToWindows(snapshot)) {
-+  for (const window of codexRateLimitsToWindows(snapshot, "probe")) {
+-  for (const window of planUsageWindows("codex", codexRateLimitsToWindows(snapshot))) {
++  for (const window of planUsageWindows("codex", codexRateLimitsToWindows(snapshot, "probe"))) {
      if (window.usedPercent < 100) continue;
      // All exhausted windows must reset before a continuation can run.
      if (!window.resetsAt) return { resetAt: null };
@@ -1771,7 +1771,7 @@ index b2ffd63e95..b170988229 100644
 +  ).pipe(Effect.provide(layerAlwaysRunTest)),
 +);
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index 839f9d2b34..e7c2621e83 100644
+index f61a0ce825..98c016319b 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
 @@ -4,9 +4,11 @@ import {
@@ -1786,15 +1786,15 @@ index 839f9d2b34..e7c2621e83 100644
  import * as Effect from "effect/Effect";
  import * as Equal from "effect/Equal";
  import * as Exit from "effect/Exit";
-@@ -25,6 +27,7 @@ import {
-   applyUsageLimitsUpdate,
+@@ -26,6 +28,7 @@ import {
    makeUsageLimits,
    resolveUsageLimitsAfterProbe,
+   usageProbeTime,
 +  usageWindowEquals,
  } from "./usageLimits.ts";
  import type { ManagedServerProvider } from "./snapshot.ts";
  
-@@ -36,6 +39,7 @@ interface ProviderSnapshotState {
+@@ -37,6 +40,7 @@ interface ProviderSnapshotState {
    readonly checked: boolean;
    // False while an explicit refresh holds publication for its one-shot enrichment.
    readonly published: boolean;
@@ -1802,7 +1802,7 @@ index 839f9d2b34..e7c2621e83 100644
  }
  
  function withUsageLimits(
-@@ -107,6 +111,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -108,6 +112,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
    /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
    readonly recoverUsageOnInterval?: boolean;
    readonly invalidateUsageCache?: Effect.Effect<void>;
@@ -1812,7 +1812,7 @@ index 839f9d2b34..e7c2621e83 100644
    readonly enrichSnapshot?: (input: {
      readonly settings: Settings;
      readonly snapshot: ServerProvider;
-@@ -432,13 +439,22 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -436,13 +443,22 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
              ? previous
              : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
            : complete
@@ -1836,7 +1836,7 @@ index 839f9d2b34..e7c2621e83 100644
          if (usageLimits === state.snapshot.usageLimits && !relabel) {
            return [null, state] as const;
          }
-@@ -446,12 +462,35 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -450,12 +466,35 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
            relabel ? { ...state.snapshot, auth: { ...auth, label } } : state.snapshot,
            usageLimits,
          );
@@ -1873,7 +1873,7 @@ index 839f9d2b34..e7c2621e83 100644
            },
          ] as const;
        });
-@@ -658,6 +697,43 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -667,6 +706,43 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
      return genericDemand || instanceDemand;
    });
  
@@ -2180,10 +2180,10 @@ index 0f56328db1..ae1b14234a 100644
 +  ).toBe(observed);
  });
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index 736b021cc9..48197c28a5 100644
+index a15346c058..d80ed84187 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
-@@ -13,6 +13,8 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
+@@ -15,6 +15,8 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
    other: 3,
  };
  
@@ -2192,7 +2192,7 @@ index 736b021cc9..48197c28a5 100644
  export function clampPercent(value: number): number {
    return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
  }
-@@ -27,11 +29,88 @@ function sortWindows(
+@@ -29,11 +31,88 @@ function sortWindows(
    );
  }
  
@@ -2282,7 +2282,7 @@ index 736b021cc9..48197c28a5 100644
  }
  
  export function makeUnavailableUsageLimits(input: {
-@@ -55,47 +134,96 @@ export function applyUsageLimitsUpdate(input: {
+@@ -100,51 +179,100 @@ export function applyUsageLimitsUpdate(input: {
    readonly checkedAt: string;
  }): ServerProviderUsageLimits | undefined {
    const { previous, update } = input;
@@ -2320,6 +2320,7 @@ index 736b021cc9..48197c28a5 100644
 -        : {}),
 -    };
 -    if (existing === undefined || !usageWindowEquals(existing, next)) {
+-      updateTimes.set(next, input.checkedAt);
 +    const checkedAt = window.checkedAt ?? input.checkedAt;
 +    if (isPreResetReading(window, input.checkedAt)) continue;
 +    const incomingFetchMs = windowFetchMs(window, input.checkedAt);
@@ -2355,6 +2356,7 @@ index 736b021cc9..48197c28a5 100644
 +      !usageWindowEquals(existing, next) ||
 +      existing.checkedAt !== checkedAt
 +    ) {
++      updateTimes.set(next, checkedAt);
        merged.set(window.id, next);
        changed = true;
      }
@@ -2366,20 +2368,23 @@ index 736b021cc9..48197c28a5 100644
    }
    const unavailable =
 -    previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
+-  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
 +    normalizedPrevious === undefined
 +      ? { reason: "probeFailed" as const }
 +      : normalizedPrevious.unavailable;
++  const limits = makeUsageLimits({
++    checkedAt:
++      normalizedPrevious && Date.parse(normalizedPrevious.checkedAt) > Date.parse(input.checkedAt)
++        ? normalizedPrevious.checkedAt
++        : input.checkedAt,
++    windows: merged.values(),
++  });
+   const probe = previous && probes.get(previous.windows);
+   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
    return {
--    ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
+     ...limits,
 -    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
 -    ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
-+    ...makeUsageLimits({
-+      checkedAt:
-+        normalizedPrevious && Date.parse(normalizedPrevious.checkedAt) > Date.parse(input.checkedAt)
-+          ? normalizedPrevious.checkedAt
-+          : input.checkedAt,
-+      windows: merged.values(),
-+    }),
 +    ...(normalizedPrevious?.resetCredits !== undefined
 +      ? { resetCredits: normalizedPrevious.resetCredits }
 +      : {}),
@@ -2401,7 +2406,7 @@ index 736b021cc9..48197c28a5 100644
      a.usedPercent === b.usedPercent &&
      (a.modelIds === b.modelIds ||
        (a.modelIds !== undefined &&
-@@ -108,29 +236,76 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
+@@ -157,10 +285,12 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
          a.providerIds.length === b.providerIds.length &&
          a.providerIds.every((id, index) => id === b.providerIds?.[index]))) &&
      a.resetsAt === b.resetsAt &&
@@ -2414,22 +2419,46 @@ index 736b021cc9..48197c28a5 100644
  export function resolveUsageLimitsAfterProbe(input: {
    readonly published: ServerProviderUsageLimits | undefined;
    readonly probed: ServerProviderUsageLimits | undefined;
- }): ServerProviderUsageLimits | undefined {
-   const { published, probed } = input;
--  if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
--    return published;
--  }
+@@ -173,36 +303,74 @@ export function resolveUsageLimitsAfterProbe(input: {
+       usageProbeTime(retainedWorkspace, "workspace") ?? retainedWorkspace.checkedAt,
+     );
+   }
+-  if (!published) return probed;
+-  const previous = probes.get(published.windows);
 -  if (
--    published &&
+-    published.unavailable &&
+-    (published.unavailable.reason !== "probeFailed" || previous === undefined)
+-  )
+-    return probed;
+-  if (probed?.unavailable?.reason === "probeFailed") return published;
+-  if (
 -    probed &&
--    !published.unavailable &&
 -    !probed.unavailable &&
 -    !probed.needsUsageAccess &&
 -    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
 -  ) {
+-    // A tick during a probe only supersedes the windows it updated.
+-    if (
+-      previous !== undefined &&
+-      (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
+-    ) {
+-      const merged = new Map(probed.windows.map((window) => [window.id, window]));
+-      for (const window of published.windows) {
+-        if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+-      }
+-      const windows = sortWindows(merged.values());
+-      probes.set(windows, probed);
+-      return { ...probed, checkedAt: published.checkedAt, windows };
+-    }
 -    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
 +  if (!probed) return published;
-+  if (!published) return probed.unavailable ? probed : makeUsageLimitsSnapshot(probed);
++  if (!published) {
++    if (probed.unavailable) return probed;
++    const snapshot = makeUsageLimitsSnapshot(probed);
++    probes.set(snapshot.windows, probed);
++    return snapshot;
+   }
+-  return probed;
 +  const probeCheckedAtMs = parseTimeMs(probed.checkedAt);
 +  const publishedCheckedAtMs = parseTimeMs(published.checkedAt);
 +  const mergeNowMs =
@@ -2443,8 +2472,7 @@ index 736b021cc9..48197c28a5 100644
 +    return Date.parse(probed.checkedAt) >= Date.parse(published.checkedAt)
 +      ? probed
 +      : normalizedPublished;
-   }
--  return probed;
++  }
 +  if (probed.needsUsageAccess) return probed;
 +  const probedMs = Date.parse(probed.checkedAt);
 +  // A probe read before the published snapshot cannot win a tie against its windows.
@@ -2458,11 +2486,15 @@ index 736b021cc9..48197c28a5 100644
 +        })
 +      : probed.windows;
 +  const merged = applyUsageLimitsUpdate({
-+    previous: normalizedPublished.unavailable ? undefined : normalizedPublished,
++    previous:
++      normalizedPublished.unavailable && probes.get(published.windows) === undefined
++        ? undefined
++        : normalizedPublished,
 +    update: { ...probed, windows: probedWindows },
 +    checkedAt: probed.checkedAt,
 +  });
 +  if (!merged) return normalizedPublished;
++  probes.set(merged.windows, probed);
 +  // Credits and credential metadata belong to the newest full read. Account and
 +  // turn updates move the snapshot time without reading them, so they don't count.
 +  const lastFullReadMs = Math.max(
