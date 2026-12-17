@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-17 fix | Fleet runs pass `--leave-clean`: a conflict no longer leaves a stopped `git am` that blocks later builds | status.md | t3code-customize, docs/fork-changes.md
 - 2026-12-17 change | Ported to nightly 6373: tt `0002` test conflict (append); gap numbers restored after export | porting/current-port.md | patches-port/, patches-tt/, patches-ios/
 - 2026-12-17 change | Output speed for Claude, Codex and OpenCode v2; collapsible row with a per-turn chart (#229) | porting/current-port.md | patches-tt/0022, checks-tt.json, docs/fork-changes.md
 - 2026-12-17 fix | Lead card ring in the rail's color (web), iOS lead under its heading framed, ttmode pill writes `$ttmode`/`$ttmode uit`, blue on iOS | status.md | docs/fork-changes.md, patches-tt/, patches-ios/

@@ -212,6 +212,23 @@ class StoppedCheckoutTest(Sandbox):
         customize.mark_unattended_stop()
         self.assert_protected()
 
+    def test_a_fleet_run_leaves_the_checkout_clean_after_a_conflict(self):
+        args = argparse.Namespace(resume=False, skip_checks=True, fix=None, background=False, leave_clean=True)
+        with self.assertRaises(customize.NeedsFix) as stop:
+            self.quiet(customize.apply_patches, args, self.nightly, 'n2', {}, self.log)
+        self.assertIn('left the checkout clean', str(stop.exception))
+        self.assertTrue(self.clean())
+        self.assertFalse((customize.git_dir() / customize.RUN_MARK).exists())
+        with self.assertRaises(customize.NeedsFix) as again:
+            self.quiet(customize.apply_patches, args, self.nightly, 'n2', {}, self.log)
+        self.assertIn('The shared patches conflict', str(again.exception))
+
+    def test_a_run_someone_attends_keeps_its_stop_to_port(self):
+        args = argparse.Namespace(resume=False, skip_checks=True, fix=None, background=False)
+        with self.assertRaises(customize.NeedsFix):
+            self.quiet(customize.apply_patches, args, self.nightly, 'n2', {}, self.log)
+        self.assertTrue(customize.rebase_in_progress())
+
     def test_a_stop_without_a_marker_stays_protected(self):
         self.unattended_stop()
         (customize.git_dir() / customize.RUN_MARK).unlink()

@@ -2294,7 +2294,7 @@ def apply_patches(args, target, version, env, log, handoff=True):
                 # One agent session per port: it had every stage and the checks.
                 if unattended:
                     port_failed(version, problem, log)
-                raise NeedsFix(stuck_message(problem, target))
+                raise left_clean(args, NeedsFix(stuck_message(problem, target)), log)
             pending = port_pending(version) if unattended else None
             if pending:
                 # Ported already: its PR waits for review or merge. Leave nothing stopped behind.
@@ -2305,9 +2305,19 @@ def apply_patches(args, target, version, env, log, handoff=True):
                 hand_off_port(target, version, problem, log)
             agent = choose_agent(args.fix)
             if not agent:
-                raise NeedsFix(stuck_message(problem, target))
+                raise left_clean(args, NeedsFix(stuck_message(problem, target)), log)
             agent_fix(agent, str(problem), target, version, log)
             resume = ported = args.agent_ported = True
+
+
+def left_clean(args, problem, log):
+    """A run nobody attends (fleet over SSH) leaves no stopped rebase or git am: every later build on
+    this checkout would refuse it. The port happens elsewhere, from the nightly."""
+    if getattr(args, 'leave_clean', False):
+        abort_stopped(log)
+        (git_dir() / RUN_MARK).unlink(missing_ok=True)
+        return NeedsFix(f'{problem}\n\nThis run left the checkout clean again; port with {NAME} port.')
+    return problem
 
 
 def port_failed(version, problem, log):
@@ -5134,7 +5144,7 @@ def fleet_command(machine, args):
     command += [] if machine['kind'] == 'mac' else ['--t3-update']
     command += ['--fix', args.fix] if args.fix else []
     command += ['--force'] if args.force else []
-    return command
+    return command + ['--leave-clean']
 
 
 def autoupdate_command(machine):
@@ -5627,6 +5637,7 @@ def main():
     update = sub.add_parser('update', help='build, and on failure notify (what autoupdate runs; the default on macOS)')
     build_options(update)
     update.add_argument('--background', action='store_true', help=argparse.SUPPRESS)
+    update.add_argument('--leave-clean', action='store_true', help=argparse.SUPPRESS)
     update.add_argument('--ios', action='store_true', help='then build the iOS app when the nightly or the patches changed')
     auto = sub.add_parser('autoupdate', help='macOS: keep everything up to date in the background')
     auto.add_argument('state', choices=['on', 'off'])
@@ -5646,6 +5657,7 @@ def main():
     server.add_argument('--t3-update', action='store_true',
                         help='first stage the newest T3 nightly (t3 update, restarted once below when no thread works)')
     server.add_argument('--background', action='store_true', help=argparse.SUPPRESS)
+    server.add_argument('--leave-clean', action='store_true', help=argparse.SUPPRESS)
     server_off = sub.add_parser('server-off', help='Linux T3 server: put the stock server back')
     server_off.add_argument('--no-restart', action='store_true', help='do not restart the service')
     fleet = sub.add_parser('fleet', help='update every machine in machines.json (run after changing this repo)')

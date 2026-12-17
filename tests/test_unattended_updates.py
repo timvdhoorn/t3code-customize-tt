@@ -902,9 +902,9 @@ class FleetCommandTest(unittest.TestCase):
 
     def test_servers_update_t3_first_and_everyone_waits_for_the_lock(self):
         self.assertEqual(customize.fleet_command({'kind': 'server'}, self.args(wait_lock=30)),
-                         ['server', '--no-pull', '--wait-lock', '30', '--t3-update'])
+                         ['server', '--no-pull', '--wait-lock', '30', '--t3-update', '--leave-clean'])
         self.assertEqual(customize.fleet_command({'kind': 'mac'}, self.args(fix='claude', wait_lock=180)),
-                         ['update', '--no-pull', '--wait-lock', '180', '--fix', 'claude'])
+                         ['update', '--no-pull', '--wait-lock', '180', '--fix', 'claude', '--leave-clean'])
 
     def test_autoupdate_uses_each_machines_own_settings(self):
         machines = {m['name']: m for m in customize.load(customize.MACHINES)['machines']}
