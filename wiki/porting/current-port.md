@@ -9,7 +9,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - Shared patches: `patches-port/` targets nightly 0.1.17-nightly.20261217.6360 (`e2f49af163`).
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (27, gap at `0013`) and `patches-ios/` (16, gap at `0004`); a port applies 2 shared + 27 + 16 = 45 commits.
-- `patches-tt/0019`: Activity heatmap; `0020`/`0021`: clone into a full folder, copyable paths; `0022`/ios `0012`: Pi tok/s; `0023`: non-repo folders group by home path.
+- `patches-tt/0019`: Activity heatmap; `0020`/`0021`: clone into a full folder, copyable paths; `0022`/ios `0012`: tok/s per provider with a history chart; `0023`: non-repo folders group by home path.
 - `patches-tt/0024`: `+` in a thread group header starts a thread in the group, in place of the pull request count.
 - `patches-tt/0026`-`0028` / ios `0015`-`0017`: a group's lead (launcher, or "Make/Remove group lead", `ThreadGroup.lead`, `null` = none) heads it.
 - `0027`: ttmode pill in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.
