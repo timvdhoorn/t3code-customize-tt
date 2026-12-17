@@ -5,6 +5,7 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6360: #58177 adds `canMarkUnread` below the mobile row menu's group actions; ios `0017` keeps `thread` as their dependency.
 - 6347: #56301 tracks probe and window times in `WeakMap`s in `usageLimits.ts` (`probes`, `updateTimes`, `usageReports`); the shared patch's per-window `checkedAt` merge registers its results there.
 - 6347: #57411 landed and #56959 moved to head `2fc66f3ca35a` (scroll-loaded earlier agents, 20 per page), squashed into `0025`.
 - 6329: #50768 made adapters lazy: `CodexDriver` uses `makeLazyProviderAdapter` (usage-limits reader in its options).
@@ -109,7 +110,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5009: patch strings are not in the GT catalogs (other locales show English); `i18n:check` is not in our checks.
 - 5258: `GhosttyTerminalSurface.create` subscribes to i18n and wraps the rest in `try` (#42872); `patches-tt/0007` keeps its `transparentBackground` guard around the canvas fill above `subscribeI18n`.
 - 5204: upstream's new parent-divider test expects "Subagent of"; `patches-tt/0006` lowercases it to "subagent of" and its test.
-- 5204: Background work's Open subagent is a `Button`, not an `InlineButton` (#38317); `patches-tt/0006` keeps the agent/subagent label inside it.
 - Browser tests on a fake clock: vitest-browser advances it 50 ms per 50 ms of real time a command (`userEvent.hover`, `click`) is pending.
 - So a check that something has not happened yet after such a command holds the clock during it (`hoverWithClockHeld` in `SidebarThreadRow.workers.browser.test.tsx`); the Macs' hovers take 50 to 160 ms, devbox1's less.
 - 5138: a browser test file that fails with `Failed to fetch dynamically imported module` right after a fresh install is a Vite flake; rerun `checks`.

@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-17 change | Ported to nightly 6360: one iOS conflict (#58177, row menu deps in ios `0017`) | porting/current-port.md | patches-port/, patches-ios/
 - 2026-12-17 change | Ported to nightly 6347: usage limits keep #56301's probe tracking; #56959 at head `2fc66f3ca35a`, #57411 landed | porting/current-port.md | patches-port/, ported-prs.json, docs/fork-changes.md
 - 2026-12-16 change | Ported to nightly 6329, tt `0025` dropped (#56956 landed); Remove group lead, ttmode pill from hook marker | porting/current-port.md | docs/fork-changes.md, ported-prs.json
 - 2026-12-16 change | Group lead as heading, Make group lead, ttmode pill: `patches-tt/0027`-`0029`, ios `0015`-`0017` | porting/current-port.md | docs/fork-changes.md, checks-tt.json, checks-ios.json
