@@ -1,0 +1,2019 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Thu, 10 Dec 2026 14:31:03 +0100
+Subject: [PATCH 22/24] feat: show output speed per provider in thread details
+
+---
+ .../Adapters/ClaudeAdapter.test.ts            |  54 +++++++
+ .../Adapters/ClaudeAdapter.ts                 |  23 +++
+ .../Adapters/CodexAdapter.test.ts             |  99 ++++++++++++
+ .../orchestration-v2/Adapters/CodexAdapter.ts |  54 +++++++
+ .../Adapters/OpenCode2Adapter.test.ts         |  99 +++++++++++-
+ .../Adapters/providerOutputSpeed.ts           |  89 +++++++++++
+ .../ProjectionStore.outputSpeed.test.ts       |  91 +++++++++++
+ .../src/orchestration-v2/ProjectionStore.ts   |  12 +-
+ .../providerTurnOutputSpeed.ts                |  12 ++
+ apps/web/src/components/ChatView.tsx          |   5 +
+ .../ThreadDetailsOutputSpeed.browser.test.tsx |  92 +++++++++++
+ .../chat/ThreadDetailsOutputSpeed.tsx         | 146 ++++++++++++++++++
+ .../components/chat/ThreadDetailsPanel.tsx    |   7 +
+ .../chat/threadDetailsItems.test.ts           |   1 +
+ .../src/components/chat/threadDetailsItems.ts |  10 ++
+ apps/web/src/i18n/translations/en.json        |  27 +++-
+ packages/client-runtime/package.json          |   4 +
+ .../src/state/orchestrationV2Projection.ts    |  17 +-
+ .../src/state/outputSpeed.test.ts             | 105 +++++++++++++
+ .../client-runtime/src/state/outputSpeed.ts   | 108 +++++++++++++
+ packages/contracts/src/orchestrationV2.ts     |  10 ++
+ packages/provider-core/package.json           |   4 +
+ .../src/server/outputSpeed.test.ts            |  65 ++++++++
+ .../provider-core/src/server/outputSpeed.ts   |  66 ++++++++
+ .../src/server/v2/adapter.ts                  |  27 +++-
+ .../provider-pi/src/server/adapter.test.ts    |  54 +++++++
+ packages/provider-pi/src/server/adapter.ts    |  39 +++++
+ .../src/server/outputSpeed.test.ts            |  70 +++++++++
+ .../provider-pi/src/server/outputSpeed.ts     |  65 ++++++++
+ 29 files changed, 1434 insertions(+), 21 deletions(-)
+ create mode 100644 apps/server/src/orchestration-v2/Adapters/providerOutputSpeed.ts
+ create mode 100644 apps/server/src/orchestration-v2/ProjectionStore.outputSpeed.test.ts
+ create mode 100644 apps/server/src/orchestration-v2/providerTurnOutputSpeed.ts
+ create mode 100644 apps/web/src/components/chat/ThreadDetailsOutputSpeed.browser.test.tsx
+ create mode 100644 apps/web/src/components/chat/ThreadDetailsOutputSpeed.tsx
+ create mode 100644 packages/client-runtime/src/state/outputSpeed.test.ts
+ create mode 100644 packages/client-runtime/src/state/outputSpeed.ts
+ create mode 100644 packages/provider-core/src/server/outputSpeed.test.ts
+ create mode 100644 packages/provider-core/src/server/outputSpeed.ts
+ create mode 100644 packages/provider-pi/src/server/outputSpeed.test.ts
+ create mode 100644 packages/provider-pi/src/server/outputSpeed.ts
+
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
+index f20b3250e6..7f97128352 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
+@@ -5331,6 +5331,60 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
+     }).pipe(Effect.provide(layerAdapterTest)),
+   );
+ 
++  it.effect("reports Claude's output speed while it streams and at each message's end", () =>
++    Effect.gen(function* () {
++      const h = yield* makeClaudeHarness();
++      yield* h.startTurn("Write a long answer");
++      const text = (id: string) => [
++        F.streamDelta({ type: "message_start", message: { id } }),
++        F.streamDelta({
++          type: "content_block_start",
++          index: 0,
++          content_block: { type: "text", text: "" },
++        }),
++      ];
++      const delta = (chars: number) =>
++        F.streamDelta({
++          type: "content_block_delta",
++          index: 0,
++          delta: { type: "text_delta", text: "x".repeat(chars) },
++        });
++      const end = (outputTokens: number) => [
++        F.streamDelta({ type: "content_block_stop", index: 0 }),
++        F.streamDelta({
++          type: "message_delta",
++          delta: { stop_reason: "end_turn" },
++          usage: { output_tokens: outputTokens },
++        }),
++        F.streamDelta({ type: "message_stop" }),
++      ];
++      for (const frame of text("speed-1")) yield* h.claude.emitAndWait(frame);
++      yield* TestClock.adjust("1 second");
++      yield* h.claude.emitAndWait(delta(400));
++      yield* TestClock.adjust("1 second");
++      for (const frame of end(120)) yield* h.claude.emitAndWait(frame);
++      yield* TestClock.adjust("30 seconds");
++      for (const frame of text("speed-2")) yield* h.claude.emitAndWait(frame);
++      yield* h.claude.emitAndWait(delta(40));
++      yield* TestClock.adjust("2 seconds");
++      for (const frame of end(80)) yield* h.claude.emitAndWait(frame);
++      yield* h.claude.emitAll([F.result({ result: "" })]);
++      yield* h.awaitTerminal(1);
++      const speeds = h.harness
++        .eventsOf("provider_turn.updated")
++        .flatMap(({ providerTurn }) =>
++          providerTurn.outputSpeed === undefined
++            ? []
++            : [{ ...providerTurn.outputSpeed, updatedAt: undefined }],
++        );
++      assert.deepEqual(speeds, [
++        { outputTokens: 100, elapsedMs: 1_000, estimated: true, updatedAt: undefined },
++        { outputTokens: 120, elapsedMs: 2_000, estimated: false, updatedAt: undefined },
++        { outputTokens: 200, elapsedMs: 4_000, estimated: false, updatedAt: undefined },
++      ]);
++    }).pipe(Effect.provide(layerAdapterTest)),
++  );
++
+   // regression: #15892 #53514 tool non-execution metadata, failed web_search error text, Edit/Write diffs
+   it.effect(
+     "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
+index 710d600fbd..ab76574ad9 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
+@@ -6,6 +6,11 @@ import {
+   toolOutputImages,
+ } from "@t3tools/shared/toolOutput";
+ import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
++import {
++  newClaudeOutputSpeedState,
++  observeClaudeStreamEvent,
++  type ClaudeOutputSpeedState,
++} from "./providerOutputSpeed.ts";
+ import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+ import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
+ import {
+@@ -5905,6 +5910,7 @@ interface ActiveClaudeTurnContext {
+     usage: ClaudeMessageUsage | null;
+   } | null;
+   compactionTokens: number | undefined;
++  readonly outputSpeed: ClaudeOutputSpeedState;
+   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
+   // A successful status can precede the boundary that supplies its token counts.
+   compaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | null;
+@@ -12900,6 +12906,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+           if (message.type === "stream_event" && !message.parent_tool_use_id) {
+             const event = message.event;
+             const reasoning = context.reasoning;
++            const outputSpeedAt = yield* DateTime.now;
++            const outputSpeed = observeClaudeStreamEvent(
++              context.outputSpeed,
++              event,
++              DateTime.toEpochMillis(outputSpeedAt),
++            );
++            if (outputSpeed !== null) {
++              yield* emitProviderEvent({
++                type: "provider_turn.updated",
++                driver: CLAUDE_PROVIDER,
++                providerTurn: {
++                  ...providerTurnPayload({ context, status: "running", completedAt: null }),
++                  outputSpeed: { ...outputSpeed, updatedAt: DateTime.formatIso(outputSpeedAt) },
++                },
++              });
++            }
+             if (event.type === "message_start") {
+               reasoning.messageId = event.message.id;
+               reasoning.streamBlocks.clear();
+@@ -16166,6 +16188,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+               },
+               streamUsage: null,
+               compactionTokens: undefined,
++              outputSpeed: newClaudeOutputSpeedState(),
+               toolCalls: new Map(),
+               compaction: null,
+               ignoredTaskIds: new Set(),
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
+index a72ecc7555..b4d7865a1c 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
+@@ -2151,6 +2151,105 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
+     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+   );
+ 
++  it.effect("reports Codex's output speed while it streams and at each response's usage", () =>
++    Effect.gen(function* () {
++      const usage = (outputTokens: number) => ({
++        totalTokens: 1_000 + outputTokens,
++        inputTokens: 1_000,
++        cachedInputTokens: 0,
++        outputTokens,
++        reasoningOutputTokens: 0,
++      });
++      const { harness, thread } = yield* openCodexHarness({
++        scenario: "output-speed",
++        client: {
++          onTurnStart: ({ threadId, turnId, controller }) =>
++            Effect.gen(function* () {
++              const reportUsage = (outputTokens: number) =>
++                controller.emitNotification("thread/tokenUsage/updated", {
++                  threadId,
++                  turnId,
++                  tokenUsage: {
++                    total: usage(outputTokens),
++                    last: usage(outputTokens),
++                    modelContextWindow: 200_000,
++                  },
++                });
++              yield* controller.emitItem({
++                phase: "started",
++                threadId,
++                turnId,
++                item: { type: "reasoning", id: "speed-reasoning", summary: [], content: [] },
++              });
++              yield* TestClock.adjust("1 second");
++              yield* controller.emitNotification("item/reasoning/summaryTextDelta", {
++                threadId,
++                turnId,
++                itemId: "speed-reasoning",
++                summaryIndex: 0,
++                delta: "x".repeat(200),
++              });
++              yield* TestClock.adjust("1 second");
++              yield* controller.emitItem({
++                phase: "started",
++                threadId,
++                turnId,
++                item: {
++                  type: "commandExecution",
++                  id: "speed-command",
++                  command: "sleep 30",
++                  cwd: "/repo",
++                  processId: null,
++                  source: "agent",
++                  status: "inProgress",
++                  commandActions: [],
++                  aggregatedOutput: null,
++                  exitCode: null,
++                  durationMs: null,
++                },
++              });
++              yield* TestClock.adjust("30 seconds");
++              yield* reportUsage(60);
++              yield* controller.emitItem({
++                phase: "started",
++                threadId,
++                turnId,
++                item: {
++                  type: "agentMessage",
++                  id: "speed-message",
++                  text: "",
++                  phase: "final_answer",
++                  memoryCitation: null,
++                },
++              });
++              yield* controller.emitNotification("item/agentMessage/delta", {
++                threadId,
++                turnId,
++                itemId: "speed-message",
++                delta: "Done.",
++              });
++              yield* TestClock.adjust("2 seconds");
++              yield* reportUsage(140);
++              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
++            }),
++        },
++      });
++      yield* thread.turn("Measure the speed.");
++      const speeds = harness
++        .eventsOf("provider_turn.updated")
++        .flatMap(({ providerTurn }) =>
++          providerTurn.outputSpeed === undefined
++            ? []
++            : [{ ...providerTurn.outputSpeed, updatedAt: undefined }],
++        );
++      assert.deepEqual(speeds, [
++        { outputTokens: 50, elapsedMs: 1_000, estimated: true, updatedAt: undefined },
++        { outputTokens: 60, elapsedMs: 2_000, estimated: false, updatedAt: undefined },
++        { outputTokens: 200, elapsedMs: 4_000, estimated: false, updatedAt: undefined },
++      ]);
++    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
++  );
++
+   it.effect(
+     "keeps an asynchronous Codex question actionable after completion and reports billed usage",
+     () =>
+diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
+index e064292e05..83e3598a31 100644
+--- a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
++++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
+@@ -1,4 +1,9 @@
+ import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
++import {
++  codexOutputSpeedMeter,
++  observeCodexItemStarted,
++  type OutputSpeedReading,
++} from "./providerOutputSpeed.ts";
+ import {
+   recordCodexSteers,
+   type CodexSteerState,
+@@ -4875,6 +4880,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+           const context = yield* awaitActiveTurn(payload.turnId);
+           if (context === undefined || payload.delta.length === 0) return;
+           yield* completeProviderRetry(context, yield* DateTime.now);
++          yield* recordCodexOutput(context, payload.turnId, payload.delta);
+           const itemId = reasoningPartKey(payload.turnId, payload.itemId, stream, index);
+           // Reserve positions before delayed flushes so later tools stay after them.
+           yield* resolveItemOrdinal(context, itemId);
+@@ -5874,12 +5880,47 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+           return { node, request, turnItem, nativeQuestionIds };
+         });
+ 
++        const codexProviderTurnFields = (context: ActiveCodexTurnContext, nativeTurnId: string) =>
++          ({
++            id: context.providerTurnId,
++            providerThreadId: context.providerThread.id,
++            nodeId: context.providerNodeId,
++            runAttemptId: context.subagent === null ? context.input.attemptId : null,
++            nativeTurnRef: { driver: CODEX_PROVIDER, nativeId: nativeTurnId, strength: "strong" },
++            ordinal: context.providerTurnOrdinal,
++            status: "running",
++            startedAt: context.startedAt,
++            completedAt: null,
++          }) as const;
++        const recordCodexOutput = Effect.fn("CodexAdapter.recordCodexOutput")(function* (
++          context: ActiveCodexTurnContext,
++          nativeTurnId: string,
++          delta: string,
++        ) {
++          const now = yield* DateTime.now;
++          const outputSpeed: OutputSpeedReading | null = codexOutputSpeedMeter(context).activity(
++            DateTime.toEpochMillis(now),
++            delta.length,
++          );
++          if (outputSpeed === null) return;
++          yield* emitProviderEvent({
++            type: "provider_turn.updated",
++            driver: CODEX_PROVIDER,
++            threadId: context.projectionThreadId,
++            providerTurn: {
++              ...codexProviderTurnFields(context, nativeTurnId),
++              outputSpeed: { ...outputSpeed, updatedAt: DateTime.formatIso(now) },
++            },
++          });
++        });
++
+         yield* client.handleServerNotification("item/agentMessage/delta", (payload) =>
+           Effect.gen(function* () {
+             if (payload.delta.length === 0) return;
+             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
+             if (context !== undefined) {
+               yield* completeProviderRetry(context, yield* DateTime.now);
++              yield* recordCodexOutput(context, payload.turnId, payload.delta);
+             }
+             yield* agentMessageDeltas.append({
+               turnId: payload.turnId,
+@@ -5924,6 +5965,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+               return;
+             }
+             yield* completeProviderRetry(context, yield* DateTime.now);
++            yield* recordCodexOutput(context, payload.turnId, payload.delta);
+             yield* planDeltas.append({
+               turnId: payload.turnId,
+               itemId: payload.itemId,
+@@ -6038,6 +6080,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+               return;
+             }
+             const now = yield* DateTime.now;
++            const outputSpeed = codexOutputSpeedMeter(context).complete(
++              DateTime.toEpochMillis(now),
++              payload.tokenUsage.last.outputTokens,
++            );
+             yield* emitProviderEvent({
+               type: "provider_turn.updated",
+               driver: CODEX_PROVIDER,
+@@ -6060,6 +6106,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+                   payload.tokenUsage,
+                   DateTime.formatIso(now),
+                 ),
++                ...(outputSpeed === null
++                  ? {}
++                  : { outputSpeed: { ...outputSpeed, updatedAt: DateTime.formatIso(now) } }),
+               },
+             });
+           }).pipe(Effect.orDie),
+@@ -6486,6 +6535,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+             if (context === undefined) {
+               return;
+             }
++            observeCodexItemStarted(
++              codexOutputSpeedMeter(context),
++              payload.item,
++              DateTime.toEpochMillis(yield* DateTime.now),
++            );
+ 
+             if (payload.item.type === "contextCompaction") {
+               yield* emitCompactionItem(
+diff --git a/apps/server/src/orchestration-v2/Adapters/OpenCode2Adapter.test.ts b/apps/server/src/orchestration-v2/Adapters/OpenCode2Adapter.test.ts
+index 329ba9d3b8..c65bad81ca 100644
+--- a/apps/server/src/orchestration-v2/Adapters/OpenCode2Adapter.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/OpenCode2Adapter.test.ts
+@@ -237,14 +237,17 @@ const stepStarted = (msg = ASSISTANT, label?: string) =>
+     },
+     label,
+   );
+-const stepEnded = (tokens: Record<string, unknown>, finish = "stop", msg = ASSISTANT) =>
+-  ev("session.step.ended", {
+-    sessionID: SESSION,
+-    assistantMessageID: msg,
+-    finish,
+-    cost: 0,
+-    tokens,
+-  });
++const stepEnded = (
++  tokens: Record<string, unknown>,
++  finish = "stop",
++  msg = ASSISTANT,
++  label?: string,
++) =>
++  ev(
++    "session.step.ended",
++    { sessionID: SESSION, assistantMessageID: msg, finish, cost: 0, tokens },
++    label,
++  );
+ const retryEv = (attempt: number, delayMs: number, error: Record<string, unknown>) =>
+   ev("session.retry.scheduled", {
+     sessionID: SESSION,
+@@ -3484,6 +3487,86 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
+       }),
+   );
+ 
++  it.effect("reports OpenCode's output speed per step without tool time", () =>
++    Effect.gen(function* () {
++      const tokens = (output: number, reasoning: number) => ({
++        input: 100,
++        output,
++        reasoning,
++        cache: { read: 0, write: 0 },
++      });
++      const t = toolOf(SESSION, "call-speed");
++      const gate = makeProviderReplayGate(["delta", "tool", "end-1", "end-2"]);
++      const { harness, thread } = yield* openResumed(
++        [
++          ...promptSeq(),
++          execStart(),
++          stepStarted(),
++          ev(
++            "session.text.delta",
++            {
++              sessionID: SESSION,
++              assistantMessageID: ASSISTANT,
++              ordinal: 0,
++              delta: "x".repeat(400),
++            },
++            "delta",
++          ),
++          ev("session.tool.input.started", { ...t, name: "read" }),
++          ev("session.tool.called", { ...t, name: "read", input: {}, executed: false }, "tool"),
++          ev(
++            "session.tool.success",
++            { ...t, content: [], metadata: {}, executed: false },
++            undefined,
++            2,
++          ),
++          stepEnded(tokens(100, 20), "tool-calls", ASSISTANT, "end-1"),
++          stepStarted(),
++          stepEnded(tokens(60, 20), "stop", ASSISTANT, "end-2"),
++          execOk(),
++        ],
++        { replayGate: gate },
++      );
++      const readings = () =>
++        harness
++          .eventsOf("provider_turn.updated")
++          .flatMap((e) =>
++            e.providerTurn.outputSpeed === undefined
++              ? []
++              : [
++                  `${e.providerTurn.outputSpeed.outputTokens}/${e.providerTurn.outputSpeed.elapsedMs}` +
++                    (e.providerTurn.outputSpeed.estimated ? "~" : ""),
++                ],
++          )
++          .filter((reading, index, all) => all[index - 1] !== reading);
++      const turn = yield* thread.startTurn("hi");
++      const step = Effect.fnUntraced(function* (
++        label: string,
++        advance: Parameters<typeof TestClock.adjust>[0],
++      ) {
++        yield* Effect.promise(() => gate.waitForReached(label));
++        yield* TestClock.adjust(advance);
++        gate.release(label);
++      });
++      yield* step("delta", "1 second");
++      yield* harness.awaitEventOf(
++        "provider_turn.updated",
++        (e) => e.providerTurn.outputSpeed?.estimated === true,
++      );
++      yield* step("tool", "1 second");
++      yield* harness.awaitEventOf(
++        "turn_item.updated",
++        () =>
++          harness.eventsOf("turn_item.updated").filter((e) => e.turnItem.type === "dynamic_tool")
++            .length >= 2,
++      );
++      yield* step("end-1", "3 seconds");
++      yield* step("end-2", "2 seconds");
++      yield* turn.awaitTerminal();
++      assert.deepEqual(readings(), ["100/1000~", "120/2000", "200/4000"]);
++    }),
++  );
++
+   it.effect.each(["recovers", "fails"] as const)(
+     "tracks provider retries when the turn %s",
+     (outcome) =>
+diff --git a/apps/server/src/orchestration-v2/Adapters/providerOutputSpeed.ts b/apps/server/src/orchestration-v2/Adapters/providerOutputSpeed.ts
+new file mode 100644
+index 0000000000..2dcebbe2af
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/Adapters/providerOutputSpeed.ts
+@@ -0,0 +1,89 @@
++import {
++  TurnOutputSpeedMeter,
++  type OutputSpeedReading,
++} from "@t3tools/provider-core/server/outputSpeed";
++
++export {
++  LIVE_OUTPUT_SPEED_INTERVAL_MS,
++  TurnOutputSpeedMeter,
++  type OutputSpeedReading,
++} from "@t3tools/provider-core/server/outputSpeed";
++
++export interface ClaudeOutputSpeedState {
++  readonly meter: TurnOutputSpeedMeter;
++  messageOutputTokens: number | undefined;
++}
++
++export function newClaudeOutputSpeedState(): ClaudeOutputSpeedState {
++  return { meter: new TurnOutputSpeedMeter(), messageOutputTokens: undefined };
++}
++
++function streamedChars(delta: unknown): number {
++  if (typeof delta !== "object" || delta === null) return 0;
++  const record = delta as Record<string, unknown>;
++  for (const key of ["text", "thinking", "partial_json"]) {
++    const value = record[key];
++    if (typeof value === "string") return value.length;
++  }
++  return 0;
++}
++
++export function observeClaudeStreamEvent(
++  state: ClaudeOutputSpeedState,
++  event: { readonly type: string; readonly delta?: unknown; readonly usage?: unknown },
++  nowMs: number,
++): OutputSpeedReading | null {
++  switch (event.type) {
++    case "message_start":
++      state.meter.discard();
++      state.messageOutputTokens = undefined;
++      return state.meter.activity(nowMs);
++    case "content_block_delta":
++      return state.meter.activity(nowMs, streamedChars(event.delta));
++    case "message_delta": {
++      const tokens =
++        typeof event.usage === "object" && event.usage !== null
++          ? (event.usage as Record<string, unknown>)["output_tokens"]
++          : undefined;
++      if (typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens >= 0) {
++        state.messageOutputTokens = tokens;
++      }
++      return null;
++    }
++    case "message_stop": {
++      const tokens = state.messageOutputTokens;
++      state.messageOutputTokens = undefined;
++      return state.meter.complete(nowMs, tokens);
++    }
++    default:
++      return null;
++  }
++}
++
++const codexMeters = new WeakMap<object, TurnOutputSpeedMeter>();
++
++export function codexOutputSpeedMeter(context: object): TurnOutputSpeedMeter {
++  let meter = codexMeters.get(context);
++  if (meter === undefined) {
++    meter = new TurnOutputSpeedMeter();
++    codexMeters.set(context, meter);
++  }
++  return meter;
++}
++
++const CODEX_OUTPUT_ITEMS: ReadonlySet<string> = new Set(["reasoning", "agentMessage", "plan"]);
++const CODEX_UNTIMED_ITEMS: ReadonlySet<string> = new Set([
++  "userMessage",
++  "hookPrompt",
++  "subAgentActivity",
++]);
++
++export function observeCodexItemStarted(
++  meter: TurnOutputSpeedMeter,
++  item: { readonly type: string; readonly delivery?: unknown },
++  nowMs: number,
++): void {
++  if (item.type === "agentMessage" && item.delivery === "async") return;
++  if (CODEX_OUTPUT_ITEMS.has(item.type)) meter.activity(nowMs);
++  else if (!CODEX_UNTIMED_ITEMS.has(item.type)) meter.pause(nowMs);
++}
+diff --git a/apps/server/src/orchestration-v2/ProjectionStore.outputSpeed.test.ts b/apps/server/src/orchestration-v2/ProjectionStore.outputSpeed.test.ts
+new file mode 100644
+index 0000000000..4d771895e1
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/ProjectionStore.outputSpeed.test.ts
+@@ -0,0 +1,91 @@
++import { assert, it } from "@effect/vitest";
++import {
++  EventId,
++  NodeId,
++  ProjectId,
++  ProviderDriverKind,
++  ProviderInstanceId,
++  ProviderThreadId,
++  ProviderTurnId,
++  ThreadId,
++  type OrchestrationV2ProviderTurn,
++} from "@t3tools/contracts";
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as ProjectionStore from "./ProjectionStore.ts";
++
++const layerTest = ProjectionStore.layer.pipe(
++  Layer.provide(NodeCrypto.layerDigest),
++  Layer.provideMerge(SqlitePersistence.layerMemory),
++);
++
++it.effect("keeps a provider turn's output speed when a later update omits it", () =>
++  Effect.gen(function* () {
++    const store = yield* ProjectionStore.ProjectionStoreV2;
++    const threadId = ThreadId.make("thread:output-speed");
++    const now = yield* DateTime.now;
++    yield* store.apply({
++      id: EventId.make("event:output-speed:thread-created"),
++      type: "thread.created",
++      threadId,
++      occurredAt: now,
++      payload: {
++        createdBy: "user",
++        creationSource: "web",
++        id: threadId,
++        projectId: ProjectId.make("project:output-speed"),
++        title: "Local model",
++        providerInstanceId: ProviderInstanceId.make("pi"),
++        modelSelection: { instanceId: ProviderInstanceId.make("pi"), model: "llama/local" },
++        runtimeMode: "full-access",
++        interactionMode: "default",
++        branch: null,
++        worktreePath: null,
++        activeProviderThreadId: null,
++        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
++        forkedFrom: null,
++        createdAt: now,
++        updatedAt: now,
++        archivedAt: null,
++        settledOverride: null,
++        settledAt: null,
++        lastVisitedAt: null,
++        deletedAt: null,
++      },
++    });
++    const turn: OrchestrationV2ProviderTurn = {
++      id: ProviderTurnId.make("turn:output-speed"),
++      providerThreadId: ProviderThreadId.make("provider-thread:output-speed"),
++      nodeId: NodeId.make("node:output-speed"),
++      runAttemptId: null,
++      nativeTurnRef: null,
++      ordinal: 1,
++      status: "running",
++      startedAt: now,
++      completedAt: null,
++    };
++    const outputSpeed = {
++      outputTokens: 128,
++      elapsedMs: 6_228,
++      estimated: false,
++      updatedAt: DateTime.formatIso(now),
++    };
++    const apply = (suffix: string, payload: OrchestrationV2ProviderTurn) =>
++      store.apply({
++        id: EventId.make(`event:output-speed:${suffix}`),
++        type: "provider-turn.updated",
++        threadId,
++        driver: ProviderDriverKind.make("pi"),
++        occurredAt: now,
++        payload,
++      });
++    yield* apply("measured", { ...turn, outputSpeed });
++    yield* apply("completed", { ...turn, status: "completed", completedAt: now });
++    const [stored] = (yield* store.getThreadRecords(threadId, ["providerTurns"])).providerTurns;
++    assert.equal(stored?.status, "completed");
++    assert.deepEqual(stored?.outputSpeed, outputSpeed);
++  }).pipe(Effect.provide(layerTest)),
++);
+diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
+index d4dcfcfe45..0170042955 100644
+--- a/apps/server/src/orchestration-v2/ProjectionStore.ts
++++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
+@@ -99,10 +99,7 @@ import {
+   ProjectId,
+   ProviderInstanceId,
+ } from "@t3tools/contracts";
+-import {
+-  createOrchestrationV2TurnItemVisibility,
+-  withPreviousProviderTurnUsage,
+-} from "@t3tools/shared/orchestrationV2Timeline";
++import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+ import {
+   deriveBlockedOnThreadWait,
+   derivePendingBackgroundWork,
+@@ -127,6 +124,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+ import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+ import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+ import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
++import { withPreviousProviderTurnState } from "./providerTurnOutputSpeed.ts";
+ import {
+   DEFERRED_COMMAND_MESSAGE_CONDITION,
+   JAVASCRIPT_TRIM_WHITESPACE,
+@@ -1515,7 +1513,7 @@ export function applyToProjection(
+         ...base,
+         providerTurns: upsertById(
+           base.providerTurns,
+-          withPreviousProviderTurnUsage(base.providerTurns, event.payload),
++          withPreviousProviderTurnState(base.providerTurns, event.payload),
+         ),
+       };
+     case "runtime-request.updated":
+@@ -3556,7 +3554,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+             }
+             case "provider-turn.updated": {
+               const existingRows =
+-                event.payload.tokenUsage === undefined
++                event.payload.tokenUsage === undefined || event.payload.outputSpeed === undefined
+                   ? yield* readProjectionRow(
+                       writes,
+                       sql<PayloadRow>`
+@@ -3571,7 +3569,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+               const providerTurn =
+                 existing === undefined
+                   ? event.payload
+-                  : withPreviousProviderTurnUsage(
++                  : withPreviousProviderTurnState(
+                       [yield* decodeProviderTurnPayload(existing.payload_json)],
+                       event.payload,
+                     );
+diff --git a/apps/server/src/orchestration-v2/providerTurnOutputSpeed.ts b/apps/server/src/orchestration-v2/providerTurnOutputSpeed.ts
+new file mode 100644
+index 0000000000..e0c1ffaeb6
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/providerTurnOutputSpeed.ts
+@@ -0,0 +1,12 @@
++import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts";
++import { withPreviousProviderTurnUsage } from "@t3tools/shared/orchestrationV2Timeline";
++
++export function withPreviousProviderTurnState(
++  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
++  next: OrchestrationV2ProviderTurn,
++): OrchestrationV2ProviderTurn {
++  const withUsage = withPreviousProviderTurnUsage(turns, next);
++  if (next.outputSpeed !== undefined) return withUsage;
++  const outputSpeed = turns.find((turn) => turn.id === next.id)?.outputSpeed;
++  return outputSpeed === undefined ? withUsage : { ...withUsage, outputSpeed };
++}
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 8a1917edce..dbb9351876 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -421,6 +421,7 @@ import {
+   latestProviderTurnTokenUsage,
+   resumeCompactionAvailableAtMs,
+ } from "@t3tools/client-runtime/state/context-window";
++import { outputSpeedHistory } from "@t3tools/client-runtime/state/output-speed";
+ import {
+   MOBILE_COMPOSER_VIEW_TRANSITION_NAME,
+   MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME,
+@@ -731,6 +732,9 @@ export default function ChatView(props: ChatViewProps) {
+     serverProjection,
+     activeProviderThread,
+   );
++  const threadOutputSpeed = outputSpeedHistory(
++    serverProjection ? keptProviderTurns(serverProjection) : [],
++  );
+   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
+   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+   const loadOldestTimelineHistory = (signal: AbortSignal) => {
+@@ -4781,6 +4785,7 @@ export default function ChatView(props: ChatViewProps) {
+                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+                     contextWindow: activeContextWindow,
+                   }}
++                  outputSpeed={threadOutputSpeed}
+                   taskList={detailsTaskList}
+                 />
+ 
+diff --git a/apps/web/src/components/chat/ThreadDetailsOutputSpeed.browser.test.tsx b/apps/web/src/components/chat/ThreadDetailsOutputSpeed.browser.test.tsx
+new file mode 100644
+index 0000000000..6970ce8ab3
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadDetailsOutputSpeed.browser.test.tsx
+@@ -0,0 +1,92 @@
++import type { OutputSpeedHistory } from "@t3tools/client-runtime/state/output-speed";
++import { expect, it } from "vite-plus/test";
++
++import { render } from "../../../test/render";
++import {
++  OUTPUT_SPEED_MAX_DRAWN_POINTS,
++  ThreadDetailsOutputSpeed,
++} from "./ThreadDetailsOutputSpeed";
++
++const OPEN_KEY = "t3code:thread-details:output-speed-open";
++
++function history(
++  rates: ReadonlyArray<number>,
++  latest: Partial<OutputSpeedHistory["latest"]> = {},
++): OutputSpeedHistory {
++  const points = rates.map((tokensPerSecond, at) => ({ tokensPerSecond, at }));
++  return {
++    latest: {
++      tokensPerSecond: rates.at(-1)!,
++      outputTokens: 128,
++      elapsedMs: 6_277,
++      estimated: false,
++      ...latest,
++    },
++    points,
++    min: Math.min(...rates),
++    avg: rates.reduce((sum, rate) => sum + rate, 0) / rates.length,
++    max: Math.max(...rates),
++  };
++}
++
++it("shows the last speed collapsed and the line with min, avg and max when expanded", async () => {
++  localStorage.removeItem(OPEN_KEY);
++  await using screen = await render(
++    <ThreadDetailsOutputSpeed history={history([12, 30, 20.39])} />,
++  );
++  const trigger = screen.getByRole("button", { name: "Output speed: 20 tokens per second" });
++  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
++  await expect.element(screen.getByText("20 tok/s")).toBeVisible();
++  await expect.element(screen.getByRole("img")).not.toBeInTheDocument();
++
++  await trigger.click();
++  await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
++  await expect
++    .element(screen.getByRole("img", { name: "Output speed across 3 turns" }))
++    .toBeVisible();
++  await expect.element(screen.getByText("12 tok/s")).toBeVisible();
++  await expect.element(screen.getByText("21 tok/s")).toBeVisible();
++  await expect.element(screen.getByText("30 tok/s")).toBeVisible();
++  expect(localStorage.getItem(OPEN_KEY)).toBe("true");
++});
++
++it("remembers that it was opened", async () => {
++  localStorage.setItem(OPEN_KEY, "true");
++  await using screen = await render(<ThreadDetailsOutputSpeed history={history([8, 9])} />);
++  await expect
++    .element(screen.getByRole("button", { name: "Output speed: 9.0 tokens per second" }))
++    .toHaveAttribute("aria-expanded", "true");
++  await expect.element(screen.getByRole("img")).toBeVisible();
++  localStorage.removeItem(OPEN_KEY);
++});
++
++it("averages a long history into buckets so it draws cheaply", async () => {
++  localStorage.setItem(OPEN_KEY, "true");
++  const rates = Array.from({ length: 1_000 }, (_, index) => 10 + (index % 7));
++  await using screen = await render(<ThreadDetailsOutputSpeed history={history(rates)} />);
++  const chart = screen.getByRole("img", { name: "Output speed across 1000 turns" });
++  await expect
++    .element(chart)
++    .toHaveAttribute("data-output-speed-points", String(OUTPUT_SPEED_MAX_DRAWN_POINTS));
++  localStorage.removeItem(OPEN_KEY);
++});
++
++it("keeps the tooltip naming what the last reply measured", async () => {
++  localStorage.removeItem(OPEN_KEY);
++  await using screen = await render(
++    <ThreadDetailsOutputSpeed
++      history={history([8.44], { outputTokens: 19, elapsedMs: 2_251, estimated: true })}
++    />,
++  );
++  await screen.getByRole("button", { name: "Output speed: 8.4 tokens per second" }).hover();
++  await expect
++    .element(screen.getByText("About 19 tokens in 2.3 s, counted while the reply streams"))
++    .toBeVisible();
++});
++
++it("says a finished reply's tokens and seconds", async () => {
++  localStorage.removeItem(OPEN_KEY);
++  await using screen = await render(<ThreadDetailsOutputSpeed history={history([20.39])} />);
++  await screen.getByRole("button", { name: "Output speed: 20 tokens per second" }).hover();
++  await expect.element(screen.getByText("128 tokens in 6.3 s for the last reply")).toBeVisible();
++});
+diff --git a/apps/web/src/components/chat/ThreadDetailsOutputSpeed.tsx b/apps/web/src/components/chat/ThreadDetailsOutputSpeed.tsx
+new file mode 100644
+index 0000000000..1c529f95f5
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadDetailsOutputSpeed.tsx
+@@ -0,0 +1,146 @@
++import {
++  downsampleOutputSpeed,
++  formatTokensPerSecond,
++  type OutputSpeedHistory,
++  type OutputSpeedPoint,
++} from "@t3tools/client-runtime/state/output-speed";
++import * as Schema from "effect/Schema";
++import { msg, part, plural, useGT, useMessages } from "gt-react";
++import { ChevronDownIcon, GaugeIcon } from "lucide-react";
++
++import { useLocalStorage } from "../../hooks/useLocalStorage";
++import { useFormattingLocale } from "../../i18n/I18nProvider";
++import { cn } from "../../lib/utils";
++import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { ThreadDetailsControl } from "./ThreadDetailsControl";
++import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
++import { ThreadDetailsSection } from "./ThreadDetailsSection";
++
++export const OUTPUT_SPEED_MAX_DRAWN_POINTS = 120;
++const OUTPUT_SPEED_OPEN_KEY = "t3code:thread-details:output-speed-open";
++const CHART_WIDTH = 100;
++const CHART_HEIGHT = 32;
++const CHART_INSET = 2;
++
++function chartPath(points: ReadonlyArray<OutputSpeedPoint>, max: number) {
++  const top = max > 0 ? max * 1.1 : 1;
++  const y = (value: number) =>
++    CHART_INSET + (CHART_HEIGHT - 2 * CHART_INSET) * (1 - Math.min(value, top) / top);
++  const drawn = points.length === 1 ? [points[0]!, points[0]!] : points;
++  const step = CHART_WIDTH / (drawn.length - 1);
++  const line = drawn
++    .map(
++      ({ tokensPerSecond }, index) =>
++        `${index === 0 ? "M" : "L"}${(index * step).toFixed(2)},${y(tokensPerSecond).toFixed(2)}`,
++    )
++    .join(" ");
++  return { line, area: `${line} L${CHART_WIDTH},${CHART_HEIGHT} L0,${CHART_HEIGHT} Z` };
++}
++
++export function ThreadDetailsOutputSpeed({ history }: { readonly history: OutputSpeedHistory }) {
++  const gt = useGT();
++  const m = useMessages();
++  const locale = useFormattingLocale();
++  const [open, setOpen] = useLocalStorage(OUTPUT_SPEED_OPEN_KEY, false, Schema.Boolean);
++  const { latest } = history;
++  const rate = formatTokensPerSecond(latest.tokensPerSecond, locale);
++  const tokens = latest.outputTokens.toLocaleString(locale);
++  const seconds = (latest.elapsedMs / 1_000).toLocaleString(locale, {
++    minimumFractionDigits: 1,
++    maximumFractionDigits: 1,
++  });
++  const drawn = downsampleOutputSpeed(history.points, OUTPUT_SPEED_MAX_DRAWN_POINTS);
++  const { line, area } = chartPath(drawn, history.max);
++  const count = history.points.length;
++  const stats = [
++    { key: "min", label: gt({ context: "lowest output speed" })`Min`, value: history.min },
++    { key: "avg", label: gt({ context: "average output speed" })`Avg`, value: history.avg },
++    { key: "max", label: gt({ context: "highest output speed" })`Max`, value: history.max },
++  ];
++  const detail = latest.estimated
++    ? gt`About ${{ tokens }} tokens in ${{ seconds }} s, counted while the reply streams`
++    : gt`${{ tokens }} tokens in ${{ seconds }} s for the last reply`;
++  return (
++    <ThreadDetailsSection
++      headingId="thread-details-output-speed-heading"
++      title={gt`Output speed`}
++      showHeading={false}
++    >
++      <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
++        <Tooltip>
++          <TooltipTrigger
++            render={
++              <CollapsibleTrigger
++                render={<ThreadDetailsControl />}
++                className="group/output-speed"
++                aria-label={gt`Output speed: ${{ rate }} tokens per second`}
++              />
++            }
++          >
++            <GaugeIcon aria-hidden className="size-4 text-muted-foreground" />
++            <span className="truncate">{gt`Output speed`}</span>
++            <span className="ms-auto flex shrink-0 items-center gap-2">
++              <span className="text-xs tabular-nums text-muted-foreground">
++                {gt`${{ rate }} tok/s`}
++              </span>
++              <ChevronDownIcon
++                aria-hidden
++                className={cn(
++                  THREAD_DETAILS_PANEL_CHEVRON_CLASS,
++                  "-rotate-90 transition-transform group-aria-expanded/output-speed:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/output-speed:rotate-90",
++                )}
++              />
++            </span>
++          </TooltipTrigger>
++          <TooltipPopup side="left" className="max-w-64">
++            <span className="text-foreground">{detail}</span>
++          </TooltipPopup>
++        </Tooltip>
++        <CollapsiblePanel>
++          <div className="mx-px px-2.5 pt-1">
++            <svg
++              viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
++              preserveAspectRatio="none"
++              role="img"
++              aria-label={m(
++                msg`${plural(
++                  { count },
++                  {
++                    one: part`Output speed across ${{ count }} turn`,
++                    other: part`Output speed across ${{ count }} turns`,
++                  },
++                )}`,
++              )}
++              data-output-speed-points={drawn.length}
++              className="h-10 w-full overflow-visible text-muted-foreground"
++            >
++              <path d={area} className="fill-current opacity-10" />
++              <path
++                d={line}
++                fill="none"
++                stroke="currentColor"
++                strokeWidth={1.5}
++                strokeLinejoin="round"
++                strokeLinecap="round"
++                vectorEffect="non-scaling-stroke"
++              />
++            </svg>
++            <dl className="mt-1 flex justify-between gap-3 text-xs tabular-nums">
++              {stats.map(({ key, label, value }) => {
++                const statRate = formatTokensPerSecond(value, locale);
++                return (
++                  <div key={key} className="flex items-baseline gap-1.5">
++                    <dt className="text-muted-foreground">{label}</dt>
++                    <dd>{gt`${{ rate: statRate }} tok/s`}</dd>
++                  </div>
++                );
++              })}
++            </dl>
++            <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
++          </div>
++        </CollapsiblePanel>
++      </Collapsible>
++    </ThreadDetailsSection>
++  );
++}
+diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+index 05d92a5656..43463150d6 100644
+--- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+@@ -1,3 +1,4 @@
++import type { OutputSpeedHistory } from "@t3tools/client-runtime/state/output-speed";
+ import type {
+   EditorId,
+   EnvironmentId,
+@@ -21,6 +22,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
+ import { ThreadDetailsCard } from "./ThreadDetailsCard";
+ import { OpenInPicker } from "./OpenInPicker";
+ import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
++import { ThreadDetailsOutputSpeed } from "./ThreadDetailsOutputSpeed";
+ import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
+ import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+ import { ThreadRepositorySections } from "./ThreadRepositorySections";
+@@ -101,6 +103,7 @@ interface ThreadDetailsPanelProps extends Pick<
+   onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
+   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
+   usage: ThreadDetailsUsageInput;
++  outputSpeed?: OutputSpeedHistory | null | undefined;
+   taskList: TaskListPlan | null;
+ }
+ 
+@@ -346,6 +349,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+           machineLoad: visible.machineLoad ? (
+             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
+           ) : null,
++          outputSpeed:
++            visible.outputSpeed && props.outputSpeed ? (
++              <ThreadDetailsOutputSpeed history={props.outputSpeed} />
++            ) : null,
+         };
+         return (
+           <>
+diff --git a/apps/web/src/components/chat/threadDetailsItems.test.ts b/apps/web/src/components/chat/threadDetailsItems.test.ts
+index 70e4649439..4860748201 100644
+--- a/apps/web/src/components/chat/threadDetailsItems.test.ts
++++ b/apps/web/src/components/chat/threadDetailsItems.test.ts
+@@ -62,6 +62,7 @@ describe("thread details items", () => {
+       "usage",
+       "context",
+       "machineLoad",
++      "outputSpeed",
+       "environment",
+       "workspace",
+       "openIn",
+diff --git a/apps/web/src/components/chat/threadDetailsItems.ts b/apps/web/src/components/chat/threadDetailsItems.ts
+index dcbaec6164..2c8dfd4d6d 100644
+--- a/apps/web/src/components/chat/threadDetailsItems.ts
++++ b/apps/web/src/components/chat/threadDetailsItems.ts
+@@ -36,6 +36,11 @@ export const THREAD_DETAILS_ITEMS = [
+     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
+     defaultVisible: false,
+   },
++  {
++    id: "outputSpeed",
++    label: msg({ context: "thread details item: local model tokens per second" })`Output speed`,
++    defaultVisible: true,
++  },
+ ] as const;
+ 
+ export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
+@@ -113,6 +118,11 @@ export const THREAD_DETAILS_BLOCKS = [
+     group: null,
+     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
+   },
++  {
++    id: "outputSpeed",
++    group: null,
++    label: msg({ context: "thread details item: local model tokens per second" })`Output speed`,
++  },
+ ] as const;
+ 
+ export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index ac0e3cde70..dce936d9af 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -23465,5 +23465,30 @@
+     " on ",
+     ["date"]
+   ],
+-  "09cdd20ef79e5ff3": "Less"
++  "09cdd20ef79e5ff3": "Less",
++  "3e9118144635f8e4": "Output speed",
++  "d5db0fdc4f4f0f0b": ["Output speed: ", ["rate"], " tokens per second"],
++  "4e93398187ffe236": [["rate"], " tok/s"],
++  "aa1fb37fe71cd4e3": [
++    "About ",
++    ["tokens"],
++    " tokens in ",
++    ["seconds"],
++    " s, counted while the reply streams"
++  ],
++  "08adce9cdb50f1a2": [["tokens"], " tokens in ", ["seconds"], " s for the last reply"],
++  "a50fe087f408e982": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Output speed across ", ["count"], " turn"],
++        "other": ["Output speed across ", ["count"], " turns"]
++      }
++    ]
++  ],
++  "864188cd1687ab72": "Min",
++  "ba5083e2d6ff6b5e": "Avg",
++  "8d73ed0368a3f988": "Max",
++  "d34c42b3cbd6e2f4": "Output speed"
+ }
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 6019862d66..2f00303336 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -588,6 +588,10 @@
+       "types": "./src/state/contextWindow.ts",
+       "default": "./src/state/contextWindow.ts"
+     },
++    "./state/output-speed": {
++      "types": "./src/state/outputSpeed.ts",
++      "default": "./src/state/outputSpeed.ts"
++    },
+     "./state/thread-subagents": {
+       "types": "./src/state/threadSubagents.ts",
+       "default": "./src/state/threadSubagents.ts"
+diff --git a/packages/client-runtime/src/state/orchestrationV2Projection.ts b/packages/client-runtime/src/state/orchestrationV2Projection.ts
+index f3b172ebbb..a5709de35d 100644
+--- a/packages/client-runtime/src/state/orchestrationV2Projection.ts
++++ b/packages/client-runtime/src/state/orchestrationV2Projection.ts
+@@ -6,6 +6,7 @@ import {
+ import type {
+   MessageId,
+   OrchestrationV2DomainEvent,
++  OrchestrationV2ProviderTurn,
+   OrchestrationV2Run,
+   OrchestrationV2ThreadProjection,
+   OrchestrationV2ThreadTextDelta,
+@@ -468,10 +469,10 @@ export function applyOrchestrationV2ProjectionEvent(
+     case "provider-turn.updated":
+       return {
+         ...base,
+-        providerTurns: upsertEntity(
+-          base.providerTurns,
+-          withPreviousProviderTurnUsage(base.providerTurns, event.payload),
+-        ),
++        providerTurns: upsertEntity(base.providerTurns, {
++          ...withPreviousProviderTurnUsage(base.providerTurns, event.payload),
++          ...keptOutputSpeed(base.providerTurns, event.payload),
++        }),
+       };
+     case "runtime-request.updated":
+       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
+@@ -743,3 +744,11 @@ export function applyOrchestrationV2ThreadTextDelta(
+     }
+   }
+ }
++
++function keptOutputSpeed(
++  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
++  next: OrchestrationV2ProviderTurn,
++): Pick<OrchestrationV2ProviderTurn, "outputSpeed"> {
++  const outputSpeed = next.outputSpeed ?? turns.find((turn) => turn.id === next.id)?.outputSpeed;
++  return outputSpeed === undefined ? {} : { outputSpeed };
++}
+diff --git a/packages/client-runtime/src/state/outputSpeed.test.ts b/packages/client-runtime/src/state/outputSpeed.test.ts
+new file mode 100644
+index 0000000000..107e6d6553
+--- /dev/null
++++ b/packages/client-runtime/src/state/outputSpeed.test.ts
+@@ -0,0 +1,105 @@
++import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts";
++import { ProviderThreadId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  downsampleOutputSpeed,
++  formatTokensPerSecond,
++  latestProviderTurnOutputSpeed,
++  outputSpeedHistory,
++} from "./outputSpeed.ts";
++
++const active = ProviderThreadId.make("provider-thread:pi");
++const previous = ProviderThreadId.make("provider-thread:claude");
++
++const turn = (
++  providerThreadId: ProviderThreadId,
++  outputSpeed?: OrchestrationV2ProviderTurn["outputSpeed"],
++): Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "outputSpeed"> =>
++  outputSpeed === undefined ? { providerThreadId } : { providerThreadId, outputSpeed };
++
++const speed = (outputTokens: number, elapsedMs: number, updatedAt: string, estimated = false) => ({
++  outputTokens,
++  elapsedMs,
++  estimated,
++  updatedAt,
++});
++
++describe("latestProviderTurnOutputSpeed", () => {
++  it("reads the newest measurement of the active provider thread", () => {
++    expect(
++      latestProviderTurnOutputSpeed(
++        [
++          turn(active, speed(100, 10_000, "2026-12-10T10:00:00.000Z")),
++          turn(active, speed(128, 6_400, "2026-12-10T10:01:00.000Z", true)),
++          turn(active),
++        ],
++        { id: active },
++      ),
++    ).toEqual({ tokensPerSecond: 20, outputTokens: 128, elapsedMs: 6_400, estimated: true });
++  });
++
++  it("shows nothing once the thread moved to a provider that does not measure", () => {
++    expect(
++      latestProviderTurnOutputSpeed(
++        [turn(previous, speed(100, 5_000, "2026-12-10T10:00:00.000Z")), turn(active)],
++        { id: active },
++      ),
++    ).toBeNull();
++    expect(
++      latestProviderTurnOutputSpeed(
++        [turn(active, speed(100, 5_000, "2026-12-10T10:00:00.000Z"))],
++        undefined,
++      ),
++    ).toBeNull();
++  });
++});
++
++describe("formatTokensPerSecond", () => {
++  it("keeps one decimal below ten and whole numbers above", () => {
++    expect(formatTokensPerSecond(8.44, "en-US")).toBe("8.4");
++    expect(formatTokensPerSecond(20.39, "en-US")).toBe("20");
++    expect(formatTokensPerSecond(1234.5, "en-US")).toBe("1,235");
++  });
++});
++
++describe("outputSpeedHistory", () => {
++  it("draws every measured turn of every provider thread, oldest first", () => {
++    const history = outputSpeedHistory([
++      turn(active, speed(300, 10_000, "2026-12-17T10:02:00.000Z")),
++      turn(active),
++      turn(previous, speed(100, 10_000, "2026-12-17T10:00:00.000Z")),
++      turn(active, speed(200, 10_000, "2026-12-17T10:01:00.000Z", true)),
++    ]);
++    expect(history?.points.map((point) => point.tokensPerSecond)).toEqual([10, 20, 30]);
++    expect(history?.latest).toEqual({
++      tokensPerSecond: 30,
++      outputTokens: 300,
++      elapsedMs: 10_000,
++      estimated: false,
++    });
++    expect([history?.min, history?.avg, history?.max]).toEqual([10, 20, 30]);
++  });
++
++  it("is empty for a thread without a measurement", () => {
++    expect(outputSpeedHistory([turn(active)])).toBeNull();
++  });
++});
++
++describe("downsampleOutputSpeed", () => {
++  it("averages consecutive turns into at most the given number of points", () => {
++    const points = Array.from({ length: 10 }, (_, index) => ({
++      tokensPerSecond: index + 1,
++      at: index,
++    }));
++    expect(downsampleOutputSpeed(points, 20)).toBe(points);
++    expect(downsampleOutputSpeed(points, 5)).toEqual([
++      { tokensPerSecond: 1.5, at: 1 },
++      { tokensPerSecond: 3.5, at: 3 },
++      { tokensPerSecond: 5.5, at: 5 },
++      { tokensPerSecond: 7.5, at: 7 },
++      { tokensPerSecond: 9.5, at: 9 },
++    ]);
++    expect(downsampleOutputSpeed(points, 3).map((point) => point.at)).toEqual([2, 5, 9]);
++  });
++});
+diff --git a/packages/client-runtime/src/state/outputSpeed.ts b/packages/client-runtime/src/state/outputSpeed.ts
+new file mode 100644
+index 0000000000..4053b601d1
+--- /dev/null
++++ b/packages/client-runtime/src/state/outputSpeed.ts
+@@ -0,0 +1,108 @@
++import type {
++  OrchestrationV2ProviderThread,
++  OrchestrationV2ProviderTurn,
++  OrchestrationV2ProviderTurnOutputSpeed,
++} from "@t3tools/contracts";
++
++export interface OutputSpeedSnapshot {
++  readonly tokensPerSecond: number;
++  readonly outputTokens: number;
++  readonly elapsedMs: number;
++  readonly estimated: boolean;
++}
++
++export function latestProviderTurnOutputSpeed(
++  turns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "outputSpeed">>,
++  providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined,
++): OutputSpeedSnapshot | null {
++  if (providerThread == null) return null;
++  let latest: OrchestrationV2ProviderTurnOutputSpeed | null = null;
++  for (const { providerThreadId, outputSpeed } of turns) {
++    if (outputSpeed === undefined || providerThreadId !== providerThread.id) continue;
++    if (latest === null || Date.parse(outputSpeed.updatedAt) >= Date.parse(latest.updatedAt)) {
++      latest = outputSpeed;
++    }
++  }
++  if (latest === null) return null;
++  return {
++    tokensPerSecond: (latest.outputTokens * 1_000) / latest.elapsedMs,
++    outputTokens: latest.outputTokens,
++    elapsedMs: latest.elapsedMs,
++    estimated: latest.estimated,
++  };
++}
++
++export function formatTokensPerSecond(tokensPerSecond: number, locale?: string): string {
++  const digits = tokensPerSecond < 10 ? 1 : 0;
++  return tokensPerSecond.toLocaleString(locale, {
++    minimumFractionDigits: digits,
++    maximumFractionDigits: digits,
++  });
++}
++
++export interface OutputSpeedPoint {
++  readonly tokensPerSecond: number;
++  readonly at: number;
++}
++
++export interface OutputSpeedHistory {
++  readonly latest: OutputSpeedSnapshot;
++  readonly points: ReadonlyArray<OutputSpeedPoint>;
++  readonly min: number;
++  readonly avg: number;
++  readonly max: number;
++}
++
++export function outputSpeedHistory(
++  turns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "outputSpeed">>,
++): OutputSpeedHistory | null {
++  const measured: Array<{ speed: OrchestrationV2ProviderTurnOutputSpeed; at: number }> = [];
++  for (const { outputSpeed } of turns) {
++    if (outputSpeed === undefined || outputSpeed.elapsedMs <= 0) continue;
++    const at = Date.parse(outputSpeed.updatedAt);
++    measured.push({ speed: outputSpeed, at: Number.isFinite(at) ? at : 0 });
++  }
++  if (measured.length === 0) return null;
++  measured.sort((a, b) => a.at - b.at);
++  const points = measured.map(({ speed, at }) => ({
++    tokensPerSecond: (speed.outputTokens * 1_000) / speed.elapsedMs,
++    at,
++  }));
++  let min = Infinity;
++  let max = -Infinity;
++  let sum = 0;
++  for (const { tokensPerSecond } of points) {
++    min = Math.min(min, tokensPerSecond);
++    max = Math.max(max, tokensPerSecond);
++    sum += tokensPerSecond;
++  }
++  const latest = measured[measured.length - 1]!.speed;
++  return {
++    latest: {
++      tokensPerSecond: points[points.length - 1]!.tokensPerSecond,
++      outputTokens: latest.outputTokens,
++      elapsedMs: latest.elapsedMs,
++      estimated: latest.estimated,
++    },
++    points,
++    min,
++    avg: sum / points.length,
++    max,
++  };
++}
++
++export function downsampleOutputSpeed(
++  points: ReadonlyArray<OutputSpeedPoint>,
++  maxPoints: number,
++): ReadonlyArray<OutputSpeedPoint> {
++  if (points.length <= maxPoints || maxPoints < 1) return points;
++  const sampled: Array<OutputSpeedPoint> = [];
++  for (let bucket = 0; bucket < maxPoints; bucket += 1) {
++    const start = Math.floor((bucket * points.length) / maxPoints);
++    const end = Math.floor(((bucket + 1) * points.length) / maxPoints);
++    let sum = 0;
++    for (let index = start; index < end; index += 1) sum += points[index]!.tokensPerSecond;
++    sampled.push({ tokensPerSecond: sum / (end - start), at: points[end - 1]!.at });
++  }
++  return sampled;
++}
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index f5567f81d6..c5fdc9ae91 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -332,6 +332,15 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
+ export type OrchestrationV2ProviderTurnTokenUsage =
+   typeof OrchestrationV2ProviderTurnTokenUsage.Type;
+ 
++export const OrchestrationV2ProviderTurnOutputSpeed = Schema.Struct({
++  outputTokens: PositiveInt,
++  elapsedMs: PositiveInt,
++  estimated: Schema.Boolean,
++  updatedAt: Schema.String,
++});
++export type OrchestrationV2ProviderTurnOutputSpeed =
++  typeof OrchestrationV2ProviderTurnOutputSpeed.Type;
++
+ export const OrchestrationV2ContextTransfer = Schema.Struct({
+   id: ContextTransferId,
+   type: OrchestrationV2ContextTransferType,
+@@ -1527,6 +1536,7 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
+   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
+   turnTokenUsage: Schema.optional(TurnTokenUsage),
++  outputSpeed: Schema.optional(OrchestrationV2ProviderTurnOutputSpeed),
+   /** The model the provider reported running this turn's root agent, which can differ from the requested one. */
+   model: Schema.optional(TrimmedNonEmptyString),
+   /** True when the provider dropped this turn's request before persisting it to native history. */
+diff --git a/packages/provider-core/package.json b/packages/provider-core/package.json
+index 778113a82a..1839e94a73 100644
+--- a/packages/provider-core/package.json
++++ b/packages/provider-core/package.json
+@@ -19,6 +19,10 @@
+       "types": "./src/server/attachmentPrompt.ts",
+       "import": "./src/server/attachmentPrompt.ts"
+     },
++    "./server/outputSpeed": {
++      "types": "./src/server/outputSpeed.ts",
++      "import": "./src/server/outputSpeed.ts"
++    },
+     "./server/promptSuggestion": {
+       "types": "./src/server/promptSuggestion.ts",
+       "import": "./src/server/promptSuggestion.ts"
+diff --git a/packages/provider-core/src/server/outputSpeed.test.ts b/packages/provider-core/src/server/outputSpeed.test.ts
+new file mode 100644
+index 0000000000..ccd98ecae9
+--- /dev/null
++++ b/packages/provider-core/src/server/outputSpeed.test.ts
+@@ -0,0 +1,65 @@
++import { describe, expect, it } from "@effect/vitest";
++
++import { TurnOutputSpeedMeter } from "./outputSpeed.ts";
++
++describe("TurnOutputSpeedMeter", () => {
++  it("estimates from streamed text at most once a second", () => {
++    const meter = new TurnOutputSpeedMeter();
++    expect(meter.activity(0)).toBeNull();
++    expect(meter.activity(500, 400)).toBeNull();
++    expect(meter.activity(1_000, 400)).toEqual({
++      outputTokens: 200,
++      elapsedMs: 1_000,
++      estimated: true,
++    });
++    expect(meter.activity(1_500, 40)).toBeNull();
++  });
++
++  it("reports the exact rate once the response reports its output tokens", () => {
++    const meter = new TurnOutputSpeedMeter();
++    meter.activity(0);
++    meter.activity(1_000, 100);
++    expect(meter.complete(2_000, 120)).toEqual({
++      outputTokens: 120,
++      elapsedMs: 2_000,
++      estimated: false,
++    });
++  });
++
++  it("sums responses and leaves tool time between them out", () => {
++    const meter = new TurnOutputSpeedMeter();
++    meter.activity(0, 10);
++    meter.pause(1_000);
++    expect(meter.complete(30_000, 50)).toEqual({
++      outputTokens: 50,
++      elapsedMs: 1_000,
++      estimated: false,
++    });
++    meter.activity(60_000, 10);
++    expect(meter.complete(63_000, 150)).toEqual({
++      outputTokens: 200,
++      elapsedMs: 4_000,
++      estimated: false,
++    });
++  });
++
++  it("counts a response that kept streaming after a tool started up to its end", () => {
++    const meter = new TurnOutputSpeedMeter();
++    meter.activity(0, 10);
++    meter.pause(500);
++    meter.activity(800, 10);
++    expect(meter.complete(1_000, 40)?.elapsedMs).toBe(1_000);
++  });
++
++  it("ignores reports without an open response, tokens or measurable time", () => {
++    const meter = new TurnOutputSpeedMeter();
++    expect(meter.complete(1_000, 10)).toBeNull();
++    meter.activity(0);
++    expect(meter.complete(100, 10)).toBeNull();
++    meter.activity(0);
++    expect(meter.complete(1_000, undefined)).toBeNull();
++    meter.activity(0);
++    meter.discard();
++    expect(meter.complete(1_000, 10)).toBeNull();
++  });
++});
+diff --git a/packages/provider-core/src/server/outputSpeed.ts b/packages/provider-core/src/server/outputSpeed.ts
+new file mode 100644
+index 0000000000..cc92611610
+--- /dev/null
++++ b/packages/provider-core/src/server/outputSpeed.ts
+@@ -0,0 +1,66 @@
++import type { OrchestrationV2ProviderTurnOutputSpeed } from "@t3tools/contracts";
++
++export type OutputSpeedReading = Omit<OrchestrationV2ProviderTurnOutputSpeed, "updatedAt">;
++
++export const LIVE_OUTPUT_SPEED_INTERVAL_MS = 1_000;
++const MIN_MEASURED_MS = 200;
++const ESTIMATED_CHARS_PER_TOKEN = 4;
++
++function reading(
++  outputTokens: number,
++  elapsedMs: number,
++  estimated: boolean,
++): OutputSpeedReading | null {
++  const tokens = Math.trunc(outputTokens);
++  const elapsed = Math.round(elapsedMs);
++  if (!Number.isFinite(tokens) || !Number.isFinite(elapsed)) return null;
++  if (tokens < 1 || elapsed < MIN_MEASURED_MS) return null;
++  return { outputTokens: tokens, elapsedMs: elapsed, estimated };
++}
++
++export class TurnOutputSpeedMeter {
++  private outputTokens = 0;
++  private elapsedMs = 0;
++  private window: { startMs: number; endMs: number | null; chars: number } | null = null;
++  private lastLiveAtMs: number | null = null;
++
++  activity(nowMs: number, chars = 0): OutputSpeedReading | null {
++    if (!Number.isFinite(nowMs)) return null;
++    if (this.window === null) {
++      this.window = { startMs: nowMs, endMs: null, chars: 0 };
++      this.lastLiveAtMs = nowMs;
++    }
++    this.window.endMs = null;
++    this.window.chars += Math.max(0, chars);
++    if (this.window.chars === 0) return null;
++    if (nowMs - (this.lastLiveAtMs ?? nowMs) < LIVE_OUTPUT_SPEED_INTERVAL_MS) return null;
++    const live = reading(
++      this.outputTokens + Math.ceil(this.window.chars / ESTIMATED_CHARS_PER_TOKEN),
++      this.elapsedMs + nowMs - this.window.startMs,
++      true,
++    );
++    if (live !== null) this.lastLiveAtMs = nowMs;
++    return live;
++  }
++
++  pause(nowMs: number): void {
++    if (this.window !== null && this.window.endMs === null) this.window.endMs = nowMs;
++  }
++
++  complete(nowMs: number, outputTokens: number | undefined): OutputSpeedReading | null {
++    const window = this.window;
++    this.window = null;
++    if (window === null || outputTokens === undefined || !Number.isSafeInteger(outputTokens)) {
++      return null;
++    }
++    const elapsed = (window.endMs ?? nowMs) - window.startMs;
++    if (outputTokens < 1 || !Number.isFinite(elapsed) || elapsed <= 0) return null;
++    this.outputTokens += outputTokens;
++    this.elapsedMs += elapsed;
++    return reading(this.outputTokens, this.elapsedMs, false);
++  }
++
++  discard(): void {
++    this.window = null;
++  }
++}
+diff --git a/packages/provider-opencode/src/server/v2/adapter.ts b/packages/provider-opencode/src/server/v2/adapter.ts
+index 4c3783f110..9e4eace445 100644
+--- a/packages/provider-opencode/src/server/v2/adapter.ts
++++ b/packages/provider-opencode/src/server/v2/adapter.ts
+@@ -71,6 +71,7 @@ import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+ import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
+ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
++import { TurnOutputSpeedMeter } from "@t3tools/provider-core/server/outputSpeed";
+ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+ import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+@@ -181,6 +182,7 @@ interface ActiveTurn {
+   steps: number;
+   readonly models: Set<string>;
+   lastStep: Tokens | undefined;
++  readonly outputSpeed: TurnOutputSpeedMeter;
+   before: string | null | undefined;
+   compaction: { readonly nativeId: string; readonly startedAt: DateTime.Utc } | undefined;
+   compactions: number;
+@@ -1818,6 +1820,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+         ...(providerTurn.completedAt === null ? {} : retainedRequestsOf(turn)),
+       });
+ 
++    const recordOutput = Effect.fnUntraced(function* (turn: ActiveTurn, chars: number) {
++      const now = yield* DateTime.now;
++      const speed = turn.outputSpeed.activity(DateTime.toEpochMillis(now), chars);
++      if (speed === null) return;
++      yield* emitProviderTurn(turn, {
++        ...turn.providerTurn,
++        outputSpeed: { ...speed, updatedAt: DateTime.formatIso(now) },
++      });
++    });
++
+     const makeTurn = (
+       owner: TurnOwner,
+       providerTurn: OrchestrationV2ProviderTurn,
+@@ -1838,6 +1850,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+       steps: 0,
+       models: new Set(),
+       lastStep: undefined,
++      outputSpeed: new TurnOutputSpeedMeter(),
+       before: undefined,
+       compaction: undefined,
+       compactions: 0,
+@@ -3113,6 +3126,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+         case "session.reasoning.ended": {
+           const data = event.data;
+           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
++          if ("delta" in data) yield* recordOutput(turn, data.delta.length);
+           return yield* emitText(state, turn, data, kind, (text) =>
+             "delta" in data ? text + data.delta : "text" in data ? data.text : text,
+           );
+@@ -3125,6 +3139,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+           turn.startedAt.set(event.data.id, yield* DateTime.now);
+           return yield* emitTool(state, turn, event.data.id, "running");
+         case "session.tool.called": {
++          turn.outputSpeed.pause(DateTime.toEpochMillis(yield* DateTime.now));
+           const call = state.calls.get(event.data.id);
+           if (call !== undefined) {
+             const { input } = event.data;
+@@ -3257,10 +3272,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+         case "session.step.started":
+           turn.startedSteps += 1;
+           turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
++          turn.outputSpeed.activity(DateTime.toEpochMillis(yield* DateTime.now));
+           return;
+         case "session.step.ended":
+         case "session.step.failed": {
+           const tokens = event.data.tokens;
++          const endedAt = yield* DateTime.now;
++          let speed = null;
++          if (event.type === "session.step.ended" && tokens !== undefined) {
++            const output = tokens.output + tokens.reasoning;
++            speed = turn.outputSpeed.complete(DateTime.toEpochMillis(endedAt), output);
++          } else turn.outputSpeed.discard();
+           if (tokens === undefined) return;
+           turn.steps += 1;
+           turn.lastStep = tokens;
+@@ -3279,7 +3301,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
+           // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
+           return yield* emitProviderTurn(turn, {
+             ...turn.providerTurn,
+-            tokenUsage: stepTokenUsage(tokens, stepWindow, yield* DateTime.now),
++            tokenUsage: stepTokenUsage(tokens, stepWindow, endedAt),
++            ...(speed === null
++              ? {}
++              : { outputSpeed: { ...speed, updatedAt: DateTime.formatIso(endedAt) } }),
+           });
+         }
+         case "session.retry.scheduled":
+diff --git a/packages/provider-pi/src/server/adapter.test.ts b/packages/provider-pi/src/server/adapter.test.ts
+index ea4e675198..8a31f165cd 100644
+--- a/packages/provider-pi/src/server/adapter.test.ts
++++ b/packages/provider-pi/src/server/adapter.test.ts
+@@ -2227,6 +2227,60 @@ describe("PiAdapter", () => {
+       }),
+   );
+ 
++  piTest(
++    "reports a live output speed while streaming and the measured one at message end",
++    Effect.gen(function* () {
++      const { fake, harness, thread } = yield* openPi({
++        setup: (f) =>
++          f.queueState({
++            sessionFile: FAKE_SESSION_FILE,
++            model: { provider: "llama", id: "local", contextWindow: 131_072 },
++          }),
++      });
++      yield* thread.startTurn("Hello pi");
++      yield* fake.takeRequest("prompt");
++      yield* fake.emitAll(pi.promptAck(), pi.agentStart, {
++        type: "message_start",
++        message: { role: "assistant" },
++      });
++      const delta = (text: string, totalTokens: number) =>
++        fake.emit({
++          type: "message_update",
++          usage: { input: 31, output: 0, totalTokens },
++          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: text },
++        });
++      const speedUpdate = (estimated: boolean) =>
++        harness.awaitEventOf(
++          "provider_turn.updated",
++          (e) => e.providerTurn.outputSpeed?.estimated === estimated,
++        );
++      yield* delta("one", 32);
++      yield* harness.awaitEventOf(
++        "provider_turn.updated",
++        (e) => e.providerTurn.tokenUsage !== undefined,
++      );
++      yield* TestClock.adjust(Duration.millis(1_500));
++      yield* delta(" two", 33);
++      const live = yield* speedUpdate(true);
++      assert.deepInclude(live.providerTurn.outputSpeed, {
++        outputTokens: 2,
++        elapsedMs: 1_500,
++        estimated: true,
++      });
++      yield* TestClock.adjust(Duration.millis(4_500));
++      yield* fake.emit({
++        type: "message_end",
++        message: { role: "assistant", usage: { input: 31, output: 120 } },
++      });
++      const measured = yield* speedUpdate(false);
++      assert.deepInclude(measured.providerTurn.outputSpeed, {
++        outputTokens: 120,
++        elapsedMs: 6_000,
++        estimated: false,
++      });
++    }),
++  );
++
+   piTest(
+     "does not reconcile a replacement session tree as a native rewind",
+     Effect.gen(function* () {
+diff --git a/packages/provider-pi/src/server/adapter.ts b/packages/provider-pi/src/server/adapter.ts
+index 0753192551..d13298ad41 100644
+--- a/packages/provider-pi/src/server/adapter.ts
++++ b/packages/provider-pi/src/server/adapter.ts
+@@ -98,6 +98,14 @@ import {
+   PI_T3_SERVICE_TIER_COMMAND,
+ } from "./mcpExtensionSource.ts";
+ import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
++import {
++  finishOutputSpeed,
++  newOutputSpeedMeter,
++  OUTPUT_DELTA_TYPES,
++  recordOutputDelta,
++  type OutputSpeedMeter,
++  type OutputSpeedReading,
++} from "./outputSpeed.ts";
+ 
+ export const PI_PROVIDER = ProviderDriverKind.make("pi");
+ const PI_DRIVER_KIND = PI_PROVIDER;
+@@ -330,6 +338,7 @@ interface ActivePiTurn {
+     output: number;
+   };
+   usedSubagents: boolean;
++  outputSpeedMeter: OutputSpeedMeter;
+   settleProbeGeneration: number;
+   /** An extension may start compaction immediately after Pi emits agent_settled. */
+   settleWhenIdle: boolean;
+@@ -1157,6 +1166,24 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
+           });
+         });
+ 
++      const reportOutputSpeed = Effect.fnUntraced(function* (
++        turn: ActivePiTurn,
++        measure: (nowMs: number) => OutputSpeedReading | null,
++      ) {
++        const now = yield* DateTime.now;
++        const outputSpeed = measure(DateTime.toEpochMillis(now));
++        if (outputSpeed === null) return;
++        yield* emit({
++          type: "provider_turn.updated",
++          driver: PI_PROVIDER,
++          threadId: turn.turnInput.threadId,
++          providerTurn: {
++            ...turn.providerTurn,
++            outputSpeed: { ...outputSpeed, updatedAt: DateTime.formatIso(now) },
++          },
++        });
++      });
++
+       const baseItemFields = (
+         turn: ActivePiTurn,
+         nativeItemId: string,
+@@ -2534,6 +2561,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
+             if (turn !== null && role === "assistant") {
+               turn.sawAgentActivity = true;
+               turn.messageOrdinal += 1;
++              turn.outputSpeedMeter = newOutputSpeedMeter();
+             }
+             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
+             if (turn !== null && readSteer !== undefined) {
+@@ -2554,6 +2582,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
+             const delta = event["assistantMessageEvent"];
+             const deltaType = recordString(delta, "type");
+             const contentIndex = recordNumber(delta, "contentIndex") ?? 0;
++            if (deltaType !== undefined && OUTPUT_DELTA_TYPES.has(deltaType)) {
++              const reportedOutputTokens = nonNegativeInteger(event["usage"], "output");
++              yield* reportOutputSpeed(turn, (nowMs) =>
++                recordOutputDelta(turn.outputSpeedMeter, nowMs, reportedOutputTokens),
++              );
++            }
+             if (deltaType === "text_start" || deltaType === "thinking_start") {
+               // A provider that reconnects mid-block starts it again; its earlier text is abandoned.
+               const restarted = turn.streamItems.get(streamItemId(turn, contentIndex));
+@@ -2606,6 +2640,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
+             if (turn === null) return;
+             if (recordString(message, "role") !== "assistant") return;
+             yield* completeOpenStreamItems(turn);
++            const finalOutputTokens = nonNegativeInteger(recordField(message, "usage"), "output");
++            yield* reportOutputSpeed(turn, (nowMs) =>
++              finishOutputSpeed(turn.outputSpeedMeter, nowMs, finalOutputTokens),
++            );
+             const reportedProvider = recordString(message, "provider");
+             const reportedModelId = recordString(message, "model");
+             if (reportedProvider && reportedModelId) {
+@@ -4281,6 +4319,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
+               lastMessageUsage: undefined,
+               usage: { messages: 0, counted: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+               usedSubagents: false,
++              outputSpeedMeter: newOutputSpeedMeter(),
+               settleProbeGeneration: 0,
+               settleWhenIdle: false,
+               compactionCancelled: false,
+diff --git a/packages/provider-pi/src/server/outputSpeed.test.ts b/packages/provider-pi/src/server/outputSpeed.test.ts
+new file mode 100644
+index 0000000000..c98e22fea4
+--- /dev/null
++++ b/packages/provider-pi/src/server/outputSpeed.test.ts
+@@ -0,0 +1,70 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  finishOutputSpeed,
++  LIVE_OUTPUT_SPEED_INTERVAL_MS,
++  newOutputSpeedMeter,
++  recordOutputDelta,
++} from "./outputSpeed.ts";
++
++describe("output speed meter", () => {
++  it("estimates the live rate from the deltas once a second", () => {
++    const meter = newOutputSpeedMeter();
++    expect(recordOutputDelta(meter, 10_000, undefined)).toBeNull();
++    for (let index = 1; index < 20; index++) {
++      expect(recordOutputDelta(meter, 10_000 + index * 50, undefined)).toBeNull();
++    }
++    expect(recordOutputDelta(meter, 10_000 + LIVE_OUTPUT_SPEED_INTERVAL_MS, undefined)).toEqual({
++      outputTokens: 21,
++      elapsedMs: 1_000,
++      estimated: true,
++    });
++    expect(recordOutputDelta(meter, 10_000 + 1_500, undefined)).toBeNull();
++  });
++
++  it("prefers the output tokens the provider reports while streaming", () => {
++    const meter = newOutputSpeedMeter();
++    recordOutputDelta(meter, 0, undefined);
++    expect(recordOutputDelta(meter, 2_000, 64)).toEqual({
++      outputTokens: 64,
++      elapsedMs: 2_000,
++      estimated: false,
++    });
++  });
++
++  it("reports the message's output tokens from its first delta to its end", () => {
++    const meter = newOutputSpeedMeter();
++    recordOutputDelta(meter, 1_000, undefined);
++    recordOutputDelta(meter, 1_050, undefined);
++    expect(finishOutputSpeed(meter, 7_228, 128)).toEqual({
++      outputTokens: 128,
++      elapsedMs: 6_228,
++      estimated: false,
++    });
++  });
++
++  it("falls back to the delta count when the message reports no usage", () => {
++    const meter = newOutputSpeedMeter();
++    recordOutputDelta(meter, 0, undefined);
++    recordOutputDelta(meter, 100, undefined);
++    recordOutputDelta(meter, 400, undefined);
++    expect(finishOutputSpeed(meter, 500, undefined)).toEqual({
++      outputTokens: 3,
++      elapsedMs: 500,
++      estimated: true,
++    });
++  });
++
++  it("measures nothing for a message that arrived in one piece or too fast to time", () => {
++    const single = newOutputSpeedMeter();
++    recordOutputDelta(single, 0, undefined);
++    expect(finishOutputSpeed(single, 5_000, 300)).toBeNull();
++
++    const quick = newOutputSpeedMeter();
++    recordOutputDelta(quick, 0, undefined);
++    recordOutputDelta(quick, 20, undefined);
++    expect(finishOutputSpeed(quick, 120, 40)).toBeNull();
++
++    expect(finishOutputSpeed(newOutputSpeedMeter(), 1_000, 40)).toBeNull();
++  });
++});
+diff --git a/packages/provider-pi/src/server/outputSpeed.ts b/packages/provider-pi/src/server/outputSpeed.ts
+new file mode 100644
+index 0000000000..64e6f5da32
+--- /dev/null
++++ b/packages/provider-pi/src/server/outputSpeed.ts
+@@ -0,0 +1,65 @@
++import type { OrchestrationV2ProviderTurnOutputSpeed } from "@t3tools/contracts";
++
++export type OutputSpeedReading = Omit<OrchestrationV2ProviderTurnOutputSpeed, "updatedAt">;
++
++export interface OutputSpeedMeter {
++  firstDeltaAtMs: number | null;
++  deltas: number;
++  lastReportedAtMs: number | null;
++}
++
++export const LIVE_OUTPUT_SPEED_INTERVAL_MS = 1_000;
++const MIN_MEASURED_MS = 200;
++
++export const OUTPUT_DELTA_TYPES: ReadonlySet<string> = new Set([
++  "text_delta",
++  "thinking_delta",
++  "toolcall_delta",
++]);
++
++export function newOutputSpeedMeter(): OutputSpeedMeter {
++  return { firstDeltaAtMs: null, deltas: 0, lastReportedAtMs: null };
++}
++
++function reading(
++  outputTokens: number,
++  elapsedMs: number,
++  estimated: boolean,
++): OutputSpeedReading | null {
++  const tokens = Math.trunc(outputTokens);
++  const elapsed = Math.round(elapsedMs);
++  if (tokens < 1 || elapsed < MIN_MEASURED_MS) return null;
++  return { outputTokens: tokens, elapsedMs: elapsed, estimated };
++}
++
++export function recordOutputDelta(
++  meter: OutputSpeedMeter,
++  nowMs: number,
++  reportedOutputTokens: number | undefined,
++): OutputSpeedReading | null {
++  if (meter.firstDeltaAtMs === null) {
++    meter.firstDeltaAtMs = nowMs;
++    meter.lastReportedAtMs = nowMs;
++  }
++  meter.deltas += 1;
++  if (nowMs - (meter.lastReportedAtMs ?? nowMs) < LIVE_OUTPUT_SPEED_INTERVAL_MS) return null;
++  const live = reading(
++    reportedOutputTokens !== undefined && reportedOutputTokens > 0
++      ? reportedOutputTokens
++      : meter.deltas,
++    nowMs - meter.firstDeltaAtMs,
++    !(reportedOutputTokens !== undefined && reportedOutputTokens > 0),
++  );
++  if (live !== null) meter.lastReportedAtMs = nowMs;
++  return live;
++}
++
++export function finishOutputSpeed(
++  meter: OutputSpeedMeter,
++  nowMs: number,
++  outputTokens: number | undefined,
++): OutputSpeedReading | null {
++  if (meter.firstDeltaAtMs === null || meter.deltas < 2) return null;
++  const exact = outputTokens !== undefined && outputTokens > 0;
++  return reading(exact ? outputTokens : meter.deltas, nowMs - meter.firstDeltaAtMs, !exact);
++}

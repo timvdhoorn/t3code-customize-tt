@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-17 change | Output speed for Claude, Codex and OpenCode v2; collapsible row with a per-turn chart (PR open) | porting/current-port.md | patches-tt/0022, checks-tt.json, docs/fork-changes.md
 - 2026-12-17 fix | Lead card ring in the rail's color (web), iOS lead under its heading framed, ttmode pill writes `$ttmode`/`$ttmode uit`, blue on iOS | status.md | docs/fork-changes.md, patches-tt/, patches-ios/
 - 2026-12-17 change | Ported to nightly 6360: one iOS conflict (#58177, row menu deps in ios `0017`) | porting/current-port.md | patches-port/, patches-ios/
 - 2026-12-17 change | Ported to nightly 6347: usage limits keep #56301's probe tracking; #56959 at head `2fc66f3ca35a`, #57411 landed | porting/current-port.md | patches-port/, ported-prs.json, docs/fork-changes.md
