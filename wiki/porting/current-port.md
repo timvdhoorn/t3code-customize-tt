@@ -22,6 +22,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - `covered-nightly.txt`: 0.1.17-nightly.20261217.6386.
 - Left out (`skip-shared.json`): desktop stats line, throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
-- `skip-own.json` leaves nothing out. `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
+- `skip-own.json` leaves out `patches-tt/0016` (single-column picker) since 2026-12-18, with its browser test; the limits (0030) sit on upstream's picker.
+- `patches-ios/0011` keeps pinned threads inside upstream's mobile folders (#49717).
 
 Per-nightly upstream changes and port habits: [Port gotchas](port-gotchas.md).
