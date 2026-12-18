@@ -1,0 +1,291 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Fri, 18 Dec 2026 13:19:40 +0100
+Subject: [PATCH 17/17] feat(mobile): show the 5h and weekly quota left on each
+ model row of the picker
+
+Each model row in the iOS model picker shows the account's remaining session and weekly quota, before the favorite star, tinted as it runs out. selectUsageLimitsForModel and toneOf move to usageLimitSelection.ts in patches-tt, and composerStats.ts re-exports them.
+---
+ .../threads/ThreadSettingsRows.shared.tsx     | 15 ++-
+ .../features/threads/modelRowLimits.test.ts   | 94 +++++++++++++++++++
+ .../src/features/threads/modelRowLimits.ts    | 34 +++++++
+ apps/mobile/src/lib/modelOptions.ts           |  3 +
+ .../client-runtime/src/state/composerStats.ts | 37 ++------
+ 5 files changed, 151 insertions(+), 32 deletions(-)
+ create mode 100644 apps/mobile/src/features/threads/modelRowLimits.test.ts
+ create mode 100644 apps/mobile/src/features/threads/modelRowLimits.ts
+
+diff --git a/apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx b/apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx
+index ed78c8974d..399108b24a 100644
+--- a/apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx
++++ b/apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx
+@@ -1,11 +1,12 @@
+ import { useGT } from "gt-react-native";
+-import type { ReactNode } from "react";
++import { Fragment, type ReactNode, useState } from "react";
+ import { Pressable, View } from "react-native";
+ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
+ import { AppText as Text } from "../../components/ui/AppText";
+ import { SymbolView } from "../../components/ui/AppSymbol";
+ import { cn } from "../../lib/cn";
+ import type { ModelOption } from "../../lib/modelOptions";
++import { modelRowLimitParts } from "./modelRowLimits";
+ 
+ export type ModelRowProps = {
+   readonly option: ModelOption;
+@@ -34,6 +35,8 @@ export function ModelRowContent(
+   const disabled =
+     props.option.isUnavailable === true || (props.option.isHidden === true && !props.selected);
+   const providerNameLabel = props.showProvider && badge?.showBadge ? badge.displayName : null;
++  const [mountedAtMs] = useState(() => Date.now());
++  const limitParts = modelRowLimitParts(props.option, mountedAtMs);
+   const subtitle = [providerNameLabel, props.option.subtitle].filter(Boolean).join(" · ");
+   return (
+     <View
+@@ -128,6 +131,16 @@ export function ModelRowContent(
+             </Text>
+           ) : null}
+         </View>
++        {limitParts.length > 0 ? (
++          <Text className="shrink-0 text-xs tabular-nums text-foreground-muted" numberOfLines={1}>
++            {limitParts.map((part, index) => (
++              <Fragment key={part.key}>
++                {index > 0 ? " · " : null}
++                <Text className={cn("text-xs tabular-nums", part.className)}>{part.text}</Text>
++              </Fragment>
++            ))}
++          </Text>
++        ) : null}
+         {props.trailingSelection}
+       </Pressable>
+       <Pressable
+diff --git a/apps/mobile/src/features/threads/modelRowLimits.test.ts b/apps/mobile/src/features/threads/modelRowLimits.test.ts
+new file mode 100644
+index 0000000000..21a2e7b8c5
+--- /dev/null
++++ b/apps/mobile/src/features/threads/modelRowLimits.test.ts
+@@ -0,0 +1,94 @@
++import type { ServerConfig, ServerProviderUsageLimits } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { buildModelOptions } from "../../lib/modelOptions";
++import { MODEL_ROW_LIMIT_TONE_TEXT, modelRowLimitParts } from "./modelRowLimits";
++
++const NOW = Date.parse("2026-12-18T12:00:00.000Z");
++
++const usageLimits = (
++  ...windows: Array<[id: string, kind: "session" | "weekly", usedPercent: number]>
++): ServerProviderUsageLimits => ({
++  checkedAt: "2026-12-18T11:59:00.000Z",
++  windows: windows.map(([id, kind, usedPercent]) => ({ id, kind, label: id, usedPercent })),
++});
++
++const option = (driver: string, slug: string, limits?: ServerProviderUsageLimits) => ({
++  providerDriver: driver,
++  slug,
++  providerUsageLimits: limits,
++});
++
++describe("model row limits", () => {
++  it("lists the quota left for the 5h and weekly windows", () => {
++    const parts = modelRowLimitParts(
++      option(
++        "claudeAgent",
++        "opus",
++        usageLimits(["five_hour", "session", 13], ["seven_day", "weekly", 60]),
++      ),
++      NOW,
++    );
++    expect(parts.map((part) => part.text)).toEqual(["5h 87%", "wk 40%"]);
++  });
++
++  it("lists only the week without a session window and nothing without data", () => {
++    expect(
++      modelRowLimitParts(option("codex", "gpt", usageLimits(["w", "weekly", 25])), NOW).map(
++        (part) => part.text,
++      ),
++    ).toEqual(["wk 75%"]);
++    expect(modelRowLimitParts(option("codex", "gpt"), NOW)).toEqual([]);
++  });
++
++  it("tints a window as its quota runs out", () => {
++    const parts = modelRowLimitParts(
++      option("codex", "gpt", usageLimits(["p", "session", 80], ["w", "weekly", 95])),
++      NOW,
++    );
++    expect(parts.map((part) => part.className)).toEqual([
++      MODEL_ROW_LIMIT_TONE_TEXT.warning,
++      MODEL_ROW_LIMIT_TONE_TEXT.critical,
++    ]);
++  });
++
++  it("follows each Antigravity model's own quota group", () => {
++    const limits = usageLimits(["gemini-5h", "session", 10], ["3p-5h", "session", 60]);
++    expect(modelRowLimitParts(option("antigravity", "gemini-3-pro", limits), NOW)[0]?.text).toBe(
++      "5h 90%",
++    );
++    expect(modelRowLimitParts(option("antigravity", "claude-sonnet", limits), NOW)[0]?.text).toBe(
++      "5h 40%",
++    );
++  });
++
++  it("carries the instance's limits from the server config onto each of its model options", () => {
++    const limits = usageLimits(["p", "session", 40]);
++    const config = {
++      providers: [
++        {
++          instanceId: "codex",
++          driver: "codex",
++          enabled: true,
++          installed: true,
++          auth: { status: "authenticated" },
++          usageLimits: limits,
++          models: [
++            { slug: "a", name: "A", isCustom: false, capabilities: null },
++            { slug: "b", name: "B", isCustom: false, capabilities: null },
++          ],
++        },
++        {
++          instanceId: "other",
++          driver: "opencode",
++          enabled: true,
++          installed: true,
++          auth: { status: "authenticated" },
++          models: [{ slug: "c", name: "C", isCustom: false, capabilities: null }],
++        },
++      ],
++    } as unknown as ServerConfig;
++    const options = buildModelOptions(config, null, undefined, null);
++    expect(options.map((entry) => entry.providerUsageLimits)).toEqual([limits, limits, undefined]);
++  });
++});
+diff --git a/apps/mobile/src/features/threads/modelRowLimits.ts b/apps/mobile/src/features/threads/modelRowLimits.ts
+new file mode 100644
+index 0000000000..d783755a8b
+--- /dev/null
++++ b/apps/mobile/src/features/threads/modelRowLimits.ts
+@@ -0,0 +1,34 @@
++import {
++  modelPickerLimits,
++  type ModelPickerLimit,
++} from "@t3tools/client-runtime/state/model-picker-limits";
++import type { ComposerStatsTone } from "@t3tools/client-runtime/state/usage-limit-selection";
++import type { ModelOption } from "../../lib/modelOptions";
++
++export const MODEL_ROW_LIMIT_TONE_TEXT: Record<ComposerStatsTone, string> = {
++  normal: "text-foreground-muted",
++  warning: "text-warning-foreground",
++  critical: "text-danger-foreground",
++};
++
++export interface ModelRowLimitPart {
++  readonly key: ModelPickerLimit["kind"];
++  readonly text: string;
++  readonly className: string;
++}
++
++export function modelRowLimitParts(
++  option: Pick<ModelOption, "providerUsageLimits" | "providerDriver" | "slug">,
++  nowMs: number,
++): ReadonlyArray<ModelRowLimitPart> {
++  return modelPickerLimits(
++    option.providerUsageLimits,
++    option.providerDriver,
++    option.slug,
++    nowMs,
++  ).map((limit) => ({
++    key: limit.kind,
++    text: `${limit.label} ${limit.remaining}%`,
++    className: MODEL_ROW_LIMIT_TONE_TEXT[limit.tone],
++  }));
++}
+diff --git a/apps/mobile/src/lib/modelOptions.ts b/apps/mobile/src/lib/modelOptions.ts
+index 7d551b391f..c5bf81a89a 100644
+--- a/apps/mobile/src/lib/modelOptions.ts
++++ b/apps/mobile/src/lib/modelOptions.ts
+@@ -12,6 +12,7 @@ import type {
+   ProjectId,
+   RuntimeMode,
+   ServerConfig as T3ServerConfig,
++  ServerProviderUsageLimits,
+ } from "@t3tools/contracts";
+ import {
+   isManagedDriverAllowed,
+@@ -56,6 +57,7 @@ export type ModelOption = {
+   readonly selection: ModelSelection;
+   readonly providerUpdateRequired?: ProviderUpdateRequired;
+   readonly providerSubProviders?: T3ServerConfig["providers"][number]["subProviders"];
++  readonly providerUsageLimits?: ServerProviderUsageLimits;
+ };
+ 
+ type ProviderUpdateRequired = Pick<
+@@ -496,6 +498,7 @@ function computeModelOptions(
+         isLegacy: model.isLegacy === true,
+         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
+         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
++        ...(provider.usageLimits ? { providerUsageLimits: provider.usageLimits } : {}),
+         capabilities: model.capabilities,
+         selection: { instanceId: provider.instanceId, model: model.slug },
+       });
+diff --git a/packages/client-runtime/src/state/composerStats.ts b/packages/client-runtime/src/state/composerStats.ts
+index bbc66bb0d0..91eaddce78 100644
+--- a/packages/client-runtime/src/state/composerStats.ts
++++ b/packages/client-runtime/src/state/composerStats.ts
+@@ -12,6 +12,12 @@ import { deriveLatestContextWindowSnapshot, type ContextWindowSnapshot } from ".
+ import { mSource, msg } from "gt-i18n";
+ import type { M } from "gt-i18n";
+ 
++export {
++  selectUsageLimitsForModel,
++  toneOf,
++  type ComposerStatsTone,
++} from "./usageLimitSelection.ts";
++
+ export function selectComposerStatsTurns(projection: {
+   readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "activeProviderThreadId">;
+   readonly nodes: ReadonlyArray<
+@@ -130,31 +136,6 @@ function windowShortLabel(window: ServerProviderUsageWindow, resolve: M = mSourc
+       : window.label;
+ }
+ 
+-const ANTIGRAVITY_MODEL_FAMILY = /^(gemini|claude|gpt)-/;
+-const ANTIGRAVITY_WINDOW_POOL = /^(gemini|3p)-/;
+-
+-export function selectUsageLimitsForModel(
+-  limits: ServerProviderUsageLimits,
+-  driver: string | undefined,
+-  model: string | undefined,
+-): ServerProviderUsageLimits {
+-  if (model === undefined) return limits;
+-  const windows = limits.windows.filter(
+-    (window) =>
+-      (window.modelIds === undefined || window.modelIds.includes(model)) &&
+-      (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")),
+-  );
+-  const family = driver === "antigravity" ? ANTIGRAVITY_MODEL_FAMILY.exec(model)?.[1] : undefined;
+-  const scoped =
+-    family === undefined
+-      ? windows
+-      : windows.filter((window) => {
+-          const pool = ANTIGRAVITY_WINDOW_POOL.exec(window.id)?.[1];
+-          return pool === undefined || (pool === "gemini") === (family === "gemini");
+-        });
+-  return scoped.length === limits.windows.length ? limits : { ...limits, windows: scoped };
+-}
+-
+ export function selectComposerLimitWindows(
+   limits: ServerProviderUsageLimits | undefined,
+   resolve: M = mSource,
+@@ -300,12 +281,6 @@ export function deriveContextCompaction(
+   return { threshold, source, remainingTokens, thresholdPercentage, pressurePercentage, status };
+ }
+ 
+-export type ComposerStatsTone = "normal" | "warning" | "critical";
+-
+-export function toneOf(usedPercent: number): ComposerStatsTone {
+-  return usedPercent >= 90 ? "critical" : usedPercent >= 75 ? "warning" : "normal";
+-}
+-
+ export function formatStatCount(value: number | undefined, resolve: M = mSource): string {
+   return value === undefined ? resolve(msg("Not reported")) : value.toLocaleString("en-US");
+ }

@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-18 change | Quota left (5h, week) on every model picker row, web and iOS | porting/current-port.md | patches-tt/0030, patches-ios/0018, docs/fork-changes.md
 - 2026-12-17 change | Ported to nightly 6386: 3 tt conflicts; `0002` asserts `settledBy: auto` after auto-settle; new tt `0029`: math types (#58778) | porting/current-port.md | patches-tt/, docs/fork-changes.md
 - 2026-12-17 fix | Fleet runs pass `--leave-clean`: a conflict no longer leaves a stopped `git am` that blocks later builds | status.md | t3code-customize, docs/fork-changes.md
 - 2026-12-17 change | Ported to nightly 6373: tt `0002` test conflict (append); gap numbers restored after export | porting/current-port.md | patches-port/, patches-tt/, patches-ios/
