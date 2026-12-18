@@ -1,0 +1,553 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Fri, 18 Dec 2026 13:18:56 +0100
+Subject: [PATCH 29/29] feat(web): show the 5h and weekly quota left on each
+ model row of the picker
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Each row of the model picker shows the account's remaining session and weekly quota (5h 87% · wk 40%), tinted as it runs out. A provider without readings shows nothing; an account without a session window shows only the week. The window selection lives in packages/client-runtime so the iOS picker shares it.
+---
+ apps/web/src/components/chat/ModelListRow.tsx |  14 +-
+ .../components/chat/ModelPickerContent.tsx    |   5 +
+ .../src/components/chat/ModelRowLimits.tsx    |  33 ++++
+ ...erModelPicker.usageLimits.browser.test.tsx | 134 +++++++++++++++
+ packages/client-runtime/package.json          |   8 +
+ .../src/state/modelPickerLimits.test.ts       | 153 ++++++++++++++++++
+ .../src/state/modelPickerLimits.ts            |  59 +++++++
+ .../src/state/usageLimitSelection.ts          |  32 ++++
+ 8 files changed, 437 insertions(+), 1 deletion(-)
+ create mode 100644 apps/web/src/components/chat/ModelRowLimits.tsx
+ create mode 100644 apps/web/src/components/chat/ProviderModelPicker.usageLimits.browser.test.tsx
+ create mode 100644 packages/client-runtime/src/state/modelPickerLimits.test.ts
+ create mode 100644 packages/client-runtime/src/state/modelPickerLimits.ts
+ create mode 100644 packages/client-runtime/src/state/usageLimitSelection.ts
+
+diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
+index b73b343097..89431192cf 100644
+--- a/apps/web/src/components/chat/ModelListRow.tsx
++++ b/apps/web/src/components/chat/ModelListRow.tsx
+@@ -1,4 +1,8 @@
+-import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
++import {
++  type ProviderDriverKind,
++  type ProviderInstanceId,
++  type ServerProviderUsageLimits,
++} from "@t3tools/contracts";
+ import { T, useGT } from "gt-react";
+ import { memo } from "react";
+ import { CheckIcon, StarIcon } from "lucide-react";
+@@ -9,6 +13,7 @@ import { Badge } from "../ui/badge";
+ import { Kbd } from "../ui/kbd";
+ import { cn } from "~/lib/utils";
+ import { modelPickerModelKey } from "./modelPickerKeys";
++import { ModelRowLimits } from "./ModelRowLimits";
+ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+ 
+@@ -33,6 +38,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
+   showNewBadge?: boolean;
+   unavailable?: boolean;
+   jumpLabel?: string | null;
++  usageLimits?: ServerProviderUsageLimits | undefined;
+   disabledReason?: string | null;
+   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
+ }) {
+@@ -104,6 +110,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
+         ) : null}
+       </div>
+ 
++      <ModelRowLimits
++        usageLimits={props.usageLimits}
++        driver={props.driverKind}
++        model={props.slug}
++      />
++
+       <div className="flex shrink-0 items-center gap-1.5">
+         <SharedTooltipTrigger
+           render={
+diff --git a/apps/web/src/components/chat/ModelPickerContent.tsx b/apps/web/src/components/chat/ModelPickerContent.tsx
+index f122af9872..3f51b6ca9f 100644
+--- a/apps/web/src/components/chat/ModelPickerContent.tsx
++++ b/apps/web/src/components/chat/ModelPickerContent.tsx
+@@ -905,7 +905,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
+           [entry.instanceId, resolveProviderInstanceInitials(entry, instanceEntries)] as const,
+       ),
+   );
++  const usageLimitsByInstanceId = new Map(
++    instanceEntries.map((entry) => [entry.instanceId, entry.snapshot.usageLimits] as const),
++  );
+   const modelListExtraData = {
++    usageLimitsByInstanceId,
+     badgedInstanceIds,
+     badgeTextByInstanceId,
+     favoritesSet,
+@@ -1249,6 +1253,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
+                     showNewBadge={model.badge === "new"}
+                     unavailable={model.isUnavailable === true}
+                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
++                    usageLimits={usageLimitsByInstanceId.get(model.instanceId)}
+                     disabledReason={disabledReason}
+                     onToggleFavorite={toggleFavorite}
+                   />
+diff --git a/apps/web/src/components/chat/ModelRowLimits.tsx b/apps/web/src/components/chat/ModelRowLimits.tsx
+new file mode 100644
+index 0000000000..6a15752c0c
+--- /dev/null
++++ b/apps/web/src/components/chat/ModelRowLimits.tsx
+@@ -0,0 +1,33 @@
++import type { ServerProviderUsageLimits } from "@t3tools/contracts";
++import { modelPickerLimits } from "@t3tools/client-runtime/state/model-picker-limits";
++import { Fragment, memo } from "react";
++
++const TONE_CLASS = {
++  normal: "text-muted-foreground/70",
++  warning: "text-warning",
++  critical: "text-destructive",
++} as const;
++
++export const ModelRowLimits = memo(function ModelRowLimits(props: {
++  usageLimits: ServerProviderUsageLimits | undefined;
++  driver: string;
++  model: string;
++}) {
++  const limits = modelPickerLimits(props.usageLimits, props.driver, props.model, Date.now());
++  if (limits.length === 0) return null;
++  return (
++    <span
++      data-model-limits
++      className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/40"
++    >
++      {limits.map((limit, index) => (
++        <Fragment key={limit.kind}>
++          {index > 0 ? " · " : null}
++          <span className={TONE_CLASS[limit.tone]}>
++            {limit.label} {limit.remaining}%
++          </span>
++        </Fragment>
++      ))}
++    </span>
++  );
++});
+diff --git a/apps/web/src/components/chat/ProviderModelPicker.usageLimits.browser.test.tsx b/apps/web/src/components/chat/ProviderModelPicker.usageLimits.browser.test.tsx
+new file mode 100644
+index 0000000000..9cbe1aeb26
+--- /dev/null
++++ b/apps/web/src/components/chat/ProviderModelPicker.usageLimits.browser.test.tsx
+@@ -0,0 +1,134 @@
++import {
++  ProviderDriverKind,
++  ProviderInstanceId,
++  type ServerProviderModel,
++  type ServerProviderUsageLimits,
++  type ServerProviderUsageWindow,
++} from "@t3tools/contracts";
++import { createModelCapabilities } from "@t3tools/shared/model";
++import { expect, it } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++
++import { render } from "../../../test/render";
++import { deriveProviderInstanceEntries } from "../../providerInstances";
++import { ProviderModelPicker } from "./ProviderModelPicker";
++
++const checkedAt = "2026-12-18T11:59:00.000Z";
++
++const window = (
++  id: string,
++  kind: ServerProviderUsageWindow["kind"],
++  usedPercent: number,
++): ServerProviderUsageWindow => ({ id, kind, label: id, usedPercent });
++
++const models: ServerProviderModel[] = [
++  {
++    slug: "opus",
++    name: "Opus",
++    isCustom: false,
++    capabilities: createModelCapabilities({ optionDescriptors: [] }),
++  },
++  {
++    slug: "a-very-long-model-name-that-has-to-be-cut-off-before-the-limits",
++    name: "A very long model name that has to be cut off before the limits",
++    isCustom: false,
++    capabilities: createModelCapabilities({ optionDescriptors: [] }),
++  },
++];
++
++async function openPicker(
++  driver: string,
++  usageLimits: ServerProviderUsageLimits | undefined,
++  width = 1280,
++) {
++  await page.viewport(width, 800);
++  const instanceId = ProviderInstanceId.make(driver);
++  const entries = deriveProviderInstanceEntries([
++    {
++      instanceId,
++      driver: ProviderDriverKind.make(driver),
++      enabled: true,
++      installed: true,
++      version: null,
++      status: "ready",
++      auth: { status: "authenticated" },
++      checkedAt,
++      models,
++      slashCommands: [],
++      skills: [],
++      ...(usageLimits ? { usageLimits } : {}),
++    },
++  ]);
++  const screen = await render(
++    <ProviderModelPicker
++      environmentId={null}
++      activeInstanceId={instanceId}
++      model="opus"
++      lockedProvider={null}
++      instanceEntries={entries}
++      modelOptionsByInstance={new Map([[instanceId, models]])}
++      triggerAriaLabel="Choose model"
++      onInstanceModelChange={() => {}}
++    />,
++  );
++  await screen.getByRole("button", { name: "Choose model" }).click();
++  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
++  return screen;
++}
++
++const limitsText = () =>
++  [...document.querySelectorAll("[data-model-limits]")].map((node) => node.textContent?.trim());
++
++it("shows the 5h and weekly quota left on every row of the account, tinted as it runs out", async () => {
++  await using _screen = await openPicker("claudeAgent", {
++    checkedAt,
++    windows: [window("five_hour", "session", 13), window("seven_day", "weekly", 92)],
++  });
++  await expect.poll(limitsText).toEqual(["5h 87% · wk 8%", "5h 87% · wk 8%"]);
++  const first = document.querySelector("[data-model-limits]")!;
++  expect(first.querySelectorAll(".text-destructive")).toHaveLength(1);
++  expect(first.querySelector(".text-destructive")?.textContent).toBe("wk 8%");
++});
++
++it("shows only the week for an account without a 5h window", async () => {
++  await using _screen = await openPicker("codex", {
++    checkedAt,
++    windows: [window("secondary", "weekly", 60)],
++  });
++  await expect.poll(limitsText).toEqual(["wk 40%", "wk 40%"]);
++});
++
++it("shows nothing for a provider without usage data", async () => {
++  await using _screen = await openPicker("codex", undefined);
++  await expect.element(page.getByText("Opus", { exact: true })).toBeVisible();
++  expect(limitsText()).toEqual([]);
++});
++
++it.each([390, 1280])(
++  "keeps each row on one line and cuts the model name first at %ipx",
++  async (width) => {
++    await using _screen = await openPicker(
++      "claudeAgent",
++      {
++        checkedAt,
++        windows: [window("five_hour", "session", 100), window("seven_day", "weekly", 100)],
++      },
++      width,
++    );
++    await expect.poll(limitsText).toHaveLength(2);
++    const rows = [...document.querySelectorAll("[data-model-limits]")].map(
++      (node) => node.closest("[role=option]") as HTMLElement,
++    );
++    expect(rows).toHaveLength(2);
++    expect(new Set(rows.map((row) => Math.round(row.getBoundingClientRect().height))).size).toBe(1);
++    for (const row of rows) {
++      const limits = row.querySelector("[data-model-limits]")!.getBoundingClientRect();
++      expect(limits.height).toBeLessThan(20);
++      expect(limits.right).toBeLessThanOrEqual(row.getBoundingClientRect().right);
++    }
++    const name = rows[1]!.querySelector<HTMLElement>(".truncate")!;
++    expect(name.scrollWidth).toBeGreaterThan(name.clientWidth);
++  },
++);
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 50196d4e6f..5ba9b2f367 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -272,6 +272,14 @@
+       "types": "./src/relay/index.ts",
+       "default": "./src/relay/index.ts"
+     },
++    "./state/model-picker-limits": {
++      "types": "./src/state/modelPickerLimits.ts",
++      "default": "./src/state/modelPickerLimits.ts"
++    },
++    "./state/usage-limit-selection": {
++      "types": "./src/state/usageLimitSelection.ts",
++      "default": "./src/state/usageLimitSelection.ts"
++    },
+     "./state/revisionedQuery": {
+       "types": "./src/state/revisionedQuery.ts",
+       "default": "./src/state/revisionedQuery.ts"
+diff --git a/packages/client-runtime/src/state/modelPickerLimits.test.ts b/packages/client-runtime/src/state/modelPickerLimits.test.ts
+new file mode 100644
+index 0000000000..64230c18d4
+--- /dev/null
++++ b/packages/client-runtime/src/state/modelPickerLimits.test.ts
+@@ -0,0 +1,153 @@
++import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { formatModelPickerLimits, modelPickerLimits } from "./modelPickerLimits.ts";
++import { selectUsageLimitsForModel, toneOf } from "./usageLimitSelection.ts";
++
++const NOW = Date.parse("2026-12-18T12:00:00.000Z");
++const checkedAt = "2026-12-18T11:59:00.000Z";
++
++const window = (
++  id: string,
++  kind: ServerProviderUsageWindow["kind"],
++  usedPercent: number,
++  extra: Partial<ServerProviderUsageWindow> = {},
++): ServerProviderUsageWindow => ({ id, kind, label: id, usedPercent, ...extra });
++
++const limits = (...windows: ServerProviderUsageWindow[]): ServerProviderUsageLimits => ({
++  checkedAt,
++  windows,
++});
++
++describe("modelPickerLimits", () => {
++  it("shows the quota left for the session and the week", () => {
++    const readings = modelPickerLimits(
++      limits(
++        window("five_hour", "session", 13, { windowDurationMins: 300 }),
++        window("seven_day", "weekly", 60, { windowDurationMins: 10_080 }),
++      ),
++      "claudeAgent",
++      "opus",
++      NOW,
++    );
++    expect(formatModelPickerLimits(readings)).toBe("5h 87% · wk 40%");
++  });
++
++  it("shows only the week for an account without a session window", () => {
++    const readings = modelPickerLimits(
++      limits(window("seven_day", "weekly", 25)),
++      "claudeAgent",
++      "opus",
++      NOW,
++    );
++    expect(formatModelPickerLimits(readings)).toBe("wk 75%");
++  });
++
++  it("shows nothing without data, for an unsupported provider or without a matching window", () => {
++    expect(modelPickerLimits(undefined, "codex", "gpt", NOW)).toEqual([]);
++    expect(modelPickerLimits(limits(), "codex", "gpt", NOW)).toEqual([]);
++    expect(
++      modelPickerLimits(
++        { ...limits(window("primary", "session", 1)), unavailable: { reason: "unsupported" } },
++        "cursor",
++        "auto",
++        NOW,
++      ),
++    ).toEqual([]);
++    expect(
++      modelPickerLimits(
++        limits(window("monthly_spend", "monthly", 10), window("x", "other", 10)),
++        "claudeAgent",
++        "opus",
++        NOW,
++      ),
++    ).toEqual([]);
++  });
++
++  it("labels the session by its length", () => {
++    const [reading] = modelPickerLimits(
++      limits(window("primary", "session", 10, { windowDurationMins: 120 })),
++      "codex",
++      "gpt-5",
++      NOW,
++    );
++    expect(reading?.label).toBe("2h");
++  });
++
++  it("takes the tightest weekly window and skips another model's scoped one", () => {
++    const all = limits(
++      window("seven_day", "weekly", 40),
++      window("seven_day_opus", "weekly", 90),
++      window("seven_day_sonnet", "weekly", 10),
++    );
++    expect(
++      formatModelPickerLimits(modelPickerLimits(all, "claudeAgent", "claude-opus-4", NOW)),
++    ).toBe("wk 10%");
++    expect(
++      formatModelPickerLimits(modelPickerLimits(all, "claudeAgent", "claude-haiku", NOW)),
++    ).toBe("wk 60%");
++  });
++
++  it("follows each Antigravity model's own quota group", () => {
++    const all = limits(
++      window("gemini-5h", "session", 20),
++      window("3p-5h", "session", 70),
++      window("gemini-week", "weekly", 30),
++    );
++    expect(
++      formatModelPickerLimits(modelPickerLimits(all, "antigravity", "gemini-3-pro", NOW)),
++    ).toBe("5h 80% · wk 70%");
++    expect(
++      formatModelPickerLimits(modelPickerLimits(all, "antigravity", "claude-sonnet", NOW)),
++    ).toBe("5h 30%");
++  });
++
++  it("follows the windows that name their models", () => {
++    const all = limits(
++      window("a", "session", 50, { modelIds: ["m1"] }),
++      window("b", "session", 10, { modelIds: ["m2"] }),
++    );
++    expect(formatModelPickerLimits(modelPickerLimits(all, "codex", "m2", NOW))).toBe("5h 90%");
++  });
++
++  it("counts a window whose reset has passed as full", () => {
++    const readings = modelPickerLimits(
++      limits(
++        window("p", "session", 99, { resetsAt: "2026-12-18T11:00:00.000Z" }),
++        window("w", "weekly", 99, { resetPending: true }),
++      ),
++      "codex",
++      "gpt",
++      NOW,
++    );
++    expect(readings.map((reading) => [reading.remaining, reading.tone])).toEqual([
++      [100, "normal"],
++      [100, "normal"],
++    ]);
++  });
++
++  it("ignores a scoped weekly window that has already reset", () => {
++    const week = limits(
++      window("seven_day", "weekly", 50),
++      window("seven_day_sonnet", "weekly", 99, { resetsAt: "2026-12-18T11:00:00.000Z" }),
++    );
++    expect(
++      formatModelPickerLimits(modelPickerLimits(week, "claudeAgent", "claude-sonnet-4", NOW)),
++    ).toBe("wk 50%");
++  });
++
++  it("warns as the quota runs out", () => {
++    const tones = [50, 25, 24, 10, 9, 0].map(
++      (remaining) =>
++        modelPickerLimits(limits(window("p", "session", 100 - remaining)), "codex", "gpt", NOW)[0]
++          ?.tone,
++    );
++    expect(tones).toEqual(["normal", "warning", "warning", "critical", "critical", "critical"]);
++    expect(toneOf(74)).toBe("normal");
++  });
++
++  it("keeps the shared selector result referentially when nothing is filtered", () => {
++    const all = limits(window("p", "session", 1));
++    expect(selectUsageLimitsForModel(all, "codex", "gpt")).toBe(all);
++  });
++});
+diff --git a/packages/client-runtime/src/state/modelPickerLimits.ts b/packages/client-runtime/src/state/modelPickerLimits.ts
+new file mode 100644
+index 0000000000..a6866b6225
+--- /dev/null
++++ b/packages/client-runtime/src/state/modelPickerLimits.ts
+@@ -0,0 +1,59 @@
++import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
++import { remainingPercent, windowLimitsModel } from "@t3tools/shared/usageLimits";
++import {
++  selectUsageLimitsForModel,
++  toneOf,
++  type ComposerStatsTone,
++} from "./usageLimitSelection.ts";
++
++export interface ModelPickerLimit {
++  readonly kind: "session" | "weekly";
++  readonly label: string;
++  readonly remaining: number;
++  readonly tone: ComposerStatsTone;
++}
++
++function sessionLabel(window: ServerProviderUsageWindow): string {
++  const mins = window.windowDurationMins;
++  if (mins === undefined || mins <= 0) return "5h";
++  if (mins % 1_440 === 0) return `${mins / 1_440}d`;
++  return mins % 60 === 0 ? `${mins / 60}h` : `${mins}m`;
++}
++
++export function modelPickerLimits(
++  limits: ServerProviderUsageLimits | undefined,
++  driver: string | undefined,
++  model: string | undefined,
++  nowMs: number,
++): ReadonlyArray<ModelPickerLimit> {
++  if (!limits || limits.unavailable?.reason === "unsupported") return [];
++  const windows = selectUsageLimitsForModel(limits, driver, model).windows.filter((window) =>
++    windowLimitsModel(window, model ?? null),
++  );
++  return (["session", "weekly"] as const).flatMap((kind) => {
++    const tightest = windows
++      .filter((window) => window.kind === kind)
++      .map((window) => {
++        const resetMs = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
++        const full = window.resetPending === true || (Number.isFinite(resetMs) && resetMs <= nowMs);
++        return { window, remaining: full ? 100 : remainingPercent(window) };
++      })
++      .reduce<{ window: ServerProviderUsageWindow; remaining: number } | undefined>(
++        (best, entry) => (best === undefined || entry.remaining < best.remaining ? entry : best),
++        undefined,
++      );
++    if (!tightest) return [];
++    return [
++      {
++        kind,
++        label: kind === "weekly" ? "wk" : sessionLabel(tightest.window),
++        remaining: tightest.remaining,
++        tone: toneOf(100 - tightest.remaining),
++      },
++    ];
++  });
++}
++
++export function formatModelPickerLimits(limits: ReadonlyArray<ModelPickerLimit>): string {
++  return limits.map((limit) => `${limit.label} ${limit.remaining}%`).join(" · ");
++}
+diff --git a/packages/client-runtime/src/state/usageLimitSelection.ts b/packages/client-runtime/src/state/usageLimitSelection.ts
+new file mode 100644
+index 0000000000..3cfdf38eb3
+--- /dev/null
++++ b/packages/client-runtime/src/state/usageLimitSelection.ts
+@@ -0,0 +1,32 @@
++import type { ServerProviderUsageLimits } from "@t3tools/contracts";
++
++export type ComposerStatsTone = "normal" | "warning" | "critical";
++
++export function toneOf(usedPercent: number): ComposerStatsTone {
++  return usedPercent >= 90 ? "critical" : usedPercent >= 75 ? "warning" : "normal";
++}
++
++const ANTIGRAVITY_MODEL_FAMILY = /^(gemini|claude|gpt)-/;
++const ANTIGRAVITY_WINDOW_POOL = /^(gemini|3p)-/;
++
++export function selectUsageLimitsForModel(
++  limits: ServerProviderUsageLimits,
++  driver: string | undefined,
++  model: string | undefined,
++): ServerProviderUsageLimits {
++  if (model === undefined) return limits;
++  const windows = limits.windows.filter(
++    (window) =>
++      (window.modelIds === undefined || window.modelIds.includes(model)) &&
++      (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")),
++  );
++  const family = driver === "antigravity" ? ANTIGRAVITY_MODEL_FAMILY.exec(model)?.[1] : undefined;
++  const scoped =
++    family === undefined
++      ? windows
++      : windows.filter((window) => {
++          const pool = ANTIGRAVITY_WINDOW_POOL.exec(window.id)?.[1];
++          return pool === undefined || (pool === "gemini") === (family === "gemini");
++        });
++  return scoped.length === limits.windows.length ? limits : { ...limits, windows: scoped };
++}
