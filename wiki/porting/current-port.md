@@ -1,15 +1,15 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-17
+> Updated: 2026-12-18
 
 Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.17-nightly.20261217.6386 (`180b54c5c5`).
+- Shared patches: `patches-port/` targets nightly 0.1.17-nightly.20261218.6418 (`22832409ff`).
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (29, gap at `0013`) and `patches-ios/` (17, gap at `0004`); a port applies 2 shared + 29 + 17 = 48 commits.
-- `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on every model picker row; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
+- `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on a small line under every model picker row's name; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
 - `patches-tt/0019`: Activity heatmap; `0020`/`0021`: clone into a full folder, copyable paths; `0022`/ios `0012`: tok/s per provider with a history chart; `0023`: non-repo folders group by home path.
 - `patches-tt/0024`: `+` in a thread group header starts a thread in the group, in place of the pull request count.
 - `patches-tt/0026`-`0028` / ios `0015`-`0017`: a group's lead (launcher, or "Make/Remove group lead", `ThreadGroup.lead`, `null` = none) heads it.
@@ -19,7 +19,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - `patches-tt/0002`'s three `*.childThreads` server tests stay on the mock-soup allowlist upstream emptied for `apps/server`.
 - `patches-tt/0002` is server only (delivered workers settle, `settledBy`, `openedByThreadId`); the sidebar uses upstream's `subagents` item.
 - Branch `shrink-child-threads`: iOS child nesting (`patches-ios/0004`) dropped with it; iOS rows use upstream's `subagents` item.
-- `covered-nightly.txt`: 0.1.17-nightly.20261217.6386.
+- `covered-nightly.txt`: 0.1.17-nightly.20261218.6418.
 - Left out (`skip-shared.json`): desktop stats line, throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` leaves out `patches-tt/0016` (single-column picker) since 2026-12-18, with its browser test; the limits (0030) sit on upstream's picker.

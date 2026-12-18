@@ -1,10 +1,13 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-17
+> Updated: 2026-12-18
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6418: `downloadAvailableUpdate` takes a source, not a refresh flag.
+- 6418: ghostty moved to `packages/terminal-ghostty`; tests stay in `apps/web`, importing it.
+- 6418: mobile group edits use `threadGroupEditor.ts`; ios `0017` keeps `lead`.
 - 6360: #58177 adds `canMarkUnread` below the mobile row menu's group actions; ios `0017` keeps `thread` as their dependency.
 - 6347: #56301 tracks probe and window times in `WeakMap`s in `usageLimits.ts` (`probes`, `updateTimes`, `usageReports`); the shared patch's per-window `checkedAt` merge registers its results there.
 - 6347: #57411 landed and #56959 moved to head `2fc66f3ca35a` (scroll-loaded earlier agents, 20 per page), squashed into `0025`.
@@ -100,9 +103,7 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - `git checkout --merge <file>` re-creates a conflict; a misaligned conflict in a test file is easiest to resolve from the nightly's file plus the patch's added hunks, then compare the `+`/`-` lines with the patch.
 - `checks` runs the desktop/server stack (`HEAD~<ios count>`) first; a failure there is fixed in the shared or `patches-tt/` commit, never in `patches-ios/`.
 - `port --resume --dry-run` saying the patches do not keep the same code lines means the PR waits for review; expected whenever conflicts changed code.
-- `port --resume` writes the patch folders and `covered-nightly.txt` here but opens no PR.
-- Commit them as `chore: port patches to nightly <version>` on a branch and open the PR yourself.
-- Upstream PRs named in `docs/fork-changes.md`: #16699 closed unmerged 2026-11-27 and upstream has no opener provenance; the child-threads patch stays (Tim, 2026-11-27).
+- `port --resume` writes the patch folders and `covered-nightly.txt` but opens no PR (see `.agents/playbooks/update.md`).
 - 5009: upstream translated the app with gt-react (#37893); the `no-untranslated-copy` lint in `checks` fails on bare copy.
 - Patch copy goes through `msg()` (resolved with `m`/a `MessageResolver`), `useGT()` (`gt("…")`) or `<T>`/`<Var>`. Call `useGT()` before an early return.
 - A web unit test rendering a `useGT` component needs `initializeGT` from `gt-react` plus `<GTProvider locale="en">`.

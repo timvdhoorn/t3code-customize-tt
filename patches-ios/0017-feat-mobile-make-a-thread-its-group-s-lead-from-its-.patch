@@ -6,16 +6,19 @@ Subject: [PATCH 16/17] feat(mobile): make a thread its group's lead from its
 
 ---
  .../features/threads/thread-list-items.tsx    | 16 +++++++-
- .../features/threads/threadGroupActions.ts    | 25 ++++++++++++-
+ .../features/threads/threadGroupActions.ts    | 18 +++++++++
  .../threads/threadList.promotedLead.test.ts   | 37 +++++++++++++++++++
- 3 files changed, 76 insertions(+), 2 deletions(-)
+ .../src/threadGroupEditor.lead.test.ts        | 32 ++++++++++++++++
+ .../client-runtime/src/threadGroupEditor.ts   |  6 ++-
+ 5 files changed, 107 insertions(+), 2 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/threadList.promotedLead.test.ts
+ create mode 100644 packages/client-runtime/src/threadGroupEditor.lead.test.ts
 
 diff --git a/apps/mobile/src/features/threads/thread-list-items.tsx b/apps/mobile/src/features/threads/thread-list-items.tsx
-index e85c58c6fd..458db8c62e 100644
+index e8ce9ff7de..95e2451b21 100644
 --- a/apps/mobile/src/features/threads/thread-list-items.tsx
 +++ b/apps/mobile/src/features/threads/thread-list-items.tsx
-@@ -123,7 +123,9 @@ import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
+@@ -124,7 +124,9 @@ import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
  import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
  import {
    addThreadToNewGroup,
@@ -23,9 +26,9 @@ index e85c58c6fd..458db8c62e 100644
    joinThreadGroup,
 +  makeThreadGroupLead,
    removeThreadFromGroup,
-   renameThreadGroup,
    ungroupThreadGroup,
-@@ -1719,6 +1721,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+ } from "./threadGroupActions";
+@@ -1729,6 +1731,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
      if (props.canGroupThreads !== true) return [];
      const joinable = (props.threadGroups ?? []).filter((group) => group.id !== thread.group?.id);
      const grouped = thread.group != null;
@@ -41,7 +44,7 @@ index e85c58c6fd..458db8c62e 100644
      // iOS menus hold three levels, so a grouped thread's moves and removal share one submenu.
      if (grouped && Platform.OS === "ios") {
        return [
-@@ -1730,6 +1741,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -1740,6 +1751,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
              ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
              { id: "group:new", title: gt`New group…`, image: "plus" },
              { id: "group:remove", title: gt`Remove from group`, image: "minus" },
@@ -49,7 +52,7 @@ index e85c58c6fd..458db8c62e 100644
            ],
          },
        ];
-@@ -1750,8 +1762,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -1760,8 +1772,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
              ],
            },
        ...(grouped ? [{ id: "group:remove", title: gt`Remove from group`, image: "minus" }] : []),
@@ -60,27 +63,27 @@ index e85c58c6fd..458db8c62e 100644
    const canMarkUnread = canMarkThreadUnread(thread);
    const secondaryMetaItems = useMemo<MenuAction[]>(
      () => [
-@@ -1945,6 +1958,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -1955,6 +1968,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
        if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
        if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);
        if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread, m);
 +      if (nativeEvent.event === "group:lead") makeThreadGroupLead(thread, m);
        if (nativeEvent.event.startsWith("group:join:")) {
          const id = nativeEvent.event.slice("group:join:".length);
-         const group = props.threadGroups?.find((candidate) => candidate.id === id);
+         joinThreadGroup(thread, id, m);
 diff --git a/apps/mobile/src/features/threads/threadGroupActions.ts b/apps/mobile/src/features/threads/threadGroupActions.ts
-index e895b805d6..669e2ee7d1 100644
+index 4084873d37..e88866d6c6 100644
 --- a/apps/mobile/src/features/threads/threadGroupActions.ts
 +++ b/apps/mobile/src/features/threads/threadGroupActions.ts
-@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
+@@ -4,6 +4,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
  import {
-   listedThreadGroups,
    threadGroupEditTargets,
 +  threadGroupLead,
    threadGroupName,
  } from "@t3tools/client-runtime/state/thread-groups";
  import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
-@@ -96,6 +97,23 @@ export function removeThreadFromGroup(input: Thread, m: M) {
+@@ -100,6 +101,23 @@ export function removeThreadFromGroup(input: Thread, m: M) {
    void setThreadGroups([{ thread, group: null }]);
  }
  
@@ -104,20 +107,6 @@ index e895b805d6..669e2ee7d1 100644
  /** Asks for a name. Typing the name of a listed group joins it. */
  export function addThreadToNewGroup(input: Thread, m: M) {
    // Read before prompting so a move synced while the prompt is open is refused, not overwritten.
-@@ -137,7 +155,12 @@ export function renameThreadGroup(group: ThreadGroup, m: M) {
-       void setThreadGroups(
-         targets.map((thread) => ({
-           thread,
--          group: { id: group.id, name, ...(icon ? { icon } : {}) },
-+          group: {
-+            id: group.id,
-+            name,
-+            ...(icon ? { icon } : {}),
-+            ...(thread.group?.lead ? { lead: thread.group.lead } : {}),
-+          },
-         })),
-       );
-     },
 diff --git a/apps/mobile/src/features/threads/threadList.promotedLead.test.ts b/apps/mobile/src/features/threads/threadList.promotedLead.test.ts
 new file mode 100644
 index 0000000000..5794f5fd37
@@ -161,3 +150,58 @@ index 0000000000..5794f5fd37
 +    expect(items[1]!.groupLead).toBeUndefined();
 +  });
 +});
+diff --git a/packages/client-runtime/src/threadGroupEditor.lead.test.ts b/packages/client-runtime/src/threadGroupEditor.lead.test.ts
+new file mode 100644
+index 0000000000..3bb0e17727
+--- /dev/null
++++ b/packages/client-runtime/src/threadGroupEditor.lead.test.ts
+@@ -0,0 +1,32 @@
++import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { groupDraft, threadGroupEdits } from "./threadGroupEditor.ts";
++import { previewThreads } from "./threadRowPreviewThreads.ts";
++
++const [thread] = previewThreads({
++  environmentId: EnvironmentId.make("environment-1"),
++  providerInstanceId: ProviderInstanceId.make("codex"),
++  now: Date.parse("2026-06-02T00:00:00.000Z"),
++  random: null,
++}).map((sample) => sample.thread);
++
++describe("threadGroupEdits", () => {
++  it("keeps the group's lead through a rename and an icon change", () => {
++    const lead = ThreadId.make("lead-thread");
++    const group = {
++      id: "group-a",
++      name: "Group",
++      icon: { kind: "lucide" as const, name: "folder", color: "blue" as const },
++      lead,
++    };
++    const members = [{ ...thread!, group }];
++    const draft = groupDraft(group, members);
++
++    expect(threadGroupEdits({ ...draft, name: "Renamed" }, members)[0]?.group.lead).toBe(lead);
++    expect(threadGroupEdits({ ...draft, iconName: "star" }, members)[0]?.group).toMatchObject({
++      icon: { name: "star" },
++      lead,
++    });
++  });
++});
+diff --git a/packages/client-runtime/src/threadGroupEditor.ts b/packages/client-runtime/src/threadGroupEditor.ts
+index 7e192cffd1..a66e9616b0 100644
+--- a/packages/client-runtime/src/threadGroupEditor.ts
++++ b/packages/client-runtime/src/threadGroupEditor.ts
+@@ -140,7 +140,11 @@ export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThre
+   return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
+     const live = thread.group!;
+     const name = next.name === draft.originalName ? live.name : next.name;
+-    const group = { ...(keepIcon ? live : next), name };
++    const group = {
++      ...(keepIcon ? live : next),
++      name,
++      ...(live.lead ? { lead: live.lead } : {}),
++    };
+     return sameThreadGroup(live, group) ? [] : [{ thread, group }];
+   });
+ }
