@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261219.6491 (PR open); only `en.json` conflicted | porting/current-port.md | covered-nightly.txt
 - 2026-12-19 change | Patches ported to nightly 0.1.18-nightly.20261219.6478 (PR open) | porting/current-port.md | covered-nightly.txt
 - 2026-12-19 fix | iOS: scrolling the thread feed keeps the keyboard open; a tap on the feed closes it (PR open) | status.md | patches-ios/0020, docs/fork-changes.md
 - 2026-12-19 fix | iOS: thread cards dim only while preparing/working; waiting rows keep full opacity (PR open) | status.md | patches-ios/0019, docs/fork-changes.md
