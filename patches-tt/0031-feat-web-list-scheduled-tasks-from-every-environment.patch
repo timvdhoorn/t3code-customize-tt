@@ -1,0 +1,347 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: x <a@b.c>
+Date: Sat, 19 Dec 2026 10:14:45 +0100
+Subject: [PATCH] feat(web): list scheduled tasks from every environment in the
+ sidebar
+
+---
+ apps/web/src/components/Sidebar.tsx           | 18 ++++++-
+ .../ScheduledTasksSettings.browser.test.tsx   | 10 ++++
+ .../settings/ScheduledTasksSettings.tsx       | 17 ++++---
+ .../scheduledTasksSettings.logic.test.ts      | 28 +++++++++++
+ .../settings/scheduledTasksSettings.logic.ts  | 17 +++++++
+ .../SidebarScheduledRow.browser.test.tsx      | 35 ++++++++++++++
+ .../sidebar/SidebarScheduledRow.tsx           | 47 +++++++++++++++++++
+ apps/web/src/state/scheduledTasks.ts          | 18 +++++++
+ 8 files changed, 183 insertions(+), 7 deletions(-)
+ create mode 100644 apps/web/src/components/sidebar/SidebarScheduledRow.browser.test.tsx
+ create mode 100644 apps/web/src/components/sidebar/SidebarScheduledRow.tsx
+ create mode 100644 apps/web/src/state/scheduledTasks.ts
+
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index f6c0605053..4d0200ef5e 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -302,6 +302,8 @@ import {
+   useSidebarDrafts,
+ } from "./sidebar/SidebarDraftBlock";
+ import { SidebarProjectFolder, sidebarFolderRowId } from "./sidebar/SidebarProjectFolder";
++import { SidebarScheduledRow } from "./sidebar/SidebarScheduledRow";
++import { useScheduledTaskSummary } from "../state/scheduledTasks";
+ import {
+   SidebarDragBoundary,
+   SidebarSectionHeader,
+@@ -1019,6 +1021,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
+ 
+ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+   const gt = useGT();
++  const scheduledSummary = useScheduledTaskSummary();
+   const messages = useMessages();
+   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
+   const excludedEnvironmentIds = new Set(excludedIds);
+@@ -4528,12 +4531,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                           );
+                           break;
+                         case "settled-header":
++                          if (scheduledSummary.total > 0) {
++                            items.push(
++                              <SidebarScheduledRow
++                                key="scheduled-row"
++                                count={scheduledSummary.enabled}
++                                className={cn(
++                                  workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
++                                )}
++                              />,
++                            );
++                          }
+                           items.push(
+                             <SidebarSectionHeader
+                               key="settled-shelf-header"
+                               marker="settled-header"
+                               className={cn(
+-                                workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
++                                workingThreads.length + snoozedThreads.length === 0 &&
++                                  scheduledSummary.total === 0 &&
++                                  "mt-auto",
+                               )}
+                               label={gt({ context: "sidebar section" })`Settled`}
+                               count={settledCount}
+diff --git a/apps/web/src/components/settings/ScheduledTasksSettings.browser.test.tsx b/apps/web/src/components/settings/ScheduledTasksSettings.browser.test.tsx
+index cc3abc0c23..43fbef8e44 100644
+--- a/apps/web/src/components/settings/ScheduledTasksSettings.browser.test.tsx
++++ b/apps/web/src/components/settings/ScheduledTasksSettings.browser.test.tsx
+@@ -279,6 +279,16 @@ describe("ScheduledTasksSettings", () => {
+     );
+   });
+ 
++  it("opens the New task editor once when the page is entered with the new flag", async () => {
++    setup();
++    await using screen = await render(<ScheduledTasksSettings new />);
++    await expect.element(page.getByRole("dialog", { name: "New task" })).toBeVisible();
++    await page.getByRole("button", { name: "Cancel", exact: true }).click();
++    expect(page.getByRole("dialog").query()).toBeNull();
++    await screen.rerender(<ScheduledTasksSettings new />);
++    expect(page.getByRole("dialog").query()).toBeNull();
++  });
++
+   it.each([false])(
+     "keeps model options when the same model is reselected (existing task: %s)",
+     async (editing) => {
+diff --git a/apps/web/src/components/settings/ScheduledTasksSettings.tsx b/apps/web/src/components/settings/ScheduledTasksSettings.tsx
+index c0fcc4f000..2689386e6d 100644
+--- a/apps/web/src/components/settings/ScheduledTasksSettings.tsx
++++ b/apps/web/src/components/settings/ScheduledTasksSettings.tsx
+@@ -107,6 +107,7 @@ import { environmentAtomList, environmentIdsKey } from "../../state/environmentA
+ import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
+ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
+ import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
++import { scheduledTasksListAtom } from "../../state/scheduledTasks";
+ import { threadFamilies } from "../../state/threads";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
+@@ -435,6 +436,7 @@ function statusVariant(status: ScheduledTask["lastRunStatus"]) {
+ export function ScheduledTasksSettings(target: {
+   readonly environmentId?: EnvironmentId | undefined;
+   readonly taskId?: ScheduledTaskId | undefined;
++  readonly new?: true | undefined;
+ }) {
+   const setting = useSearchableSetting();
+   const gt = useGT();
+@@ -480,10 +482,10 @@ export function ScheduledTasksSettings(target: {
+   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
+   const closeEditor = () => {
+     setEditor(null);
+-    if (target.taskId === undefined) return;
++    if (target.taskId === undefined && !target.new) return;
+     void navigate({
+       to: "/settings/scheduled-tasks",
+-      search: ({ taskId: _closed, ...rest }) => rest,
++      search: ({ taskId: _closed, new: _opened, ...rest }) => rest,
+       replace: true,
+     });
+   };
+@@ -499,6 +501,13 @@ export function ScheduledTasksSettings(target: {
+     permittedEnvironments.find(
+       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
+     ) ?? permittedEnvironments[0];
++  const [openedNewLink, setOpenedNewLink] = useState(false);
++  if (!target.new && openedNewLink) setOpenedNewLink(false);
++  if (target.new && !openedNewLink && creationEnvironment) {
++    setOpenedNewLink(true);
++    if (editor === null)
++      setEditor({ environmentId: creationEnvironment.environmentId, task: null });
++  }
+   const openCreationTemplate = creationEnvironment
+     ? (template: Partial<DraftState>) =>
+         setEditor({ environmentId: creationEnvironment.environmentId, task: null, template })
+@@ -582,10 +591,6 @@ const scheduledTaskCreatePermissionsAtom = environmentAtomList(
+   serverEnvironment.upsertScheduledTask.permissionAtom,
+ );
+ 
+-const scheduledTasksListAtom = environmentAtomList("web-scheduled-tasks-list", (environmentId) =>
+-  serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+-);
+-
+ function ScheduledTaskEnvironmentList({
+   environmentId,
+   taskId,
+diff --git a/apps/web/src/components/settings/scheduledTasksSettings.logic.test.ts b/apps/web/src/components/settings/scheduledTasksSettings.logic.test.ts
+index 420c56d9ad..2e1391a68e 100644
+--- a/apps/web/src/components/settings/scheduledTasksSettings.logic.test.ts
++++ b/apps/web/src/components/settings/scheduledTasksSettings.logic.test.ts
+@@ -17,7 +17,9 @@ import {
+   changeDraftProject,
+   matchesScheduledTaskScope,
+   scheduleFromDraft,
++  summarizeScheduledTasks,
+   taskToDraft,
++  validateScheduledTasksSearch,
+ } from "./scheduledTasksSettings.logic";
+ 
+ const laptopId = EnvironmentId.make("laptop");
+@@ -257,3 +259,29 @@ describe("webhook scheduled tasks", () => {
+     ).toBeNull();
+   });
+ });
++
++describe("summarizeScheduledTasks", () => {
++  it("counts only enabled tasks across environments but reports every task", () => {
++    expect(
++      summarizeScheduledTasks([
++        { tasks: [{ enabled: true }, { enabled: false }] },
++        null,
++        { tasks: [{ enabled: true }] },
++      ]),
++    ).toEqual({ enabled: 2, total: 3 });
++  });
++
++  it("reports nothing before any environment has loaded", () => {
++    expect(summarizeScheduledTasks([null, null])).toEqual({ enabled: 0, total: 0 });
++    expect(summarizeScheduledTasks([])).toEqual({ enabled: 0, total: 0 });
++  });
++});
++
++describe("validateScheduledTasksSearch new flag", () => {
++  it("accepts the flag as a boolean or a string and drops anything else", () => {
++    expect(validateScheduledTasksSearch({ new: true }).new).toBe(true);
++    expect(validateScheduledTasksSearch({ new: "true" }).new).toBe(true);
++    expect(validateScheduledTasksSearch({ new: "yes" }).new).toBeUndefined();
++    expect(Object.hasOwn(validateScheduledTasksSearch({}), "new")).toBe(false);
++  });
++});
+diff --git a/apps/web/src/components/settings/scheduledTasksSettings.logic.ts b/apps/web/src/components/settings/scheduledTasksSettings.logic.ts
+index 97a0afd760..7a8cfdb11e 100644
+--- a/apps/web/src/components/settings/scheduledTasksSettings.logic.ts
++++ b/apps/web/src/components/settings/scheduledTasksSettings.logic.ts
+@@ -112,6 +112,7 @@ const decodeScheduledTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
+ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
+   environmentId?: EnvironmentId | undefined;
+   taskId?: ScheduledTaskId | undefined;
++  new?: true | undefined;
+ } {
+   // A present but invalid key decodes to explicit undefined so the router's search merge cannot
+   // keep the raw value; an absent key stays absent so retainSettingsScope still carries the scope.
+@@ -122,9 +123,25 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
+     ...(Object.hasOwn(raw, "taskId")
+       ? { taskId: Option.getOrUndefined(decodeScheduledTaskId(raw.taskId)) }
+       : {}),
++    ...(Object.hasOwn(raw, "new")
++      ? { new: raw.new === true || raw.new === "true" ? (true as const) : undefined }
++      : {}),
+   };
+ }
+ 
++export function summarizeScheduledTasks(
++  lists: ReadonlyArray<{ readonly tasks: ReadonlyArray<Pick<ScheduledTask, "enabled">> } | null>,
++): { readonly enabled: number; readonly total: number } {
++  let enabled = 0;
++  let total = 0;
++  for (const list of lists) {
++    if (list === null) continue;
++    total += list.tasks.length;
++    enabled += list.tasks.filter((task) => task.enabled).length;
++  }
++  return { enabled, total };
++}
++
+ export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
+ export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
+ 
+diff --git a/apps/web/src/components/sidebar/SidebarScheduledRow.browser.test.tsx b/apps/web/src/components/sidebar/SidebarScheduledRow.browser.test.tsx
+new file mode 100644
+index 0000000000..096034c525
+--- /dev/null
++++ b/apps/web/src/components/sidebar/SidebarScheduledRow.browser.test.tsx
+@@ -0,0 +1,35 @@
++import { describe, expect, it } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { render } from "../../../test/render";
++import { SidebarScheduledRow } from "./SidebarScheduledRow";
++
++describe("SidebarScheduledRow", () => {
++  it("shows the enabled count and links to every environment's scheduled tasks", async () => {
++    await using _screen = await render(
++      <ul>
++        <SidebarScheduledRow count={22} />
++      </ul>,
++    );
++    await expect.element(page.getByTestId("sidebar-scheduled-count")).toHaveTextContent("22");
++    const link = page.getByTestId("sidebar-scheduled-link").element();
++    expect(link.textContent).toContain("Scheduled");
++    const url = new URL(link.getAttribute("href")!, "http://t3.test");
++    expect(url.pathname).toBe("/settings/scheduled-tasks");
++    expect([...url.searchParams.keys()]).toEqual([]);
++  });
++
++  it("offers a New task button that asks the page to open its editor", async () => {
++    await using _screen = await render(
++      <ul>
++        <SidebarScheduledRow count={0} />
++      </ul>,
++    );
++    const button = page.getByRole("link", { name: "New task" });
++    await expect.element(button).toBeInTheDocument();
++    const url = new URL(button.element().getAttribute("href")!, "http://t3.test");
++    expect(url.pathname).toBe("/settings/scheduled-tasks");
++    expect(url.searchParams.get("new")).toBe("true");
++  });
++});
+diff --git a/apps/web/src/components/sidebar/SidebarScheduledRow.tsx b/apps/web/src/components/sidebar/SidebarScheduledRow.tsx
+new file mode 100644
+index 0000000000..3fef1865c2
+--- /dev/null
++++ b/apps/web/src/components/sidebar/SidebarScheduledRow.tsx
+@@ -0,0 +1,47 @@
++import { Link } from "@tanstack/react-router";
++import { useGT } from "gt-react";
++import { ChevronRightIcon, PlusIcon } from "lucide-react";
++
++import { cn } from "~/lib/utils";
++
++const ALL_ENVIRONMENTS = { project: undefined, machine: undefined, checkout: undefined } as const;
++
++export function SidebarScheduledRow(props: { count: number; className?: string }) {
++  const gt = useGT();
++  const label = gt({ context: "sidebar section" })`Scheduled`;
++  return (
++    <li
++      data-testid="sidebar-scheduled-row"
++      className={cn("group/scheduled relative mx-0.5 h-8 list-none", props.className)}
++    >
++      <Link
++        to="/settings/scheduled-tasks"
++        search={ALL_ENVIRONMENTS}
++        data-sidebar-row="shelf:scheduled"
++        data-testid="sidebar-scheduled-link"
++        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
++      >
++        <span className="min-w-0 truncate">{label}</span>
++        <span aria-hidden className="invisible h-px min-w-2 flex-1" />
++        <span
++          className="min-w-9 text-end font-normal tabular-nums"
++          data-testid="sidebar-scheduled-count"
++        >
++          {props.count}
++        </span>
++        <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
++      </Link>
++      {/* Sits left of the fixed-width count box, so it never covers the number. */}
++      <Link
++        to="/settings/scheduled-tasks"
++        search={{ ...ALL_ENVIRONMENTS, new: true }}
++        aria-label={gt`New task`}
++        title={gt`New task`}
++        data-testid="sidebar-scheduled-new"
++        className="absolute end-16 top-1.5 flex size-5 items-center justify-center rounded text-sidebar-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 group-hover/scheduled:opacity-100"
++      >
++        <PlusIcon aria-hidden className="size-3" />
++      </Link>
++    </li>
++  );
++}
+diff --git a/apps/web/src/state/scheduledTasks.ts b/apps/web/src/state/scheduledTasks.ts
+new file mode 100644
+index 0000000000..856cd38446
+--- /dev/null
++++ b/apps/web/src/state/scheduledTasks.ts
+@@ -0,0 +1,18 @@
++import { useAtomValue } from "@effect/atom-react";
++import { AsyncResult } from "effect/reactivity";
++
++import { summarizeScheduledTasks } from "../components/settings/scheduledTasksSettings.logic";
++import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
++import { useConnectedEnvironmentIds } from "./environments";
++import { serverEnvironment } from "./server";
++
++export const scheduledTasksListAtom = environmentAtomList(
++  "web-scheduled-tasks-list",
++  (environmentId) => serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
++);
++
++export function useScheduledTaskSummary() {
++  const connectedIds = useConnectedEnvironmentIds();
++  const queries = useAtomValue(scheduledTasksListAtom(environmentIdsKey(connectedIds)));
++  return summarizeScheduledTasks(queries.map((query) => AsyncResult.getOrElse(query, () => null)));
++}
