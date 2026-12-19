@@ -1,10 +1,13 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-18
+> Updated: 2026-12-19
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6465: `claudeContextWindow` takes the model catalog; `0001` wraps it in `claudeEffectiveContextWindow`.
+- 6465: `PullRequestService.pollsChecks`; the `0002` test mock sets it.
+- 6465: `patches-tt/0025` passes `childShellsComplete` beside `includeEarlier`/`earlierLimit` (as #56959's rebase).
 - 6418: `downloadAvailableUpdate` takes a source, not a refresh flag.
 - 6418: ghostty moved to `packages/terminal-ghostty`; tests stay in `apps/web`, importing it.
 - 6418: mobile group edits use `threadGroupEditor.ts`; ios `0017` keeps `lead`.
@@ -93,8 +96,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
 - 5597: `managedProvider` gained a `published` gate and the Claude and Codex drivers `awaitEnrichmentOnRefresh`; the usage-limits patch keeps both beside `pollUsageLimits`.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
-- 5332: upstream's shared tooltip (#42671) replaced `Tooltip`/`TooltipProvider` with `SharedTooltipTrigger` (`label`) and `ThreadHoverCardTrigger`.
-- 5332: the sidebar's `delay={150}` providers are gone; re-indent conflicts apply with `git apply --ignore-whitespace --reject`, then `vp fmt` the patch's files.
 - 5332: tests that mock `ui/tooltip` also need a `ui/shared-tooltip` mock (`ThreadRelationshipsControl.kind.browser.test.tsx`).
 - 5332: upstream made mobile fonts configurable (#43840); `patches-ios/0002` adds `jetbrains-sans`/`jetbrains-mono` as the iOS defaults.
 - 5332: mobile theme tests mock `react-native`, since `mobileThemeRuntime` imports `fontFamilies`.
