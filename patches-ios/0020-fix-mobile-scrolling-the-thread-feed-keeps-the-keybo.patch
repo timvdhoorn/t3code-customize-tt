@@ -1,0 +1,189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sat, 19 Dec 2026 21:25:04 +0100
+Subject: [PATCH 19/19] fix(mobile): scrolling the thread feed keeps the keyboard, a
+ tap on it closes it
+
+Upstream #50133 dismissed the keyboard once a drag moved up more than 16 px. Drop that: scrolling the feed in either direction leaves the keyboard open. A tap on the conversation that no row control claims (link, button, toggle, selection) dismisses it instead; a drag onto the keyboard still pulls it down (interactive dismiss mode). iOS only.
+---
+ .../src/features/threads/ThreadFeed.tsx       | 47 +++++++++++--------
+ .../threads/threadFeedKeyboardTap.test.ts     | 37 +++++++++++++++
+ .../features/threads/threadFeedKeyboardTap.ts | 29 ++++++++++++
+ 3 files changed, 94 insertions(+), 19 deletions(-)
+ create mode 100644 apps/mobile/src/features/threads/threadFeedKeyboardTap.test.ts
+ create mode 100644 apps/mobile/src/features/threads/threadFeedKeyboardTap.ts
+
+diff --git a/apps/mobile/src/features/threads/ThreadFeed.tsx b/apps/mobile/src/features/threads/ThreadFeed.tsx
+index 7539b35b91ac..b4744fcecfdc 100644
+--- a/apps/mobile/src/features/threads/ThreadFeed.tsx
++++ b/apps/mobile/src/features/threads/ThreadFeed.tsx
+@@ -415,12 +415,9 @@ import {
+   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
+ } from "./threadFeedEndFollow";
+ import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
++import { shouldDismissKeyboardOnFeedTouch, type FeedTouchPoint } from "./threadFeedKeyboardTap";
+ import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
+ 
+-// iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
+-// composer, so a drag toward older messages dismisses it explicitly.
+-const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
+-
+ const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
+   hasThreadLinks(markdown)
+     ? threadLinkRefs(markdown, environmentId).map((ref) => ref.environmentId)
+@@ -4429,7 +4426,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+   const autoLoadThreadKeyRef = useRef(feedThreadKey);
+   const autoLoadSettleFrameRef = useRef<number | null>(null);
+   const isDraggingRef = useRef(false);
+-  const keyboardDismissDragOriginRef = useRef<number | null>(null);
++  const feedTouchStartRef = useRef<FeedTouchPoint | null>(null);
+   const reflowScrollPendingRef = useRef(false);
+   const reflowSettleFrameRef = useRef<number | null>(null);
+   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
+@@ -4722,14 +4719,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+     );
+     handleMetricsChange();
+     readAloudFeedScrolled();
+-    const dragOrigin = keyboardDismissDragOriginRef.current;
+-    if (
+-      dragOrigin !== null &&
+-      dragOrigin - nativeEvent.contentOffset.y > KEYBOARD_DISMISS_DRAG_DISTANCE
+-    ) {
+-      keyboardDismissDragOriginRef.current = null;
+-      void KeyboardController.dismiss();
+-    }
+     if (props.historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
+       const normalizedOffset = nativeEvent.contentOffset.y + contentTopInsetOffset;
+       dispatchHistoryAutoLoad(
+@@ -5337,6 +5326,31 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+         <View
+           className="flex-1"
+           style={splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined}
++          // Only a touch no row control claimed reaches this wrapper: a plain tap on the conversation
++          // closes the keyboard, a scroll never does.
++          onStartShouldSetResponder={() => Platform.OS === "ios"}
++          onResponderGrant={(event) => {
++            const { pageX, pageY, timestamp } = event.nativeEvent;
++            feedTouchStartRef.current = { x: pageX, y: pageY, timestamp };
++          }}
++          onResponderRelease={(event) => {
++            const { pageX, pageY, timestamp } = event.nativeEvent;
++            const start = feedTouchStartRef.current;
++            feedTouchStartRef.current = null;
++            if (
++              shouldDismissKeyboardOnFeedTouch({
++                platform: Platform.OS,
++                keyboardVisible: KeyboardController.isVisible(),
++                start,
++                end: { x: pageX, y: pageY, timestamp },
++              })
++            ) {
++              void KeyboardController.dismiss();
++            }
++          }}
++          onResponderTerminate={() => {
++            feedTouchStartRef.current = null;
++          }}
+         >
+           {perfProbe && !settling && props.feed.length > 0 ? (
+             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
+@@ -5416,12 +5430,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+             }}
+             onItemSizeChanged={handleItemSizeChanged}
+             onScroll={handleScroll}
+-            onScrollBeginDrag={(event) => {
++            onScrollBeginDrag={() => {
+               isDraggingRef.current = true;
+-              keyboardDismissDragOriginRef.current =
+-                Platform.OS === "ios" && KeyboardController.isVisible()
+-                  ? event.nativeEvent.contentOffset.y
+-                  : null;
+               reflowAnchorRef.current = null;
+               markReadAloudUserScroll();
+               reflowScrollPendingRef.current = false;
+@@ -5432,7 +5442,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+             }}
+             onScrollEndDrag={() => {
+               isDraggingRef.current = false;
+-              keyboardDismissDragOriginRef.current = null;
+             }}
+             scrollEventThrottle={16}
+             ListHeaderComponent={
+diff --git a/apps/mobile/src/features/threads/threadFeedKeyboardTap.test.ts b/apps/mobile/src/features/threads/threadFeedKeyboardTap.test.ts
+new file mode 100644
+index 000000000000..fec0463652df
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadFeedKeyboardTap.test.ts
+@@ -0,0 +1,37 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { shouldDismissKeyboardOnFeedTouch } from "./threadFeedKeyboardTap";
++
++const start = { x: 100, y: 300, timestamp: 1000 };
++
++describe("shouldDismissKeyboardOnFeedTouch", () => {
++  const base = { platform: "ios", keyboardVisible: true, start };
++
++  it("dismisses on a short stationary tap", () => {
++    expect(
++      shouldDismissKeyboardOnFeedTouch({ ...base, end: { x: 102, y: 303, timestamp: 1120 } }),
++    ).toBe(true);
++  });
++
++  it("keeps the keyboard while scrolling up or down", () => {
++    expect(
++      shouldDismissKeyboardOnFeedTouch({ ...base, end: { x: 100, y: 200, timestamp: 1150 } }),
++    ).toBe(false);
++    expect(
++      shouldDismissKeyboardOnFeedTouch({ ...base, end: { x: 100, y: 420, timestamp: 1150 } }),
++    ).toBe(false);
++  });
++
++  it("keeps the keyboard on a long press", () => {
++    expect(
++      shouldDismissKeyboardOnFeedTouch({ ...base, end: { x: 100, y: 300, timestamp: 1700 } }),
++    ).toBe(false);
++  });
++
++  it("does nothing on Android, without a keyboard or without a start", () => {
++    const end = { x: 100, y: 300, timestamp: 1100 };
++    expect(shouldDismissKeyboardOnFeedTouch({ ...base, platform: "android", end })).toBe(false);
++    expect(shouldDismissKeyboardOnFeedTouch({ ...base, keyboardVisible: false, end })).toBe(false);
++    expect(shouldDismissKeyboardOnFeedTouch({ ...base, start: null, end })).toBe(false);
++  });
++});
+diff --git a/apps/mobile/src/features/threads/threadFeedKeyboardTap.ts b/apps/mobile/src/features/threads/threadFeedKeyboardTap.ts
+new file mode 100644
+index 000000000000..127aed44b119
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadFeedKeyboardTap.ts
+@@ -0,0 +1,29 @@
++export const FEED_TAP_MAX_DURATION_MS = 400;
++export const FEED_TAP_MAX_TRAVEL = 10;
++
++export interface FeedTouchPoint {
++  readonly x: number;
++  readonly y: number;
++  readonly timestamp: number;
++}
++
++export function isFeedTap(start: FeedTouchPoint, end: FeedTouchPoint): boolean {
++  return (
++    end.timestamp - start.timestamp <= FEED_TAP_MAX_DURATION_MS &&
++    Math.hypot(end.x - start.x, end.y - start.y) <= FEED_TAP_MAX_TRAVEL
++  );
++}
++
++export function shouldDismissKeyboardOnFeedTouch(input: {
++  readonly platform: string;
++  readonly keyboardVisible: boolean;
++  readonly start: FeedTouchPoint | null;
++  readonly end: FeedTouchPoint;
++}): boolean {
++  return (
++    input.platform === "ios" &&
++    input.keyboardVisible &&
++    input.start !== null &&
++    isFeedTap(input.start, input.end)
++  );
++}
