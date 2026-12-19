@@ -34,10 +34,10 @@ Port of upstream pingdotgg/t3code#56959 (head 2fc66f3ca35a).
  25 files changed, 1276 insertions(+), 134 deletions(-)
 
 diff --git a/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx b/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
-index 7fead4e6cc..a76ddd5012 100644
+index d9ddf6274a..3cb57c77fd 100644
 --- a/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
 +++ b/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
-@@ -215,6 +215,8 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
+@@ -224,6 +224,8 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
    return sections;
  }
  
@@ -46,7 +46,7 @@ index 7fead4e6cc..a76ddd5012 100644
  type AgentTreeContext = {
    readonly environmentId: EnvironmentId;
    readonly reach: ReturnType<typeof useLinkedThreadReach>;
-@@ -420,6 +422,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
+@@ -429,6 +431,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
      threadId,
    }));
  
@@ -54,18 +54,18 @@ index 7fead4e6cc..a76ddd5012 100644
 +  const [earlierLimit, setEarlierLimit] = useState(EARLIER_AGENTS_PAGE_SIZE);
 +
    useMountThreadFamily(threadRef, "sheet");
- 
-   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
-@@ -454,11 +459,20 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
-         currentThreadId: threadRef.threadId,
+   const familyReadState = threadFamilyRead(
+     useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
+@@ -467,11 +472,20 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
          projection: subagentsSource,
          shells: descendantShells,
+         childShellsComplete: familyReadState === "settled",
 +        includeEarlier: showEarlier,
 +        earlierLimit,
          resolve: m,
        }),
--    [descendantShells, m, subagentsSource, threadRef.threadId],
-+    [descendantShells, earlierLimit, m, showEarlier, subagentsSource, threadRef.threadId],
+-    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
++    [descendantShells, earlierLimit, familyReadState, m, showEarlier, subagentsSource, threadRef.threadId],
 +  );
 +  const primarySections = useMemo(
 +    () => agentSections(overview.primaryRows),
@@ -79,7 +79,7 @@ index 7fead4e6cc..a76ddd5012 100644
    const reachSubagents = useMemo(
      () => [
        ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-@@ -536,6 +550,35 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
+@@ -549,6 +563,35 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
      onOpen: open,
    };
    const running = overview.liveCount;
@@ -115,7 +115,7 @@ index 7fead4e6cc..a76ddd5012 100644
  
    return (
      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-@@ -552,7 +595,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
+@@ -565,7 +608,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
          }}
        />
        <ScrollPage gap={16} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
@@ -124,7 +124,7 @@ index 7fead4e6cc..a76ddd5012 100644
            <Text
              key="empty"
              fontSize={14}
-@@ -563,34 +606,70 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
+@@ -576,34 +619,70 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
              {m(msg("No agents yet"))}
            </Text>
          ) : (
@@ -222,10 +222,10 @@ index 7fead4e6cc..a76ddd5012 100644
        </ScrollPage>
      </View>
 diff --git a/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx b/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
-index c86a9ff100..c6b80bff52 100644
+index e9ef797eb8..b9d964f754 100644
 --- a/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
 +++ b/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
-@@ -32,8 +32,10 @@ import { StyleSheet, View } from "react-native";
+@@ -33,8 +33,10 @@ import { StyleSheet, View } from "react-native";
  import { useSafeAreaInsets } from "react-native-safe-area-context";
  
  import { AppBar } from "../../components/ui/AppBar";
@@ -236,7 +236,7 @@ index c86a9ff100..c6b80bff52 100644
  import { AppText as Text } from "../../components/ui/AppText";
  import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
  import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
-@@ -63,6 +65,7 @@ import { useLinkedThreadReach } from "../../state/linkedThread";
+@@ -64,6 +66,7 @@ import { useLinkedThreadReach } from "../../state/linkedThread";
  import { useOpenThreadInspector } from "./thread-inspector-navigation";
  import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
  
@@ -244,7 +244,7 @@ index c86a9ff100..c6b80bff52 100644
  const CARD_RADIUS = LIST_SECTION_RADIUS;
  
  type AgentNode = {
-@@ -93,6 +96,13 @@ type AgentsListItem =
+@@ -94,6 +97,13 @@ type AgentsListItem =
        readonly group: SubagentWorkflowGroup;
        readonly subagent: OrchestrationV2Subagent;
        readonly gapBefore: boolean;
@@ -258,7 +258,7 @@ index c86a9ff100..c6b80bff52 100644
      };
  
  /** Rebuilds the tree from rows flattened parent-first with their depth. */
-@@ -287,6 +297,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+@@ -296,6 +306,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
    const gt = useGT();
    const messages = useMessages();
  
@@ -266,18 +266,18 @@ index c86a9ff100..c6b80bff52 100644
 +  const [earlierLimit, setEarlierLimit] = useState(EARLIER_AGENTS_PAGE_SIZE);
 +
    useMountThreadFamily(target, "sheet");
- 
-   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
-@@ -312,6 +325,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
-     currentThreadId: target.threadId,
+   const familyReadState = threadFamilyRead(
+     useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
+@@ -325,6 +338,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
      projection: subagentsSource,
      shells: descendantShells,
+     childShellsComplete: familyReadState === "settled",
 +    includeEarlier: showEarlier,
 +    earlierLimit,
      resolve: messages,
    });
    const reachSubagents = [
-@@ -389,7 +404,19 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+@@ -402,7 +417,19 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
      onOpen: openChildThread,
    };
  
@@ -298,7 +298,7 @@ index c86a9ff100..c6b80bff52 100644
  
    const content = (
      <LegendList
-@@ -405,6 +432,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+@@ -418,6 +445,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
        keyExtractor={(item) => item.key}
        estimatedItemSize={76}
        recycleItems
@@ -311,7 +311,7 @@ index c86a9ff100..c6b80bff52 100644
        // UIKit must inset content beneath the floating translucent iOS header.
        contentInsetAdjustmentBehavior="automatic"
        contentContainerStyle={{
-@@ -436,6 +469,45 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+@@ -449,6 +482,45 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
              </View>
            );
          }
@@ -358,10 +358,10 @@ index c86a9ff100..c6b80bff52 100644
            <View
              className="overflow-hidden border-continuous border-border bg-grouped-card"
 diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index 9323fad8db..30b25fc24a 100644
+index a3752fa4fa..1e7ce1c421 100644
 --- a/apps/mobile/src/i18n/translations/de.json
 +++ b/apps/mobile/src/i18n/translations/de.json
-@@ -14227,6 +14227,17 @@
+@@ -14229,6 +14229,17 @@
    "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
    "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
    "20102b1884591f73": "Noch keine Agenten",
@@ -380,10 +380,10 @@ index 9323fad8db..30b25fc24a 100644
    "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index 6f83b05d21..dc7c32fe2e 100644
+index 2b4aad8f44..482dde71b7 100644
 --- a/apps/mobile/src/i18n/translations/en.json
 +++ b/apps/mobile/src/i18n/translations/en.json
-@@ -13957,6 +13957,17 @@
+@@ -13959,6 +13959,17 @@
    "d26940b4c84bc412": "Could not pair directly",
    "cf60d69dc03bf548": "This route changed or was removed while pairing.",
    "20102b1884591f73": "No agents yet",
@@ -402,10 +402,10 @@ index 6f83b05d21..dc7c32fe2e 100644
    "9fb5b0ab2b41bf4d": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index 1889561147..7a02607287 100644
+index 914a175aef..332795e0e7 100644
 --- a/apps/mobile/src/i18n/translations/es.json
 +++ b/apps/mobile/src/i18n/translations/es.json
-@@ -14190,6 +14190,17 @@
+@@ -14192,6 +14192,17 @@
    "d26940b4c84bc412": "No se pudo emparejar directamente",
    "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
    "20102b1884591f73": "Aún no hay agentes",
@@ -424,10 +424,10 @@ index 1889561147..7a02607287 100644
    "9fb5b0ab2b41bf4d": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index f354545bce..895d8fc649 100644
+index c189d439c9..0430c733ba 100644
 --- a/apps/mobile/src/i18n/translations/fr.json
 +++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -14231,6 +14231,17 @@
+@@ -14233,6 +14233,17 @@
    "d26940b4c84bc412": "Impossible d’associer directement",
    "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
    "20102b1884591f73": "Pas encore d’agent",
@@ -446,10 +446,10 @@ index f354545bce..895d8fc649 100644
    "9fb5b0ab2b41bf4d": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index bacfad27f4..0b43c07c75 100644
+index 1cbc3e2436..5f23c8a4d6 100644
 --- a/apps/mobile/src/i18n/translations/ja.json
 +++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -13439,6 +13439,17 @@
+@@ -13441,6 +13441,17 @@
    "d26940b4c84bc412": "直接ペアリングできませんでした",
    "cf60d69dc03bf548": "ペアリング中にこのルートが変更または削除されました。",
    "20102b1884591f73": "エージェントはまだいません",
@@ -468,10 +468,10 @@ index bacfad27f4..0b43c07c75 100644
    "9fb5b0ab2b41bf4d": "使用制限バーを残量に応じて減らす代わりに、使用量に応じて0%から100%まで増やします。",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index 9d538b8958..2c33fe91aa 100644
+index 9aa9c0e9f7..9b77083b21 100644
 --- a/apps/mobile/src/i18n/translations/ko.json
 +++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -13352,6 +13352,17 @@
+@@ -13354,6 +13354,17 @@
    "d26940b4c84bc412": "직접 페어링하지 못했습니다",
    "cf60d69dc03bf548": "페어링 중에 이 경로가 변경되거나 삭제되었습니다.",
    "20102b1884591f73": "아직 에이전트 없음",
@@ -490,10 +490,10 @@ index 9d538b8958..2c33fe91aa 100644
    "9fb5b0ab2b41bf4d": "남은 할당량을 줄이는 대신 사용량에 따라 제한 막대를 0%에서 100%까지 채웁니다.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index 80628905e1..7275e44065 100644
+index f5a649e1f7..e102df4f65 100644
 --- a/apps/mobile/src/i18n/translations/pl.json
 +++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -15284,6 +15284,17 @@
+@@ -15286,6 +15286,17 @@
    "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
    "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
    "20102b1884591f73": "Brak agentów",
@@ -512,10 +512,10 @@ index 80628905e1..7275e44065 100644
    "9fb5b0ab2b41bf4d": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index eb5e43cb92..9f31a64592 100644
+index 21fa9e65cb..23ee046db8 100644
 --- a/apps/mobile/src/i18n/translations/pt-BR.json
 +++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -14174,6 +14174,17 @@
+@@ -14176,6 +14176,17 @@
    "d26940b4c84bc412": "Não foi possível parear diretamente",
    "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
    "20102b1884591f73": "Nenhum agente ainda",
@@ -534,10 +534,10 @@ index eb5e43cb92..9f31a64592 100644
    "9fb5b0ab2b41bf4d": "Preencher as barras de limite de 0% a 100% usado em vez de esvaziar a cota restante.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index e0f44cd4ee..695b54a35b 100644
+index 9223497577..7dbd5e0450 100644
 --- a/apps/mobile/src/i18n/translations/ru.json
 +++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -15037,6 +15037,17 @@
+@@ -15039,6 +15039,17 @@
    "d26940b4c84bc412": "Не удалось выполнить прямое сопряжение",
    "cf60d69dc03bf548": "Во время сопряжения этот маршрут был изменён или удалён.",
    "20102b1884591f73": "Агентов пока нет",
@@ -556,10 +556,10 @@ index e0f44cd4ee..695b54a35b 100644
    "9fb5b0ab2b41bf4d": "Заполнять полосы лимитов от 0% до 100% расхода вместо уменьшения оставшегося объёма.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index 49b6ab6f89..650051b43c 100644
+index d28869fa10..6b2ce8d7a8 100644
 --- a/apps/mobile/src/i18n/translations/sv.json
 +++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -14047,6 +14047,17 @@
+@@ -14049,6 +14049,17 @@
    "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
    "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
    "20102b1884591f73": "Inga agenter än",
@@ -578,10 +578,10 @@ index 49b6ab6f89..650051b43c 100644
    "9fb5b0ab2b41bf4d": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
    "e888395725d21116": [
 diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index 5b720f3ade..7a754ed0e3 100644
+index 2a1eb46bc0..53a8108d7d 100644
 --- a/apps/mobile/src/i18n/translations/zh.json
 +++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -13031,6 +13031,17 @@
+@@ -13033,6 +13033,17 @@
    "d26940b4c84bc412": "无法直接配对",
    "cf60d69dc03bf548": "配对期间，此线路已更改或移除。",
    "20102b1884591f73": "还没有智能体",
@@ -600,7 +600,7 @@ index 5b720f3ade..7a754ed0e3 100644
    "9fb5b0ab2b41bf4d": "让用量限制条从已用 0% 增长到 100%，而不是随剩余额度减少。",
    "e888395725d21116": [
 diff --git a/apps/web/src/components/chat/ThreadSubagentsPanel.tsx b/apps/web/src/components/chat/ThreadSubagentsPanel.tsx
-index b774719918..6c902b1a57 100644
+index a8fc8e8792..d69f004a41 100644
 --- a/apps/web/src/components/chat/ThreadSubagentsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadSubagentsPanel.tsx
 @@ -93,6 +93,29 @@ import {
@@ -642,16 +642,16 @@ index b774719918..6c902b1a57 100644
    const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
    const currentShell = useQuietThreadShell(threadRef);
    const descendantShells = useDescendantSubagentShells(threadRef);
-@@ -868,6 +893,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
-     shells: descendantShells,
+@@ -869,6 +894,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
      reopenedRemoteTaskIds: reopenedRemoteTasks,
      isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+     childShellsComplete: familyReadState === "settled",
 +    includeEarlier: showEarlier,
 +    earlierLimit,
      resolve: m,
    });
  
-@@ -904,7 +931,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+@@ -905,7 +932,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
      }
    };
  
@@ -660,7 +660,7 @@ index b774719918..6c902b1a57 100644
      const loadingEmpty =
        familyReadState === "pending" ||
        (familyReadState !== "failed" &&
-@@ -984,11 +1011,67 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+@@ -985,11 +1012,67 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
          <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
            <ScrollArea scrollFade className="min-h-0 flex-1">
              <div className="flex flex-col p-1.5">
@@ -734,10 +734,10 @@ index b774719918..6c902b1a57 100644
                  <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                    <span className="min-w-0 truncate">
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 04f53194ce..e40cc07a10 100644
+index 21f6d165c2..4358abbba2 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -13778,7 +13778,17 @@
+@@ -13782,7 +13782,17 @@
    "ec4bf0bce12d6b9c": "Wird verknüpft...",
    "3e42814d5a07cf27": "Verknüpfen",
    "2fa87a620c5db1e0": "Pull Request verknüpfen",
@@ -756,7 +756,7 @@ index 04f53194ce..e40cc07a10 100644
    "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
    "0132728080519974": [
      [
-@@ -15357,7 +15367,14 @@
+@@ -15361,7 +15371,14 @@
    "90084d8fffa782d8": "Von dir verknüpft",
    "d7ed527e069220cf": "Aus diesem Thread erstellt",
    "8f6d43742110dd63": "Vom Agenten verknüpft",
@@ -772,7 +772,7 @@ index 04f53194ce..e40cc07a10 100644
    "3b86a20ad2f01d95": "Im Stack gefunden",
    "edd5611a96a67013": "Verworfen",
    "3d6039f3e56f6448": "Warte auf Status des Hosts",
-@@ -15386,10 +15403,24 @@
+@@ -15390,10 +15407,24 @@
    "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
    "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
    "d2645d42c8609ac7": [
@@ -799,7 +799,7 @@ index 04f53194ce..e40cc07a10 100644
    ],
    "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
    "15a560968264b0ed": "Öffnen",
-@@ -16089,7 +16120,16 @@
+@@ -16093,7 +16124,16 @@
    "e05df18a60c4310e": "Gemeinsame Richtlinie",
    "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
    "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
@@ -817,7 +817,7 @@ index 04f53194ce..e40cc07a10 100644
    "ec045fc4902f8611": "Intervall für Anbieterzustand",
    "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
    "4105164e21ea3baf": "Energiemonitor des Hosts",
-@@ -23478,6 +23518,18 @@
+@@ -23483,6 +23523,18 @@
    "dff03ea9a1e7f90c": "Rechtes Panel schließen",
    "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
    "ab3eb29c2afd79f9": "Eingabe erforderlich",
@@ -836,7 +836,7 @@ index 04f53194ce..e40cc07a10 100644
    "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
    "56a3cb02e961194c": "Noch keine Subagenten",
    "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
-@@ -23797,8 +23849,21 @@
+@@ -23802,8 +23854,21 @@
    "a0a40e4f3b7652dd": [["label"], ": Einträge"],
    "6bfbb7478e35f0f6": "Wörterbuch",
    "08af79b31299d04c": [
@@ -861,10 +861,10 @@ index 04f53194ce..e40cc07a10 100644
    "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
    "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 881ed91c13..b7d2c531be 100644
+index 6e8d291337..de3413c7bd 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -23153,6 +23153,18 @@
+@@ -23158,6 +23158,18 @@
    "dff03ea9a1e7f90c": "Close right panel",
    "06dea1c0b1c820eb": "Open subagents in panel",
    "ab3eb29c2afd79f9": "Needs input",
@@ -884,10 +884,10 @@ index 881ed91c13..b7d2c531be 100644
    "56a3cb02e961194c": "No subagents yet",
    "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index f16e1c365b..12be38bb40 100644
+index 1e734d1701..3c1f90da8f 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -8402,7 +8402,11 @@
+@@ -8405,7 +8405,11 @@
            [
              "term",
              "select",
@@ -900,7 +900,7 @@ index f16e1c365b..12be38bb40 100644
            ]
          ],
          "other": [
-@@ -8411,7 +8415,11 @@
+@@ -8414,7 +8418,11 @@
            [
              "term",
              "select",
@@ -913,7 +913,7 @@ index f16e1c365b..12be38bb40 100644
            ]
          ]
        }
-@@ -13629,7 +13637,17 @@
+@@ -13633,7 +13641,17 @@
    "ec4bf0bce12d6b9c": "Vinculando...",
    "3e42814d5a07cf27": "Vincular",
    "2fa87a620c5db1e0": "Vincular pull request",
@@ -932,7 +932,7 @@ index f16e1c365b..12be38bb40 100644
    "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
    "0132728080519974": [
      "No se pudo copiar el enlace de la ",
-@@ -15286,7 +15304,14 @@
+@@ -15290,7 +15308,14 @@
    "90084d8fffa782d8": "Vinculada por ti",
    "d7ed527e069220cf": "Creada desde este hilo",
    "8f6d43742110dd63": "Vinculada por el agente",
@@ -948,7 +948,7 @@ index f16e1c365b..12be38bb40 100644
    "3b86a20ad2f01d95": "Encontrada en la pila",
    "edd5611a96a67013": "Descartada",
    "3d6039f3e56f6448": "Esperando el estado del host",
-@@ -15319,10 +15344,24 @@
+@@ -15323,10 +15348,24 @@
    "5f029a6440de2840": "Elementos vinculados no disponibles",
    "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
    "d2645d42c8609ac7": [
@@ -975,7 +975,7 @@ index f16e1c365b..12be38bb40 100644
    ],
    "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
    "15a560968264b0ed": "Abrir",
-@@ -16015,7 +16054,16 @@
+@@ -16019,7 +16058,16 @@
    "e05df18a60c4310e": "Política compartida",
    "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
    "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
@@ -993,7 +993,7 @@ index f16e1c365b..12be38bb40 100644
    "ec045fc4902f8611": "Intervalo de estado de los proveedores",
    "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
    "4105164e21ea3baf": "Monitor de energía del host",
-@@ -23402,6 +23450,18 @@
+@@ -23407,6 +23455,18 @@
    "dff03ea9a1e7f90c": "Cerrar el panel derecho",
    "06dea1c0b1c820eb": "Abrir subagentes en el panel",
    "ab3eb29c2afd79f9": "Necesita respuesta",
@@ -1012,7 +1012,7 @@ index f16e1c365b..12be38bb40 100644
    "bb587c71ad619254": "No se pudieron cargar los subagentes",
    "56a3cb02e961194c": "Aún no hay subagentes",
    "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
-@@ -23726,8 +23786,21 @@
+@@ -23731,8 +23791,21 @@
    "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
    "6bfbb7478e35f0f6": "diccionario",
    "08af79b31299d04c": [
@@ -1037,10 +1037,10 @@ index f16e1c365b..12be38bb40 100644
    "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
    "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 316ba6f238..988f293c53 100644
+index 5b9f15e25a..cfd33cb687 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -8449,7 +8449,11 @@
+@@ -8452,7 +8452,11 @@
            [
              "term",
              "select",
@@ -1053,7 +1053,7 @@ index 316ba6f238..988f293c53 100644
            ]
          ],
          "other": [
-@@ -8458,7 +8462,11 @@
+@@ -8461,7 +8465,11 @@
            [
              "term",
              "select",
@@ -1066,7 +1066,7 @@ index 316ba6f238..988f293c53 100644
            ]
          ]
        }
-@@ -13705,7 +13713,17 @@
+@@ -13709,7 +13717,17 @@
    "ec4bf0bce12d6b9c": "Association...",
    "3e42814d5a07cf27": "Associer",
    "2fa87a620c5db1e0": "Associer une pull request",
@@ -1085,7 +1085,7 @@ index 316ba6f238..988f293c53 100644
    "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
    "0132728080519974": [
      "Impossible de copier le lien de la ",
-@@ -15364,7 +15382,14 @@
+@@ -15368,7 +15386,14 @@
    "90084d8fffa782d8": "Associée par vous",
    "d7ed527e069220cf": "Créée depuis ce fil",
    "8f6d43742110dd63": "Associée par l’agent",
@@ -1101,7 +1101,7 @@ index 316ba6f238..988f293c53 100644
    "3b86a20ad2f01d95": "Trouvée dans la pile",
    "edd5611a96a67013": "Écartée",
    "3d6039f3e56f6448": "En attente de l’état de l’hôte",
-@@ -15397,10 +15422,24 @@
+@@ -15401,10 +15426,24 @@
    "5f029a6440de2840": "Éléments associés indisponibles",
    "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
    "d2645d42c8609ac7": [
@@ -1128,7 +1128,7 @@ index 316ba6f238..988f293c53 100644
    ],
    "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
    "15a560968264b0ed": "Ouvrir",
-@@ -16096,7 +16135,16 @@
+@@ -16100,7 +16139,16 @@
    "e05df18a60c4310e": "Politique partagée",
    "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
    "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
@@ -1146,7 +1146,7 @@ index 316ba6f238..988f293c53 100644
    "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
    "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
    "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
-@@ -23510,6 +23558,18 @@
+@@ -23515,6 +23563,18 @@
    "dff03ea9a1e7f90c": "Fermer le panneau de droite",
    "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
    "ab3eb29c2afd79f9": "Réponse requise",
@@ -1165,7 +1165,7 @@ index 316ba6f238..988f293c53 100644
    "bb587c71ad619254": "Impossible de charger les sous-agents",
    "56a3cb02e961194c": "Aucun sous-agent pour le moment",
    "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
-@@ -23834,8 +23894,21 @@
+@@ -23839,8 +23899,21 @@
    "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
    "6bfbb7478e35f0f6": "dictionnaire",
    "08af79b31299d04c": [
@@ -1190,10 +1190,10 @@ index 316ba6f238..988f293c53 100644
    "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
    "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index a5ec744945..bed1e293de 100644
+index 42d3a7474a..e43504e9e3 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -13060,9 +13060,15 @@
+@@ -13064,9 +13064,15 @@
    "3e42814d5a07cf27": "リンク",
    "2fa87a620c5db1e0": "プルリクエストをリンク",
    "d623762e04508b76": [
@@ -1211,7 +1211,7 @@ index a5ec744945..bed1e293de 100644
      " へのマージを希望しています"
    ],
    "0c29d9cc83d6b7a4": "メンテナーのアクセス設定を保存できませんでした",
-@@ -14523,7 +14529,14 @@
+@@ -14527,7 +14533,14 @@
    "90084d8fffa782d8": "あなたがリンク",
    "d7ed527e069220cf": "このスレッドから作成",
    "8f6d43742110dd63": "エージェントがリンク",
@@ -1227,7 +1227,7 @@ index a5ec744945..bed1e293de 100644
    "3b86a20ad2f01d95": "スタックで検出",
    "edd5611a96a67013": "除外済み",
    "3d6039f3e56f6448": "ホストの状態を待っています",
-@@ -14555,8 +14568,24 @@
+@@ -14559,8 +14572,24 @@
    "4b45e056cfaefaf6": "スレッドから除外",
    "5f029a6440de2840": "リンクされた項目を利用できません",
    "f4c3f09d10b451b3": "スレッドの環境を利用できません。",
@@ -1254,7 +1254,7 @@ index a5ec744945..bed1e293de 100644
    "106c1bf3308a8c33": "監視中: チェックの完了、コメントの追加、ブランチの競合が発生するとエージェントが起動します",
    "15a560968264b0ed": "開く",
    "a4e0e1e0bad3dcd8": "リンクされたプルリクエストはありません",
-@@ -15210,7 +15239,15 @@
+@@ -15214,7 +15243,15 @@
    "e05df18a60c4310e": "共有ポリシー",
    "1a242d5421628927": "購読した間隔が経過した後に、バックグラウンド作業を実行してよいかを制御します。",
    "77fdf9a4e5c0285d": "リモートブランチの状態をバックグラウンドで更新します。",
@@ -1271,7 +1271,7 @@ index a5ec744945..bed1e293de 100644
    "ec045fc4902f8611": "プロバイダーの状態確認の間隔",
    "bae66b38e31db722": "プロバイダーの利用可否、バージョン、認証状態を更新します。モデルカタログの更新はプロバイダーの更新確認に従います。",
    "4105164e21ea3baf": "ホストの電源モニター",
-@@ -22375,6 +22412,18 @@
+@@ -22380,6 +22417,18 @@
    "dff03ea9a1e7f90c": "右パネルを閉じる",
    "06dea1c0b1c820eb": "サブエージェントをパネルで開く",
    "ab3eb29c2afd79f9": "入力待ち",
@@ -1290,7 +1290,7 @@ index a5ec744945..bed1e293de 100644
    "bb587c71ad619254": "サブエージェントを読み込めませんでした",
    "56a3cb02e961194c": "サブエージェントはまだありません",
    "1108860eb12b1a2c": "サブエージェント・プルリクエスト・変更のパネルを自動的に開く",
-@@ -22554,10 +22603,22 @@
+@@ -22559,10 +22608,22 @@
    "99787fcc8906b220": "絵文字",
    "9f218771174cc38d": "モノグラム",
    "d181b3bad4079daa": [
@@ -1315,7 +1315,7 @@ index a5ec744945..bed1e293de 100644
    ],
    "99d5c1ebf7b55fa5": [
      [
-@@ -22574,10 +22635,22 @@
+@@ -22579,10 +22640,22 @@
      ]
    ],
    "7691b8f075264bbf": [
@@ -1340,7 +1340,7 @@ index a5ec744945..bed1e293de 100644
    ],
    "0bbbf11cb77ddc50": [
      [
-@@ -22652,8 +22725,22 @@
+@@ -22657,8 +22730,22 @@
    "a0a40e4f3b7652dd": [["label"], "の項目"],
    "6bfbb7478e35f0f6": "辞書",
    "08af79b31299d04c": [
@@ -1366,10 +1366,10 @@ index a5ec744945..bed1e293de 100644
    "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
    "c626556267b04869": "音声入力は送信されませんでした。元の下書きのキーを安全に保存するか削除してから、もう一度送信してください。",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index f9b26422c9..d4f6c7c71c 100644
+index 705290d94f..2ae7daee35 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -7838,7 +7838,15 @@
+@@ -7841,7 +7841,15 @@
        "plural",
        {
          "other": [
@@ -1386,7 +1386,7 @@ index f9b26422c9..d4f6c7c71c 100644
            " ",
            ["count"],
            "개"
-@@ -12891,9 +12899,15 @@
+@@ -12895,9 +12903,15 @@
    "3e42814d5a07cf27": "연결",
    "2fa87a620c5db1e0": "풀 리퀘스트 연결",
    "d623762e04508b76": [
@@ -1404,7 +1404,7 @@ index f9b26422c9..d4f6c7c71c 100644
      "(으)로 병합하려고 합니다"
    ],
    "0c29d9cc83d6b7a4": "관리자 액세스를 저장할 수 없습니다",
-@@ -14442,7 +14456,14 @@
+@@ -14446,7 +14460,14 @@
    "90084d8fffa782d8": "내가 연결함",
    "d7ed527e069220cf": "이 스레드에서 생성됨",
    "8f6d43742110dd63": "에이전트가 연결함",
@@ -1420,7 +1420,7 @@ index f9b26422c9..d4f6c7c71c 100644
    "3b86a20ad2f01d95": "스택에서 발견됨",
    "edd5611a96a67013": "무시됨",
    "3d6039f3e56f6448": "호스트 상태 대기 중",
-@@ -14474,8 +14495,24 @@
+@@ -14478,8 +14499,24 @@
    "4b45e056cfaefaf6": "스레드에서 제외",
    "5f029a6440de2840": "연결된 항목을 사용할 수 없음",
    "f4c3f09d10b451b3": "스레드의 환경을 사용할 수 없습니다.",
@@ -1447,7 +1447,7 @@ index f9b26422c9..d4f6c7c71c 100644
    "106c1bf3308a8c33": "지켜보는 중: 검사가 끝나거나, 누군가 댓글을 달거나, 브랜치가 충돌하면 에이전트가 깨어납니다",
    "15a560968264b0ed": "열기",
    "a4e0e1e0bad3dcd8": "연결된 풀 리퀘스트 없음",
-@@ -15122,7 +15159,15 @@
+@@ -15126,7 +15163,15 @@
    "e05df18a60c4310e": "공유 정책",
    "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
    "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
@@ -1464,7 +1464,7 @@ index f9b26422c9..d4f6c7c71c 100644
    "ec045fc4902f8611": "제공자 상태 확인 간격",
    "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
    "4105164e21ea3baf": "호스트 전원 모니터",
-@@ -22202,6 +22247,18 @@
+@@ -22207,6 +22252,18 @@
    "dff03ea9a1e7f90c": "오른쪽 패널 닫기",
    "06dea1c0b1c820eb": "패널에서 서브에이전트 열기",
    "ab3eb29c2afd79f9": "입력 필요",
@@ -1483,7 +1483,7 @@ index f9b26422c9..d4f6c7c71c 100644
    "bb587c71ad619254": "서브에이전트를 불러올 수 없습니다",
    "56a3cb02e961194c": "아직 서브에이전트가 없습니다",
    "1108860eb12b1a2c": "서브에이전트, 풀 리퀘스트 및 변경 사항 패널 미리 열기",
-@@ -22380,8 +22437,24 @@
+@@ -22385,8 +22442,24 @@
    "f98a3eced4876b0c": "취미와 생활",
    "99787fcc8906b220": "이모지",
    "9f218771174cc38d": "모노그램",
@@ -1510,7 +1510,7 @@ index f9b26422c9..d4f6c7c71c 100644
    "99d5c1ebf7b55fa5": [
      [
        "status",
-@@ -22396,8 +22469,24 @@
+@@ -22401,8 +22474,24 @@
        }
      ]
    ],
@@ -1537,7 +1537,7 @@ index f9b26422c9..d4f6c7c71c 100644
    "0bbbf11cb77ddc50": [
      [
        "status",
-@@ -22471,8 +22560,21 @@
+@@ -22476,8 +22565,21 @@
    "a0a40e4f3b7652dd": [["label"], " 항목"],
    "6bfbb7478e35f0f6": "사전",
    "08af79b31299d04c": [
@@ -1562,10 +1562,10 @@ index f9b26422c9..d4f6c7c71c 100644
    "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
    "c626556267b04869": "받아쓰기 내용이 전송되지 않았습니다. 원래 초안에서 키를 안전하게 저장하거나 삭제한 후 다시 보내세요.",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 2d5edba580..c68341f0bf 100644
+index b00e03fafb..48114bba02 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -9300,7 +9300,11 @@
+@@ -9303,7 +9303,11 @@
            [
              "term",
              "select",
@@ -1578,7 +1578,7 @@ index 2d5edba580..c68341f0bf 100644
            ]
          ],
          "many": [
-@@ -9309,7 +9313,11 @@
+@@ -9312,7 +9316,11 @@
            [
              "term",
              "select",
@@ -1591,7 +1591,7 @@ index 2d5edba580..c68341f0bf 100644
            ]
          ],
          "one": [
-@@ -9318,7 +9326,11 @@
+@@ -9321,7 +9329,11 @@
            [
              "term",
              "select",
@@ -1604,7 +1604,7 @@ index 2d5edba580..c68341f0bf 100644
            ]
          ],
          "other": [
-@@ -9327,7 +9339,11 @@
+@@ -9330,7 +9342,11 @@
            [
              "term",
              "select",
@@ -1617,7 +1617,7 @@ index 2d5edba580..c68341f0bf 100644
            ]
          ]
        }
-@@ -14773,7 +14789,17 @@
+@@ -14777,7 +14793,17 @@
    "ec4bf0bce12d6b9c": "Podlinkowywanie...",
    "3e42814d5a07cf27": "Podlinkuj",
    "2fa87a620c5db1e0": "Podlinkuj pull requesta",
@@ -1636,7 +1636,7 @@ index 2d5edba580..c68341f0bf 100644
    "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
    "0132728080519974": [
      "Nie udało się skopiować linku do ",
-@@ -16626,7 +16652,14 @@
+@@ -16630,7 +16656,14 @@
    "90084d8fffa782d8": "Powiązane przez Ciebie",
    "d7ed527e069220cf": "Utworzone z tego wątku",
    "8f6d43742110dd63": "Powiązane przez agenta",
@@ -1652,7 +1652,7 @@ index 2d5edba580..c68341f0bf 100644
    "3b86a20ad2f01d95": "Znalezione w stacku",
    "edd5611a96a67013": "Odrzucone",
    "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
-@@ -17405,7 +17438,12 @@
+@@ -17409,7 +17442,12 @@
      [
        "count",
        "plural",
@@ -1666,7 +1666,7 @@ index 2d5edba580..c68341f0bf 100644
      ]
    ],
    "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
-@@ -25086,6 +25124,18 @@
+@@ -25091,6 +25129,18 @@
    "dff03ea9a1e7f90c": "Zamknij prawy panel",
    "06dea1c0b1c820eb": "Otwórz subagentów w panelu",
    "ab3eb29c2afd79f9": "Wymaga odpowiedzi",
@@ -1685,7 +1685,7 @@ index 2d5edba580..c68341f0bf 100644
    "bb587c71ad619254": "Nie udało się załadować subagentów",
    "56a3cb02e961194c": "Brak subagentów",
    "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
-@@ -25429,8 +25479,21 @@
+@@ -25434,8 +25484,21 @@
    "a0a40e4f3b7652dd": [["label"], ": wpisy"],
    "6bfbb7478e35f0f6": "słownik",
    "08af79b31299d04c": [
@@ -1710,10 +1710,10 @@ index 2d5edba580..c68341f0bf 100644
    "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
    "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 847b58abd3..8c5d72ed30 100644
+index 5894948d4a..05147ec1d0 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -8434,7 +8434,11 @@
+@@ -8437,7 +8437,11 @@
            [
              "term",
              "select",
@@ -1726,7 +1726,7 @@ index 847b58abd3..8c5d72ed30 100644
            ]
          ],
          "other": [
-@@ -8443,7 +8447,11 @@
+@@ -8446,7 +8450,11 @@
            [
              "term",
              "select",
@@ -1739,7 +1739,7 @@ index 847b58abd3..8c5d72ed30 100644
            ]
          ]
        }
-@@ -13667,7 +13675,17 @@
+@@ -13671,7 +13679,17 @@
    "ec4bf0bce12d6b9c": "Vinculando...",
    "3e42814d5a07cf27": "Vincular",
    "2fa87a620c5db1e0": "Vincular pull request",
@@ -1758,7 +1758,7 @@ index 847b58abd3..8c5d72ed30 100644
    "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
    "0132728080519974": [
      "Falha ao copiar o link ",
-@@ -15326,7 +15344,14 @@
+@@ -15330,7 +15348,14 @@
    "90084d8fffa782d8": "Vinculado por você",
    "d7ed527e069220cf": "Criado a partir desta thread",
    "8f6d43742110dd63": "Vinculado pelo agente",
@@ -1774,7 +1774,7 @@ index 847b58abd3..8c5d72ed30 100644
    "3b86a20ad2f01d95": "Encontrado na pilha",
    "edd5611a96a67013": "Dispensado",
    "3d6039f3e56f6448": "Aguardando o estado do host",
-@@ -15359,10 +15384,24 @@
+@@ -15363,10 +15388,24 @@
    "5f029a6440de2840": "Itens vinculados indisponíveis",
    "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
    "d2645d42c8609ac7": [
@@ -1801,7 +1801,7 @@ index 847b58abd3..8c5d72ed30 100644
    ],
    "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
    "15a560968264b0ed": "Abrir",
-@@ -16055,7 +16094,16 @@
+@@ -16059,7 +16098,16 @@
    "e05df18a60c4310e": "Política compartilhada",
    "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
    "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
@@ -1819,7 +1819,7 @@ index 847b58abd3..8c5d72ed30 100644
    "ec045fc4902f8611": "Intervalo de saúde dos provedores",
    "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
    "4105164e21ea3baf": "Monitor de energia do host",
-@@ -23411,6 +23459,18 @@
+@@ -23416,6 +23464,18 @@
    "dff03ea9a1e7f90c": "Fechar painel direito",
    "06dea1c0b1c820eb": "Abrir subagentes no painel",
    "ab3eb29c2afd79f9": "Precisa de resposta",
@@ -1838,7 +1838,7 @@ index 847b58abd3..8c5d72ed30 100644
    "bb587c71ad619254": "Não foi possível carregar os subagentes",
    "56a3cb02e961194c": "Nenhum subagente ainda",
    "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
-@@ -23735,8 +23795,21 @@
+@@ -23740,8 +23800,21 @@
    "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
    "6bfbb7478e35f0f6": "dicionário",
    "08af79b31299d04c": [
@@ -1863,10 +1863,10 @@ index 847b58abd3..8c5d72ed30 100644
    "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
    "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 18206e15a5..dec9f4c28a 100644
+index 6e6eff98da..315fa99767 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -9229,7 +9229,11 @@
+@@ -9232,7 +9232,11 @@
            [
              "term",
              "select",
@@ -1879,7 +1879,7 @@ index 18206e15a5..dec9f4c28a 100644
            ]
          ],
          "many": [
-@@ -9238,7 +9242,11 @@
+@@ -9241,7 +9245,11 @@
            [
              "term",
              "select",
@@ -1892,7 +1892,7 @@ index 18206e15a5..dec9f4c28a 100644
            ]
          ],
          "one": [
-@@ -9247,7 +9255,11 @@
+@@ -9250,7 +9258,11 @@
            [
              "term",
              "select",
@@ -1905,7 +1905,7 @@ index 18206e15a5..dec9f4c28a 100644
            ]
          ],
          "other": [
-@@ -9256,7 +9268,11 @@
+@@ -9259,7 +9271,11 @@
            [
              "term",
              "select",
@@ -1918,7 +1918,7 @@ index 18206e15a5..dec9f4c28a 100644
            ]
          ]
        }
-@@ -14686,7 +14702,17 @@
+@@ -14690,7 +14706,17 @@
    "ec4bf0bce12d6b9c": "Привязка...",
    "3e42814d5a07cf27": "Привязать",
    "2fa87a620c5db1e0": "Привязать пул-реквест",
@@ -1937,7 +1937,7 @@ index 18206e15a5..dec9f4c28a 100644
    "0c29d9cc83d6b7a4": "Не удалось сохранить доступ для мейнтейнеров",
    "0132728080519974": [
      [
-@@ -16467,7 +16493,14 @@
+@@ -16471,7 +16497,14 @@
    "90084d8fffa782d8": "Привязан вами",
    "d7ed527e069220cf": "Создан из этого треда",
    "8f6d43742110dd63": "Привязан агентом",
@@ -1953,7 +1953,7 @@ index 18206e15a5..dec9f4c28a 100644
    "3b86a20ad2f01d95": "Найден в стеке",
    "edd5611a96a67013": "Скрыт",
    "3d6039f3e56f6448": "Ожидание состояния хоста",
-@@ -17202,7 +17235,12 @@
+@@ -17206,7 +17239,12 @@
      [
        "count",
        "plural",
@@ -1967,7 +1967,7 @@ index 18206e15a5..dec9f4c28a 100644
      ]
    ],
    "ec045fc4902f8611": "Интервал проверки провайдеров",
-@@ -24922,6 +24960,18 @@
+@@ -24927,6 +24965,18 @@
    "dff03ea9a1e7f90c": "Закрыть правую панель",
    "06dea1c0b1c820eb": "Открыть субагентов в панели",
    "ab3eb29c2afd79f9": "Нужен ответ",
@@ -1986,7 +1986,7 @@ index 18206e15a5..dec9f4c28a 100644
    "bb587c71ad619254": "Не удалось загрузить субагентов",
    "56a3cb02e961194c": "Субагентов пока нет",
    "1108860eb12b1a2c": "Заранее открывать панели субагентов, пул-реквестов и изменений",
-@@ -25269,8 +25319,21 @@
+@@ -25274,8 +25324,21 @@
    "a0a40e4f3b7652dd": [["label"], ": записи"],
    "6bfbb7478e35f0f6": "словарь",
    "08af79b31299d04c": [
@@ -2011,10 +2011,10 @@ index 18206e15a5..dec9f4c28a 100644
    "1d39176684bf17b3": "Не удалось вставить инструкции навыка. Выберите полный локальный файл навыка, доступный для чтения.",
    "c626556267b04869": "Продиктованный текст не отправлен. Сохраните ключи из исходного черновика в защищённом виде или удалите их и повторите отправку.",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 68b64bec3e..4113714866 100644
+index 69172066c5..dd6f71a919 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -8340,7 +8340,11 @@
+@@ -8343,7 +8343,11 @@
            [
              "term",
              "select",
@@ -2027,7 +2027,7 @@ index 68b64bec3e..4113714866 100644
            ]
          ],
          "other": [
-@@ -8349,7 +8353,11 @@
+@@ -8352,7 +8356,11 @@
            [
              "term",
              "select",
@@ -2040,7 +2040,7 @@ index 68b64bec3e..4113714866 100644
            ]
          ]
        }
-@@ -13565,7 +13573,17 @@
+@@ -13569,7 +13577,17 @@
    "ec4bf0bce12d6b9c": "Länkar...",
    "3e42814d5a07cf27": "Länka",
    "2fa87a620c5db1e0": "Länka pull request",
@@ -2059,7 +2059,7 @@ index 68b64bec3e..4113714866 100644
    "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
    "0132728080519974": [
      "Kunde inte kopiera länken till ",
-@@ -15223,7 +15241,14 @@
+@@ -15227,7 +15245,14 @@
    "90084d8fffa782d8": "Länkad av dig",
    "d7ed527e069220cf": "Skapad från den här tråden",
    "8f6d43742110dd63": "Länkad av agenten",
@@ -2075,7 +2075,7 @@ index 68b64bec3e..4113714866 100644
    "3b86a20ad2f01d95": "Hittad i stacken",
    "edd5611a96a67013": "Avfärdad",
    "3d6039f3e56f6448": "Väntar på värdens status",
-@@ -15255,10 +15280,24 @@
+@@ -15259,10 +15284,24 @@
    "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
    "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
    "d2645d42c8609ac7": [
@@ -2102,7 +2102,7 @@ index 68b64bec3e..4113714866 100644
    ],
    "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
    "15a560968264b0ed": "Öppna",
-@@ -15940,7 +15979,16 @@
+@@ -15944,7 +15983,16 @@
    "e05df18a60c4310e": "Delad policy",
    "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
    "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
@@ -2120,7 +2120,7 @@ index 68b64bec3e..4113714866 100644
    "ec045fc4902f8611": "Intervall för leverantörshälsa",
    "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
    "4105164e21ea3baf": "Strömövervakning av värd",
-@@ -23239,6 +23287,18 @@
+@@ -23244,6 +23292,18 @@
    "dff03ea9a1e7f90c": "Stäng högerpanelen",
    "06dea1c0b1c820eb": "Öppna subagenter i panelen",
    "ab3eb29c2afd79f9": "Behöver svar",
@@ -2139,7 +2139,7 @@ index 68b64bec3e..4113714866 100644
    "bb587c71ad619254": "Kunde inte läsa in subagenter",
    "56a3cb02e961194c": "Inga subagenter ännu",
    "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
-@@ -23559,8 +23619,21 @@
+@@ -23564,8 +23624,21 @@
    "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
    "6bfbb7478e35f0f6": "ordlistan",
    "08af79b31299d04c": [
@@ -2164,10 +2164,10 @@ index 68b64bec3e..4113714866 100644
    "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
    "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index dd74133091..8e82fb7f04 100644
+index 05d0a13253..13ed39907e 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -7669,7 +7669,11 @@
+@@ -7672,7 +7672,11 @@
            [
              "term",
              "select",
@@ -2180,7 +2180,7 @@ index dd74133091..8e82fb7f04 100644
            ]
          ]
        }
-@@ -12621,7 +12625,17 @@
+@@ -12625,7 +12629,17 @@
    "ec4bf0bce12d6b9c": "正在关联…",
    "3e42814d5a07cf27": "关联",
    "2fa87a620c5db1e0": "关联 PR",
@@ -2199,7 +2199,7 @@ index dd74133091..8e82fb7f04 100644
    "0c29d9cc83d6b7a4": "无法保存维护者权限",
    "0132728080519974": [
      "复制 ",
-@@ -14176,7 +14190,14 @@
+@@ -14180,7 +14194,14 @@
    "90084d8fffa782d8": "由你关联",
    "d7ed527e069220cf": "从本会话创建",
    "8f6d43742110dd63": "由智能体关联",
@@ -2215,7 +2215,7 @@ index dd74133091..8e82fb7f04 100644
    "3b86a20ad2f01d95": "在堆叠中发现",
    "edd5611a96a67013": "已忽略",
    "3d6039f3e56f6448": "等待托管平台状态",
-@@ -14202,8 +14223,24 @@
+@@ -14206,8 +14227,24 @@
    "4b45e056cfaefaf6": "从会话中忽略",
    "5f029a6440de2840": "已关联项不可用",
    "f4c3f09d10b451b3": "此会话的环境不可用。",
@@ -2242,7 +2242,7 @@ index dd74133091..8e82fb7f04 100644
    "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
    "15a560968264b0ed": "打开",
    "a4e0e1e0bad3dcd8": "没有已关联的 PR",
-@@ -14847,7 +14884,15 @@
+@@ -14851,7 +14888,15 @@
    "e05df18a60c4310e": "共享策略",
    "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
    "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
@@ -2259,7 +2259,7 @@ index dd74133091..8e82fb7f04 100644
    "ec045fc4902f8611": "提供方状态检查间隔",
    "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
    "4105164e21ea3baf": "主机电源监测",
-@@ -21818,6 +21863,18 @@
+@@ -21823,6 +21868,18 @@
    "dff03ea9a1e7f90c": "关闭右侧面板",
    "06dea1c0b1c820eb": "在面板中打开子智能体",
    "ab3eb29c2afd79f9": "需要输入",
@@ -2278,7 +2278,7 @@ index dd74133091..8e82fb7f04 100644
    "bb587c71ad619254": "无法加载子智能体",
    "56a3cb02e961194c": "暂无子智能体",
    "1108860eb12b1a2c": "自动打开子智能体、PR 与更改面板",
-@@ -21999,8 +22056,24 @@
+@@ -22004,8 +22061,24 @@
    "f98a3eced4876b0c": "娱乐与生活",
    "99787fcc8906b220": "表情",
    "9f218771174cc38d": "字母图标",
@@ -2305,7 +2305,7 @@ index dd74133091..8e82fb7f04 100644
    "99d5c1ebf7b55fa5": [
      [
        "status",
-@@ -22015,8 +22088,24 @@
+@@ -22020,8 +22093,24 @@
        }
      ]
    ],
@@ -2332,7 +2332,7 @@ index dd74133091..8e82fb7f04 100644
    "0bbbf11cb77ddc50": [
      [
        "status",
-@@ -22090,8 +22179,22 @@
+@@ -22095,8 +22184,22 @@
    "a0a40e4f3b7652dd": [["label"], "条目"],
    "6bfbb7478e35f0f6": "词典",
    "08af79b31299d04c": [
