@@ -5,6 +5,7 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6478: Codex `tokenUsage/updated` keeps `tokenUsage` as `latestContextUsage`; tt `0022` computes `now` first and adds `outputSpeed`.
 - 6465: `claudeContextWindow` takes the model catalog; `0001` wraps it in `claudeEffectiveContextWindow`.
 - 6465: `PullRequestService.pollsChecks`; the `0002` test mock sets it.
 - 6465: `patches-tt/0025` passes `childShellsComplete` beside `includeEarlier`/`earlierLimit` (as #56959's rebase).
@@ -114,5 +115,4 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5204: upstream's new parent-divider test expects "Subagent of"; `patches-tt/0006` lowercases it to "subagent of" and its test.
 - Browser tests on a fake clock: vitest-browser advances it 50 ms per 50 ms of real time a command (`userEvent.hover`, `click`) is pending.
 - So a check that something has not happened yet after such a command holds the clock during it (`hoverWithClockHeld` in `SidebarThreadRow.workers.browser.test.tsx`); the Macs' hovers take 50 to 160 ms, devbox1's less.
-- 5138: a browser test file that fails with `Failed to fetch dynamically imported module` right after a fresh install is a Vite flake; rerun `checks`.
 - 6373: export renumbers gaps: restore old names by subject.
