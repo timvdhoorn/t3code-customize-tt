@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-19 fix | iOS: thread cards dim only while preparing/working; waiting rows keep full opacity (PR open) | status.md | patches-ios/0019, docs/fork-changes.md
 - 2026-12-19 fix | iOS: last message no longer hides behind the composer on reopen (inset race exposed by the ttmode pill) | status.md | patches-ios/0016, docs/fork-changes.md
 - 2026-12-19 change | Patches ported to nightly 0.1.18-nightly.20261219.6465 | porting/current-port.md | patches-tt/
 - 2026-12-18 change | Ported to nightly 6418 (5 tt, 1 ios conflict); quota limits on a small line under the model name | porting/port-gotchas.md | patches-tt/, patches-ios/, docs/fork-changes.md
