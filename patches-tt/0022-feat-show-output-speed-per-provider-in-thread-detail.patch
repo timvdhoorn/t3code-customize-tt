@@ -1,13 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Thu, 10 Dec 2026 14:31:03 +0100
-Subject: [PATCH 21/29] feat: show output speed per provider in thread details
+Subject: [PATCH 21/30] feat: show output speed per provider in thread details
 
 ---
  .../Adapters/ClaudeAdapter.test.ts            |  54 +++++++
  .../Adapters/ClaudeAdapter.ts                 |  23 +++
  .../Adapters/CodexAdapter.test.ts             |  99 ++++++++++++
- .../orchestration-v2/Adapters/CodexAdapter.ts |  54 +++++++
+ .../orchestration-v2/Adapters/CodexAdapter.ts |  57 ++++++-
  .../Adapters/OpenCode2Adapter.test.ts         |  99 +++++++++++-
  .../Adapters/providerOutputSpeed.ts           |  89 +++++++++++
  .../ProjectionStore.outputSpeed.test.ts       |  91 +++++++++++
@@ -33,7 +33,7 @@ Subject: [PATCH 21/29] feat: show output speed per provider in thread details
  packages/provider-pi/src/server/adapter.ts    |  39 +++++
  .../src/server/outputSpeed.test.ts            |  70 +++++++++
  .../provider-pi/src/server/outputSpeed.ts     |  65 ++++++++
- 29 files changed, 1434 insertions(+), 21 deletions(-)
+ 29 files changed, 1436 insertions(+), 22 deletions(-)
  create mode 100644 apps/server/src/orchestration-v2/Adapters/providerOutputSpeed.ts
  create mode 100644 apps/server/src/orchestration-v2/ProjectionStore.outputSpeed.test.ts
  create mode 100644 apps/server/src/orchestration-v2/providerTurnOutputSpeed.ts
@@ -112,7 +112,7 @@ index 659126cbb0..c64ba8c2ab 100644
    it.effect(
      "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
-index 2d4bce539e..8c877002e3 100644
+index 8450ec977b..85d8dd9f7d 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
 @@ -6,6 +6,11 @@ import {
@@ -167,7 +167,7 @@ index 2d4bce539e..8c877002e3 100644
                compaction: null,
                ignoredTaskIds: new Set(),
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
-index a72ecc7555..b4d7865a1c 100644
+index 1acdcac69d..85b746dfa9 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
 @@ -2151,6 +2151,105 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
@@ -277,7 +277,7 @@ index a72ecc7555..b4d7865a1c 100644
      "keeps an asynchronous Codex question actionable after completion and reports billed usage",
      () =>
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
-index 186289a8a2..aa287bff8c 100644
+index e1e942cf92..96c7811fba 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
 @@ -1,4 +1,9 @@
@@ -290,7 +290,7 @@ index 186289a8a2..aa287bff8c 100644
  import {
    recordCodexSteers,
    type CodexSteerState,
-@@ -4886,6 +4891,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+@@ -4895,6 +4900,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
            const context = yield* awaitActiveTurn(payload.turnId);
            if (context === undefined || payload.delta.length === 0) return;
            yield* completeProviderRetry(context, yield* DateTime.now);
@@ -298,7 +298,7 @@ index 186289a8a2..aa287bff8c 100644
            const itemId = reasoningPartKey(payload.turnId, payload.itemId, stream, index);
            // Reserve positions before delayed flushes so later tools stay after them.
            yield* resolveItemOrdinal(context, itemId);
-@@ -5885,12 +5891,47 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+@@ -5894,12 +5900,47 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
            return { node, request, turnItem, nativeQuestionIds };
          });
  
@@ -346,7 +346,7 @@ index 186289a8a2..aa287bff8c 100644
              }
              yield* agentMessageDeltas.append({
                turnId: payload.turnId,
-@@ -5935,6 +5976,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+@@ -5944,6 +5985,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                return;
              }
              yield* completeProviderRetry(context, yield* DateTime.now);
@@ -354,10 +354,17 @@ index 186289a8a2..aa287bff8c 100644
              yield* planDeltas.append({
                turnId: payload.turnId,
                itemId: payload.itemId,
-@@ -6049,6 +6091,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+@@ -6057,11 +6099,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+             if (context === undefined) {
                return;
              }
-             const now = yield* DateTime.now;
++            const now = yield* DateTime.now;
+             const tokenUsage = codexProviderTurnTokenUsage(
+               payload.tokenUsage,
+-              DateTime.formatIso(yield* DateTime.now),
++              DateTime.formatIso(now),
+             );
+             context.latestContextUsage = tokenUsage;
 +            const outputSpeed = codexOutputSpeedMeter(context).complete(
 +              DateTime.toEpochMillis(now),
 +              payload.tokenUsage.last.outputTokens,
@@ -365,17 +372,17 @@ index 186289a8a2..aa287bff8c 100644
              yield* emitProviderEvent({
                type: "provider_turn.updated",
                driver: CODEX_PROVIDER,
-@@ -6071,6 +6117,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
-                   payload.tokenUsage,
-                   DateTime.formatIso(now),
-                 ),
+@@ -6081,6 +6128,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+                 startedAt: context.startedAt,
+                 completedAt: null,
+                 tokenUsage,
 +                ...(outputSpeed === null
 +                  ? {}
 +                  : { outputSpeed: { ...outputSpeed, updatedAt: DateTime.formatIso(now) } }),
                },
              });
            }).pipe(Effect.orDie),
-@@ -6497,6 +6546,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+@@ -6519,6 +6569,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
              if (context === undefined) {
                return;
              }
@@ -697,10 +704,10 @@ index 0000000000..4d771895e1
 +  }).pipe(Effect.provide(layerTest)),
 +);
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index c9b1049210..80961b1547 100644
+index 57a6943e24..8397262a8a 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -102,10 +102,7 @@ import {
+@@ -103,10 +103,7 @@ import {
    ProjectId,
    ProviderInstanceId,
  } from "@t3tools/contracts";
@@ -712,7 +719,7 @@ index c9b1049210..80961b1547 100644
  import {
    deriveBlockedOnThreadWait,
    derivePendingBackgroundWork,
-@@ -130,6 +127,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+@@ -131,6 +128,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
  import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
  import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
  import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
@@ -720,7 +727,7 @@ index c9b1049210..80961b1547 100644
  import {
    DEFERRED_COMMAND_MESSAGE_CONDITION,
    JAVASCRIPT_TRIM_WHITESPACE,
-@@ -1567,7 +1565,7 @@ export function applyToProjection(
+@@ -1576,7 +1574,7 @@ export function applyToProjection(
          ...base,
          providerTurns: upsertById(
            base.providerTurns,
@@ -729,7 +736,7 @@ index c9b1049210..80961b1547 100644
          ),
        };
      case "runtime-request.updated":
-@@ -3621,7 +3619,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -3637,7 +3635,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
              }
              case "provider-turn.updated": {
                const existingRows =
@@ -738,7 +745,7 @@ index c9b1049210..80961b1547 100644
                    ? yield* readProjectionRow(
                        writes,
                        sql<PayloadRow>`
-@@ -3636,7 +3634,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+@@ -3652,7 +3650,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                const providerTurn =
                  existing === undefined
                    ? event.payload
@@ -766,10 +773,10 @@ index 0000000000..e0c1ffaeb6
 +  return outputSpeed === undefined ? withUsage : { ...withUsage, outputSpeed };
 +}
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index e6f8b728a6..d1f71b361f 100644
+index 319ff53cd6..cc00fc3bee 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -432,6 +432,7 @@ import {
+@@ -434,6 +434,7 @@ import {
    latestProviderTurnTokenUsage,
    resumeCompactionAvailableAtMs,
  } from "@t3tools/client-runtime/state/context-window";
@@ -777,7 +784,7 @@ index e6f8b728a6..d1f71b361f 100644
  import {
    MOBILE_COMPOSER_VIEW_TRANSITION_NAME,
    MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME,
-@@ -743,6 +744,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -745,6 +746,9 @@ export default function ChatView(props: ChatViewProps) {
      serverProjection,
      activeProviderThread,
    );
@@ -787,7 +794,7 @@ index e6f8b728a6..d1f71b361f 100644
    const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
    const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
    const loadOldestTimelineHistory = (signal: AbortSignal) => {
-@@ -4840,6 +4844,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4856,6 +4860,7 @@ export default function ChatView(props: ChatViewProps) {
                      sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                      contextWindow: activeContextWindow,
                    }}
@@ -1122,10 +1129,10 @@ index 89aab9d5ce..870e719df8 100644
  
  export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 8daa7b7f6c..6e8d291337 100644
+index 589df1361d..c8236f0702 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -23554,5 +23554,30 @@
+@@ -23536,5 +23536,30 @@
      " on ",
      ["date"]
    ],
@@ -1437,10 +1444,10 @@ index 0000000000..4053b601d1
 +  return sampled;
 +}
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 3eff815d4c..780ffd6bfc 100644
+index a165a0f172..43c68cf031 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
-@@ -333,6 +333,15 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
+@@ -338,6 +338,15 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
  export type OrchestrationV2ProviderTurnTokenUsage =
    typeof OrchestrationV2ProviderTurnTokenUsage.Type;
  
@@ -1456,7 +1463,7 @@ index 3eff815d4c..780ffd6bfc 100644
  export const OrchestrationV2ContextTransfer = Schema.Struct({
    id: ContextTransferId,
    type: OrchestrationV2ContextTransferType,
-@@ -1541,6 +1550,7 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
+@@ -1546,6 +1555,7 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
    completedAt: Schema.NullOr(Schema.DateTimeUtc),
    tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
    turnTokenUsage: Schema.optional(TurnTokenUsage),
