@@ -9,7 +9,7 @@ Subject: [PATCH 06/30] feat(web): label child agents as agent or subagent
  .../src/components/chat/MessagesTimeline.tsx  |   6 +-
  .../chat/SubagentTooltipContent.tsx           |  29 ++-
  .../components/chat/ThreadActivityBanners.tsx |   8 +-
- ...RelationshipsControl.kind.browser.test.tsx | 240 ++++++++++++++++++
+ ...RelationshipsControl.kind.browser.test.tsx | 241 ++++++++++++++++++
  .../chat/ThreadRelationshipsControl.logic.ts  |  48 ++++
  .../chat/ThreadRelationshipsControl.tsx       |  53 ++--
  .../chat/V2LifecycleRow.kind.test.tsx         | 111 ++++++++
@@ -27,7 +27,7 @@ Subject: [PATCH 06/30] feat(web): label child agents as agent or subagent
  packages/contracts/src/orchestrationV2.ts     |   1 +
  ...chestrationV2PendingBackgroundWork.test.ts |   2 +-
  .../orchestrationV2PendingBackgroundWork.ts   |   3 +-
- 23 files changed, 945 insertions(+), 136 deletions(-)
+ 23 files changed, 946 insertions(+), 136 deletions(-)
  create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.logic.ts
  create mode 100644 apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx
@@ -37,7 +37,7 @@ Subject: [PATCH 06/30] feat(web): label child agents as agent or subagent
  create mode 100644 packages/client-runtime/src/state/threadShell.kind.test.ts
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 07fdf0d4be65..46ae49b9052a 100644
+index 4b7a42a7345c..f0a05511dacd 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -1247,6 +1247,14 @@ export default function ChatView(props: ChatViewProps) {
@@ -56,10 +56,10 @@ index 07fdf0d4be65..46ae49b9052a 100644
    const { threadError, sessionDismissal: threadErrorSessionDismissal } = resolveThreadErrorBanner({
      isServerThread,
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index 770511ed284b..74565fe16357 100644
+index 1be71bf8ac57..30007ac865dd 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-@@ -737,16 +737,16 @@ describe("MessagesTimeline work rows", () => {
+@@ -740,16 +740,16 @@ describe("MessagesTimeline work rows", () => {
      );
      await using screen = await renderElement(timeline(parent));
      const work = screen.getByRole("button", { name: /Working/ });
@@ -80,7 +80,7 @@ index 770511ed284b..74565fe16357 100644
      });
  
      await screen.rerender(timeline(fork));
-@@ -1108,7 +1108,7 @@ describe("MessagesTimeline messages", () => {
+@@ -1111,7 +1111,7 @@ describe("MessagesTimeline messages", () => {
          timelineEntries={[message("Short child reply.", { role: "assistant" }, "child-0")]}
        />,
      );
@@ -89,9 +89,9 @@ index 770511ed284b..74565fe16357 100644
      const viewport = props.listRef.current!.getScrollableNode()!;
      const end = () => viewport.scrollHeight - viewport.clientHeight;
      // Distance from the end as each scroll lands, against the content height at that moment.
-@@ -2951,3 +2951,25 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
-     expect(rail.className).toContain("pointer-events-auto");
-   });
+@@ -3098,3 +3098,25 @@ it("focuses the secret input and respects owning-window text selection in a thre
+   expect(popoutWindow.document.activeElement).not.toBe(input);
+   expect(popoutWindow.getSelection()?.isCollapsed).toBe(false);
  });
 +
 +describe("MessagesTimeline thread links", () => {
@@ -225,10 +225,10 @@ index ff2c29ec7c05..35c99904bc7c 100644
            </T>
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx
 new file mode 100644
-index 000000000000..bae3977c94fb
+index 000000000000..5d2c35c18ff7
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,241 @@
 +import { cloneElement, type ReactElement, type ReactNode } from "react";
 +import {
 +  EnvironmentId,
@@ -260,6 +260,7 @@ index 000000000000..bae3977c94fb
 +vi.mock(import("../../state/environments"), async (original) => ({
 +  ...(await original()),
 +  useEnvironmentProviders: (() => new Map()) as never,
++  useEnvironmentProvidersIgnoringCheckedAt: (() => new Map()) as never,
 +}));
 +vi.mock(import("../../lib/archivedThreadsState"), async (original) => ({
 +  ...(await original()),
@@ -359,9 +360,9 @@ index 000000000000..bae3977c94fb
 +  expect(text(container)).toContain("Port the patches agent");
 +  expect(text(container)).toContain("Explore the sidebar subagent");
 +  state.showTooltips = true;
-+  await screen.rerender(cloneElement(panel));
-+  expect(text(container)).toMatch(/running · agent/);
-+  expect(text(container)).toMatch(/running · subagent/);
++  await using withTooltips = await render(cloneElement(panel));
++  expect(text(withTooltips.container)).toMatch(/running · agent/);
++  expect(text(withTooltips.container)).toMatch(/running · subagent/);
 +});
 +it("labels the relationship by the child's kind, lowercase", () => {
 +  const current = ThreadId.make("parent");
@@ -524,7 +525,7 @@ index 000000000000..f022bcd87494
 +    : resolve(msg("Parent thread"));
 +}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index ff1542d5ce2f..b578476a823d 100644
+index fe639d772d21..049a029e81bd 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -1,6 +1,7 @@
@@ -548,7 +549,7 @@ index ff1542d5ce2f..b578476a823d 100644
  import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
  import {
    deriveThreadRelationshipGraph,
-@@ -255,14 +260,16 @@ function relationshipHint(
+@@ -259,14 +264,16 @@ function relationshipHint(
    edge: ThreadRelationshipEdge,
    currentThreadId: ThreadId,
    sideChat: boolean,
@@ -568,7 +569,7 @@ index ff1542d5ce2f..b578476a823d 100644
    }
    return edge.sourceThreadId === currentThreadId
      ? resolve(msg("Open fork in this chat"))
-@@ -894,7 +901,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -899,7 +906,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
  
    const stopSubagent = async (
      childThreadId: ThreadId,
@@ -577,7 +578,7 @@ index ff1542d5ce2f..b578476a823d 100644
    ) => {
      if (stoppingId !== null) return;
      setStoppingId(childThreadId);
-@@ -904,7 +911,11 @@ export function ThreadRelationshipsPanel(props: {
+@@ -909,7 +916,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      });
      setStoppingId(null);
      if (result._tag === "Failure") {
@@ -590,7 +591,7 @@ index ff1542d5ce2f..b578476a823d 100644
      }
    };
  
-@@ -956,6 +967,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -961,6 +972,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      const agent = workflowGroup
        ? projectedAgent
        : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
@@ -598,7 +599,7 @@ index ff1542d5ce2f..b578476a823d 100644
      const failed = rowStatus === "failed" || rowStatus === "error";
      // A parked agent is idle but alive; it reads as waiting instead of its finished time.
      const parked = projectedAgent?.parked === true;
-@@ -997,7 +1009,13 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1002,7 +1014,13 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
        : "";
      const project = projects.find((project) => project.id === childThread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
@@ -613,7 +614,7 @@ index ff1542d5ce2f..b578476a823d 100644
      const openProps =
        isSideChat || (isSubagent && !isParent)
          ? trigger((intent) => openSideThreadRow(threadId, intent))
-@@ -1034,13 +1052,18 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1039,13 +1057,18 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
            fallbackIcon={RelationshipIcon}
            status={rowStatus}
          />
@@ -634,7 +635,7 @@ index ff1542d5ce2f..b578476a823d 100644
          </span>
          {agent ? null : (
            <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-@@ -1173,16 +1196,16 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1178,16 +1201,16 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                    variant="ghost"
                    part="icon"
                    tone="destructive"
@@ -1201,10 +1202,10 @@ index 000000000000..73698e6885f6
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadExecution.ts b/packages/client-runtime/src/state/threadExecution.ts
-index 336fbbb69834..b61932480c46 100644
+index 91c322e5975d..7b448fb0d476 100644
 --- a/packages/client-runtime/src/state/threadExecution.ts
 +++ b/packages/client-runtime/src/state/threadExecution.ts
-@@ -738,16 +738,31 @@ export function threadRuntimeHasInterruptibleRun(
+@@ -741,16 +741,31 @@ export function threadRuntimeHasInterruptibleRun(
  
  type BackgroundWorkKind = OrchestrationV2PendingBackgroundTask["kind"];
  
@@ -1245,7 +1246,7 @@ index 336fbbb69834..b61932480c46 100644
      singular: msg("subagent"),
      count: ({ count }: { count: number }) =>
        msg`${plural(
-@@ -757,9 +772,11 @@ const BACKGROUND_WORK_KINDS: Record<
+@@ -760,9 +775,11 @@ const BACKGROUND_WORK_KINDS: Record<
            other: part`${{ count }} subagents`,
          },
        )}`,
@@ -1258,7 +1259,7 @@ index 336fbbb69834..b61932480c46 100644
      singular: msg("command"),
      count: ({ count }: { count: number }) =>
        msg`${plural(
-@@ -769,9 +786,11 @@ const BACKGROUND_WORK_KINDS: Record<
+@@ -772,9 +789,11 @@ const BACKGROUND_WORK_KINDS: Record<
            other: part`${{ count }} commands`,
          },
        )}`,
@@ -1271,7 +1272,7 @@ index 336fbbb69834..b61932480c46 100644
      singular: msg("monitor"),
      count: ({ count }: { count: number }) =>
        msg`${plural(
-@@ -781,9 +800,11 @@ const BACKGROUND_WORK_KINDS: Record<
+@@ -784,9 +803,11 @@ const BACKGROUND_WORK_KINDS: Record<
            other: part`${{ count }} monitors`,
          },
        )}`,
@@ -1284,7 +1285,7 @@ index 336fbbb69834..b61932480c46 100644
      singular: msg("background task"),
      count: ({ count }: { count: number }) =>
        msg`${plural(
-@@ -793,6 +814,8 @@ const BACKGROUND_WORK_KINDS: Record<
+@@ -796,6 +817,8 @@ const BACKGROUND_WORK_KINDS: Record<
            other: part`${{ count }} background tasks`,
          },
        )}`,
@@ -1293,7 +1294,7 @@ index 336fbbb69834..b61932480c46 100644
    },
  };
  
-@@ -845,10 +868,17 @@ export function presentRunStop(
+@@ -848,10 +871,17 @@ export function presentRunStop(
    };
  }
  
@@ -1311,7 +1312,7 @@ index 336fbbb69834..b61932480c46 100644
    readonly childThreadId: ThreadId | undefined;
    /** Only the user can finish it, such as unlocking a phone; listed first. */
    readonly needsUserAction: boolean;
-@@ -974,8 +1004,9 @@ export function presentPendingBackgroundWork(
+@@ -977,8 +1007,9 @@ export function presentPendingBackgroundWork(
  ): PendingBackgroundWorkPresentation | null {
    if (tasks.length === 0) return null;
    const waiting = backgroundWorkHoldsCompletion(tasks);
@@ -1323,7 +1324,7 @@ index 336fbbb69834..b61932480c46 100644
        const description = task.description?.trim();
        const label =
          description === undefined
-@@ -985,38 +1016,40 @@ export function presentPendingBackgroundWork(
+@@ -988,38 +1019,40 @@ export function presentPendingBackgroundWork(
              : task.kind === "command" || task.kind === "monitor"
                ? commandDisplayText(description)
                : description;
@@ -1382,7 +1383,7 @@ index 336fbbb69834..b61932480c46 100644
      resolve,
    );
    return {
-@@ -1060,21 +1093,6 @@ export function splitPendingBackgroundWork(
+@@ -1063,21 +1096,6 @@ export function splitPendingBackgroundWork(
    };
  }
  
@@ -1640,7 +1641,7 @@ index 5a7676d43714..600e5f030126 100644
        childThreadId: null,
        remoteChild,
 diff --git a/packages/shared/src/orchestrationV2PendingBackgroundWork.ts b/packages/shared/src/orchestrationV2PendingBackgroundWork.ts
-index cb6069efded4..85b2459b91b1 100644
+index 56768ba4b9a4..d7ca93528e59 100644
 --- a/packages/shared/src/orchestrationV2PendingBackgroundWork.ts
 +++ b/packages/shared/src/orchestrationV2PendingBackgroundWork.ts
 @@ -177,7 +177,7 @@ type PendingBackgroundWorkTurnItem = {

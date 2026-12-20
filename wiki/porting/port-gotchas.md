@@ -1,10 +1,14 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-19
+> Updated: 2026-12-20
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6517: `Orchestrator.settleThreadIfUnchanged` takes optional `settledBy`; `0002` passes `"agent"` through it.
+- 6517: `ServerSettingsService` gains `updateProjectSettingsOverrides` (own mocks add it); `useEnvironment` split into `useEnvironmentConnected`/`useEnvironmentLabel`.
+- 6517: #60777 formats every context token count with the locale; ios `0003` carries it into client-runtime `formatNumber`.
+- 6517: `ThreadRelationshipsPanel` skips rerenders with equal props: `kind.browser.test` renders a second screen for tooltips.
 - 6478: Codex `tokenUsage/updated` keeps `tokenUsage` as `latestContextUsage`; tt `0022` computes `now` first and adds `outputSpeed`.
 - 6465: `claudeContextWindow` takes the model catalog; `0001` wraps it in `claudeEffectiveContextWindow`.
 - 6465: `PullRequestService.pollsChecks`; the `0002` test mock sets it.
@@ -80,7 +84,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
 - 5766: upstream deleted about 21k tests (#49319), whole files and single tests; a patch's edit to a deleted upstream test goes with it, a patch's own test stays.
 - 5766: an own test from a deleted file or test moves to a patch-owned file: `ProviderModelPicker.singleColumn.browser.test.tsx` (`patches-tt/0016`).
-- 5766: `formatContextWindowTokens` rounds with `Math.round` (#49207); `patches-ios/0003` moved it to `packages/client-runtime/src/state/contextWindow.ts` and carries that change there.
 - 5766: `PendingBackgroundWorkTurnItem` gained `origin?: string` and `subagentId` (f9785f114f); `patches-tt/0006` narrows `origin` to the subagent union.
 - 5766: iOS thread search is `useThreadListSearchMatches({ threads, projects, ... })` (#47191); `ThreadNavigationSidebar` no longer imports `useThreadSearch`.
 - 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
@@ -97,7 +100,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
 - 5597: `managedProvider` gained a `published` gate and the Claude and Codex drivers `awaitEnrichmentOnRefresh`; the usage-limits patch keeps both beside `pollUsageLimits`.
 - 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
-- 5332: tests that mock `ui/tooltip` also need a `ui/shared-tooltip` mock (`ThreadRelationshipsControl.kind.browser.test.tsx`).
 - 5332: upstream made mobile fonts configurable (#43840); `patches-ios/0002` adds `jetbrains-sans`/`jetbrains-mono` as the iOS defaults.
 - 5332: mobile theme tests mock `react-native`, since `mobileThemeRuntime` imports `fontFamilies`.
 - `git-guard` blocks `git add -A`/`git add .`, also in a port worktree; stage resolved files by name.
@@ -106,13 +108,10 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - `checks` runs the desktop/server stack (`HEAD~<ios count>`) first; a failure there is fixed in the shared or `patches-tt/` commit, never in `patches-ios/`.
 - `port --resume --dry-run` saying the patches do not keep the same code lines means the PR waits for review; expected whenever conflicts changed code.
 - `port --resume` writes the patch folders and `covered-nightly.txt` but opens no PR (see `.agents/playbooks/update.md`).
-- 5009: upstream translated the app with gt-react (#37893); the `no-untranslated-copy` lint in `checks` fails on bare copy.
 - Patch copy goes through `msg()` (resolved with `m`/a `MessageResolver`), `useGT()` (`gt("…")`) or `<T>`/`<Var>`. Call `useGT()` before an early return.
 - A web unit test rendering a `useGT` component needs `initializeGT` from `gt-react` plus `<GTProvider locale="en">`.
 - `initializeGTSPA` throws under Node; see `V2LifecycleRow.kind.test.tsx`.
-- 5009: patch strings are not in the GT catalogs (other locales show English); `i18n:check` is not in our checks.
 - 5258: `GhosttyTerminalSurface.create` subscribes to i18n and wraps the rest in `try` (#42872); `patches-tt/0007` keeps its `transparentBackground` guard around the canvas fill above `subscribeI18n`.
-- 5204: upstream's new parent-divider test expects "Subagent of"; `patches-tt/0006` lowercases it to "subagent of" and its test.
 - Browser tests on a fake clock: vitest-browser advances it 50 ms per 50 ms of real time a command (`userEvent.hover`, `click`) is pending.
 - So a check that something has not happened yet after such a command holds the clock during it (`hoverWithClockHeld` in `SidebarThreadRow.workers.browser.test.tsx`); the Macs' hovers take 50 to 160 ms, devbox1's less.
 - 6373: export renumbers gaps: restore old names by subject.
