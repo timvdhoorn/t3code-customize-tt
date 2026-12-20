@@ -20,4 +20,5 @@ as an own signed app, before that through a launcher overlay. Route details: "Ow
 ## Update route
 - The customized build downloads a new nightly that `covered-nightly.txt` on `main` covers and installs it on quit (`patches-tt/0005`).
 - The LaunchAgent sees the new `Info.plist` and rebuilds the overlay for that version (about 3 minutes). A launch before the rebuild finishes opens stock; `status` then says `Next launch opens: stock T3 Code`.
+- A run whose build stops (say, no stock copy of the installed nightly to rebuild from) still builds the nightly T3 downloaded (`prebuild_quietly` in `cmd_update`), so it does not stay behind on the old patch set.
 - `status` on the Mac shows the installed version, the customized build's version and what the next launch opens.

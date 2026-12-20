@@ -3,6 +3,7 @@
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
 - 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261220.6533 (PR open); 3 conflicts (timeline test, `en.json`, mobile `app.config.ts`) | porting/current-port.md | covered-nightly.txt
+- 2026-12-20 fix | cmd_update prebuilds the downloaded nightly also when cmd_build stops (MacBook Pro stuck on 6465 with 6533 downloaded) (PR open) | machines/macs.md | t3code-customize, docs/fork-changes.md
 - 2026-12-20 fix | iOS: thread feed uses keyboardDismissMode none, a drag never closes the keyboard (PR open) | status.md | patches-ios/0021, docs/fork-changes.md
 - 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261220.6517 (PR open); 4 conflicts (settle, timeline test, adapters, context format) | porting/current-port.md | covered-nightly.txt
 - 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261219.6491 (PR open); only `en.json` conflicted | porting/current-port.md | covered-nightly.txt
