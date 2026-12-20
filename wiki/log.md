@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-20 fix | iOS: thread feed uses keyboardDismissMode none, a drag never closes the keyboard (PR open) | status.md | patches-ios/0021, docs/fork-changes.md
 - 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261220.6517 (PR open); 4 conflicts (settle, timeline test, adapters, context format) | porting/current-port.md | covered-nightly.txt
 - 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261219.6491 (PR open); only `en.json` conflicted | porting/current-port.md | covered-nightly.txt
 - 2026-12-19 change | Patches ported to nightly 0.1.18-nightly.20261219.6478 (PR open) | porting/current-port.md | covered-nightly.txt
