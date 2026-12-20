@@ -5,6 +5,7 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6533: #58684 uses `iosBundleIdentifier` for the keychain group in `app.config.ts`; ios `0001` keeps it.
 - 6517: `Orchestrator.settleThreadIfUnchanged` takes optional `settledBy`; `0002` passes `"agent"` through it.
 - 6517: `ServerSettingsService` gains `updateProjectSettingsOverrides` (own mocks add it); `useEnvironment` split into `useEnvironmentConnected`/`useEnvironmentLabel`.
 - 6517: #60777 formats every context token count with the locale; ios `0003` carries it into client-runtime `formatNumber`.

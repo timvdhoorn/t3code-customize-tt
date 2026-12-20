@@ -6,7 +6,7 @@
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
 ## Live
-- Patches on `main` cover nightly 0.1.18-nightly.20261220.6517 (`covered-nightly.txt`).
+- Patches on `main` cover nightly 0.1.18-nightly.20261220.6533 (`covered-nightly.txt`).
   See [Current port](porting/current-port.md).
 
 ## In progress

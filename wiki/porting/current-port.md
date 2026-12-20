@@ -6,7 +6,7 @@
 Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.18-nightly.20261220.6517 (`3f4e5a2182`).
+- Shared patches: `patches-port/` targets nightly 0.1.18-nightly.20261220.6533 (`5ee2fad260`).
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (29, gap at `0013`) and `patches-ios/` (17, gap at `0004`); a port applies 2 shared + 29 + 17 = 48 commits.
 - `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on a small line under every model picker row's name; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
@@ -19,7 +19,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - `patches-tt/0002`'s three `*.childThreads` server tests stay on the mock-soup allowlist upstream emptied for `apps/server`.
 - `patches-tt/0002` is server only (delivered workers settle, `settledBy`, `openedByThreadId`); the sidebar uses upstream's `subagents` item.
 - Branch `shrink-child-threads`: iOS child nesting (`patches-ios/0004`) dropped with it; iOS rows use upstream's `subagents` item.
-- `covered-nightly.txt`: 0.1.18-nightly.20261220.6517.
+- `covered-nightly.txt`: 0.1.18-nightly.20261220.6533.
 - Left out (`skip-shared.json`): desktop stats line, throughput, compaction settings, subscription switch.
 - Their bundle markers are replaced by `markers` in the same file.
 - `skip-own.json` leaves out `patches-tt/0016` (single-column picker) since 2026-12-18, with its browser test; the limits (0030) sit on upstream's picker.
