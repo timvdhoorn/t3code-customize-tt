@@ -5,6 +5,9 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6587: #62151 moved the host storage helpers to `@t3tools/client-runtime/host-storage`; `0011` keeps only its `ThreadDetailsCoreLoad` import.
+- 6587: upstream rewrote `apps/mobile/src/lib/storage.test.ts` to `it.effect` with a store per test; ios `0003`/`0008` preference tests follow, save-then-load and drop-invalid as two tests.
+- 6587: `format-patch` in the export numbers patches without gaps; rename them back to their old names (match on the subject) before committing.
 - 6559: #56959's head sits on #61365 (virtualised Agents lists); `0025` takes the PR head's `ThreadSubagentsPanel`/`ThreadAgentsScreen`.
 - 6559: #61424 moved `SCRATCH_PROJECT_TITLE` to `scratchProjectTitle.ts`; #61472 adds `threadGroupPinnable` and pin targets.
 - 6559: #61292 reactors use `streamReactorEvents` (`0002` harness mocks it).
@@ -100,9 +103,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
 - 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
 - 5597: `managedProvider` gained a `published` gate and the Claude and Codex drivers `awaitEnrichmentOnRefresh`; the usage-limits patch keeps both beside `pollUsageLimits`.
-- 5479: iOS swipe actions render in upstream's `SwipeActionSlot` (no element cache); `iconOnly` rides on it. `ThreadNavigationSidebar` keeps the patch's `resolveThreadListV2RowKey`, not `useSidebarRowThreadKey`.
-- 5332: upstream made mobile fonts configurable (#43840); `patches-ios/0002` adds `jetbrains-sans`/`jetbrains-mono` as the iOS defaults.
-- 5332: mobile theme tests mock `react-native`, since `mobileThemeRuntime` imports `fontFamilies`.
 - `git-guard` blocks `git add -A`/`git add .`, also in a port worktree; stage resolved files by name.
 - A blocked command runs nothing at all: check for conflict markers (`rg -n '^(<<<<<<<|>>>>>>>) '`) before `continue`.
 - `git checkout --merge <file>` re-creates a conflict; a misaligned conflict in a test file is easiest to resolve from the nightly's file plus the patch's added hunks, then compare the `+`/`-` lines with the patch.
@@ -112,7 +112,5 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - Patch copy goes through `msg()` (resolved with `m`/a `MessageResolver`), `useGT()` (`gt("…")`) or `<T>`/`<Var>`. Call `useGT()` before an early return.
 - A web unit test rendering a `useGT` component needs `initializeGT` from `gt-react` plus `<GTProvider locale="en">`.
 - `initializeGTSPA` throws under Node; see `V2LifecycleRow.kind.test.tsx`.
-- 5258: `GhosttyTerminalSurface.create` subscribes to i18n and wraps the rest in `try` (#42872); `patches-tt/0007` keeps its `transparentBackground` guard around the canvas fill above `subscribeI18n`.
 - Browser tests on a fake clock: vitest-browser advances it 50 ms per 50 ms of real time a command (`userEvent.hover`, `click`) is pending.
 - So a check that something has not happened yet after such a command holds the clock during it (`hoverWithClockHeld` in `SidebarThreadRow.workers.browser.test.tsx`); the Macs' hovers take 50 to 160 ms, devbox1's less.
-- 6373: export renumbers gaps: restore old names by subject.
