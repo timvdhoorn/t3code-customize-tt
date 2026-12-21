@@ -2,18 +2,19 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-21 dream | Merged items left status; Mac signed route and LaunchAgent corrected; server .path unit, unittest baseline; MBA unverified | index.md | lint
 - 2026-12-21 add | Preview Canvas from zqkra/preview-canvas as `patches-tt/0032` plus keyboard, touch and pinch; update reports its new commits (#249) | porting/current-port.md | docs/fork-changes.md, ported-prs.json
-- 2026-12-21 change | Patches ported to nightly 0.1.18-nightly.20261221.6587 (PR open); 5 conflicts (host storage move, en.json, pi adapter, iOS storage tests) | porting/current-port.md | covered-nightly.txt
-- 2026-12-21 change | Patches ported to nightly 0.1.18-nightly.20261221.6559 (PR open); 8 conflicts (Agents view on #61365, scratch title, group header, iOS lists) | porting/current-port.md | covered-nightly.txt
-- 2026-12-21 fix | iOS: thread feed could not scroll (build 202612202205): the wrapper claimed the touch responder; taps now detected with onTouch* events (PR open) | status.md | patches-ios/0020, docs/fork-changes.md
-- 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261220.6533 (PR open); 3 conflicts (timeline test, `en.json`, mobile `app.config.ts`) | porting/current-port.md | covered-nightly.txt
-- 2026-12-20 fix | cmd_update prebuilds the downloaded nightly also when cmd_build stops (MacBook Pro stuck on 6465 with 6533 downloaded) (PR open) | machines/macs.md | t3code-customize, docs/fork-changes.md
-- 2026-12-20 fix | iOS: thread feed uses keyboardDismissMode none, a drag never closes the keyboard (PR open) | status.md | patches-ios/0021, docs/fork-changes.md
-- 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261220.6517 (PR open); 4 conflicts (settle, timeline test, adapters, context format) | porting/current-port.md | covered-nightly.txt
-- 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261219.6491 (PR open); only `en.json` conflicted | porting/current-port.md | covered-nightly.txt
-- 2026-12-19 change | Patches ported to nightly 0.1.18-nightly.20261219.6478 (PR open) | porting/current-port.md | covered-nightly.txt
-- 2026-12-19 fix | iOS: scrolling the thread feed keeps the keyboard open; a tap on the feed closes it (PR open) | status.md | patches-ios/0020, docs/fork-changes.md
-- 2026-12-19 fix | iOS: thread cards dim only while preparing/working; waiting rows keep full opacity (PR open) | status.md | patches-ios/0019, docs/fork-changes.md
+- 2026-12-21 change | Patches ported to nightly 0.1.18-nightly.20261221.6587 (#248); 5 conflicts (host storage move, en.json, pi adapter, iOS storage tests) | porting/current-port.md | covered-nightly.txt
+- 2026-12-21 change | Patches ported to nightly 0.1.18-nightly.20261221.6559 (#247); 8 conflicts (Agents view on #61365, scratch title, group header, iOS lists) | porting/current-port.md | covered-nightly.txt
+- 2026-12-21 fix | iOS: thread feed could not scroll (build 202612202205): the wrapper claimed the touch responder; taps now detected with onTouch* events (#246) | status.md | patches-ios/0020, docs/fork-changes.md
+- 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261220.6533 (#245); 3 conflicts (timeline test, `en.json`, mobile `app.config.ts`) | porting/current-port.md | covered-nightly.txt
+- 2026-12-20 fix | cmd_update prebuilds the downloaded nightly also when cmd_build stops (MacBook Pro stuck on 6465 with 6533 downloaded) (#244) | machines/macs.md | t3code-customize, docs/fork-changes.md
+- 2026-12-20 fix | iOS: thread feed uses keyboardDismissMode none, a drag never closes the keyboard (#243) | status.md | patches-ios/0021, docs/fork-changes.md
+- 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261220.6517 (#242); 4 conflicts (settle, timeline test, adapters, context format) | porting/current-port.md | covered-nightly.txt
+- 2026-12-20 change | Patches ported to nightly 0.1.18-nightly.20261219.6491 (#241); only `en.json` conflicted | porting/current-port.md | covered-nightly.txt
+- 2026-12-19 change | Patches ported to nightly 0.1.18-nightly.20261219.6478 (#239) | porting/current-port.md | covered-nightly.txt
+- 2026-12-19 fix | iOS: scrolling the thread feed keeps the keyboard open; a tap on the feed closes it (#240) | status.md | patches-ios/0020, docs/fork-changes.md
+- 2026-12-19 fix | iOS: thread cards dim only while preparing/working; waiting rows keep full opacity (#238) | status.md | patches-ios/0019, docs/fork-changes.md
 - 2026-12-19 fix | iOS: last message no longer hides behind the composer on reopen (inset race exposed by the ttmode pill) | status.md | patches-ios/0016, docs/fork-changes.md
 - 2026-12-19 change | Patches ported to nightly 0.1.18-nightly.20261219.6465 | porting/current-port.md | patches-tt/
 - 2026-12-18 change | Ported to nightly 6418 (5 tt, 1 ios conflict); quota limits on a small line under the model name | porting/port-gotchas.md | patches-tt/, patches-ios/, docs/fork-changes.md

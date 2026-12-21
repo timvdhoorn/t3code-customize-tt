@@ -4,7 +4,7 @@ Rules: [RULES.md](RULES.md). Status: [status.md](status.md). History: [log.md](l
 Answer from these pages; query the live system only when a page lacks the fact or marks it disputed, or you will change it.
 
 ## Quick facts
-- Connect: SSH aliases in `machines.json` (`macbook-pro`, `macbook-air`, `devbox1`, `devbox3`).
+- Connect: SSH aliases in `machines.json` (`macbook-pro`, `mba` or `macbook-air`, `devbox1`, `devbox3`).
 - Remote run: `ssh <alias> 'exec "$SHELL" -lc "cd <repo> && python3 ./t3code-customize status"'`; repo path below.
 - Tools: `./t3code-customize` (`status`, `build`, `port`, `continue`, `checks`, `server`, `ios`, `fleet`); private source checkout `~/.cache/t3code-customize/t3code`, logs `~/.cache/t3code-customize/logs/`.
 - Files in/out: git only; `fleet` syncs this repo to every machine.
