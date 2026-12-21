@@ -8,9 +8,9 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 ## Live
 - Patches on `main` cover nightly 0.1.18-nightly.20261221.6587 (`covered-nightly.txt`).
   See [Current port](porting/current-port.md).
+- Preview Canvas (`patches-tt/0032`, #249) is on `main`; not yet tried in a running app. `update` reports new zqkra/preview-canvas commits.
 
 ## In progress
-- Preview Canvas (`patches-tt/0032`, branch `feat/preview-canvas`): checks green, PR next; `update` reports new zqkra/preview-canvas commits.
 - `patches-tt/0002` shrunk to its server side (draft PR, branch `shrink-child-threads`); trial build on the MacBook Air for Tim's judgement; iOS child nesting (`patches-ios/0004`) dropped there, not on TestFlight yet.
 
 ## Open
