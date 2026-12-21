@@ -13,6 +13,7 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - `patches-tt/0002` shrunk to its server side (draft PR, branch `shrink-child-threads`); trial build on the MacBook Air for Tim's judgement; iOS child nesting (`patches-ios/0004`) dropped there, not on TestFlight yet.
 
 ## Open
+- iOS thread feed scroll fix (`patches-ios/0020`, PR open): TestFlight build 202612202205 cannot scroll the feed; ships with the next iOS build after merge.
 - Topic folders in the sidebar (Tim, 2026-12-04: wait for upstream's sidebar
   redesign, port nothing): watch pingdotgg/t3code#26714 (closed by maintainers, server tables and migrations),
   #15988 (related threads as a group, open) and #45791 (agents arrange rows, open).
