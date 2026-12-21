@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-21 remove | Topic folders in the sidebar no longer tracked (Tim): the watched upstream PRs are merged or closed | status.md | pingdotgg/t3code#45791, #26714, #15988
+- 2026-12-21 fix | PreviewView browser test finds canvas frames by CSS locator (#252) | - | patches-tt/0032
 - 2026-12-21 dream | Merged items left status; Mac signed route and LaunchAgent corrected; server .path unit, unittest baseline; MBA unverified | index.md | lint
 - 2026-12-21 add | Preview Canvas from zqkra/preview-canvas as `patches-tt/0032` plus keyboard, touch and pinch; update reports its new commits (#249) | porting/current-port.md | docs/fork-changes.md, ported-prs.json
 - 2026-12-21 change | Patches ported to nightly 0.1.18-nightly.20261221.6587 (#248); 5 conflicts (host storage move, en.json, pi adapter, iOS storage tests) | porting/current-port.md | covered-nightly.txt
