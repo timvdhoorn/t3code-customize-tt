@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-21 add | Preview Canvas from zqkra/preview-canvas as `patches-tt/0032` plus keyboard, touch and pinch; update reports its new commits (PR open) | porting/current-port.md | docs/fork-changes.md, ported-prs.json
 - 2026-12-21 change | Patches ported to nightly 0.1.18-nightly.20261221.6587 (PR open); 5 conflicts (host storage move, en.json, pi adapter, iOS storage tests) | porting/current-port.md | covered-nightly.txt
 - 2026-12-21 change | Patches ported to nightly 0.1.18-nightly.20261221.6559 (PR open); 8 conflicts (Agents view on #61365, scratch title, group header, iOS lists) | porting/current-port.md | covered-nightly.txt
 - 2026-12-21 fix | iOS: thread feed could not scroll (build 202612202205): the wrapper claimed the touch responder; taps now detected with onTouch* events (PR open) | status.md | patches-ios/0020, docs/fork-changes.md

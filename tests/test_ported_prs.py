@@ -45,5 +45,44 @@ class PortedPrsTest(unittest.TestCase):
         self.assertIn('#2 (0025): open, ported head is current: keep the patch', out)
 
 
+class PortedReposTest(unittest.TestCase):
+    ENTRY = {'patch': 'patches-tt/0031-feat-web-preview-canvas.patch', 'repo': 'zqkra/preview-canvas',
+             'branch': 'main', 'head': '39dac91161a5'}
+
+    def report(self, compare):
+        def gh(command, **_):
+            if command[:2] == ['gh', 'api'] and '/compare/' in command[2]:
+                if compare is None:
+                    return subprocess.CompletedProcess(command, 1, '', 'Not Found')
+                return subprocess.CompletedProcess(command, 0, json.dumps(compare), '')
+            return subprocess.CompletedProcess(command, 0, json.dumps({'name': 'preview-canvas'}), '')
+        with tempfile.TemporaryDirectory() as tmp:
+            listed = Path(tmp) / 'ported-prs.json'
+            listed.write_text(json.dumps({'repo': 'owner/repo', 'prs': [], 'repos': [self.ENTRY]}))
+            lines = []
+            with patch.object(customize, 'PORTED_PRS', listed), \
+                    patch.object(customize.shutil, 'which', lambda name: '/usr/bin/gh'), \
+                    patch.object(customize.subprocess, 'run', gh), \
+                    patch.object(customize, 'say', lambda text='': lines.append(text)):
+                customize._report_ported_prs()
+            return '\n'.join(lines)
+
+    def test_current_head_has_nothing_new(self):
+        out = self.report({'status': 'identical', 'ahead_by': 0, 'commits': []})
+        self.assertIn('zqkra/preview-canvas (0031): ported head is current: nothing new', out)
+
+    def test_new_commits_are_listed(self):
+        commits = [{'sha': 'aaaaaaaa1111', 'message': 'Add zoom presets\n\nbody'},
+                   {'sha': 'bbbbbbbb2222', 'message': 'Fix pins on scroll'}]
+        out = self.report({'status': 'ahead', 'ahead_by': 2, 'commits': commits})
+        self.assertIn('zqkra/preview-canvas (0031): 2 new commits on main since 39dac91161a5: port them', out)
+        self.assertIn('aaaaaaaa Add zoom presets', out)
+        self.assertIn('bbbbbbbb Fix pins on scroll', out)
+
+    def test_rewritten_history_asks_for_a_re_port(self):
+        out = self.report(None)
+        self.assertIn('ported head 39dac91161a5 is no longer on main (history rewritten): re-port the repo', out)
+
+
 if __name__ == '__main__':
     unittest.main()
