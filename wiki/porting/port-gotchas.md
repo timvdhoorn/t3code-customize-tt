@@ -1,10 +1,14 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-20
+> Updated: 2026-12-21
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6559: #56959's head sits on #61365 (virtualised Agents lists); `0025` takes the PR head's `ThreadSubagentsPanel`/`ThreadAgentsScreen`.
+- 6559: #61424 moved `SCRATCH_PROJECT_TITLE` to `scratchProjectTitle.ts`; #61472 adds `threadGroupPinnable` and pin targets.
+- 6559: #61292 reactors use `streamReactorEvents` (`0002` harness mocks it).
+- 6559: `useSideThreadTrigger` reads `useOwnerWindow`: SSR tests wrap in `OwnerWindowContext`.
 - 6533: #58684 uses `iosBundleIdentifier` for the keychain group in `app.config.ts`; ios `0001` keeps it.
 - 6517: `Orchestrator.settleThreadIfUnchanged` takes optional `settledBy`; `0002` passes `"agent"` through it.
 - 6517: `ServerSettingsService` gains `updateProjectSettingsOverrides` (own mocks add it); `useEnvironment` split into `useEnvironmentConnected`/`useEnvironmentLabel`.
@@ -69,7 +73,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test, not a later one.
 - 5927: settled group members stay adjacent (`adjacentGroupMembers` over `settledPage.visible`); Pinned takes `pinned` per head, since an unpinned group member sits there too.
 - 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
-- 5927: `AgentElapsed` formats with `useFormattingLocale` (no server snapshot); a `renderToStaticMarkup` test mocks `~/i18n/I18nProvider`.
 - 5927: `checks` needs about 14 GB free on devbox1; under memory pressure systemd-oomd kills it (exit 137) and the worktree stays at `HEAD~<ios count>`: check it out at the tip before rerunning.
 - 5825: the compact shell wire (#48467) needs a `THREAD_SHELL_WIRE_POLICY` entry and an `OrchestrationV2ThreadShellPatch` field for every shell field; `patches-tt/0002` adds its two as `keep`.
 - 5825: the opening socket subscription also sends `compactShell`, `compactIds` and `acceptShellDeltas` (`SHELL_WIRE_FLAGS` in `shell-sync.test.ts`), beside `SUBSCRIBE_FLAGS`.
@@ -89,13 +92,10 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5766: iOS thread search is `useThreadListSearchMatches({ threads, projects, ... })` (#47191); `ThreadNavigationSidebar` no longer imports `useThreadSearch`.
 - 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
 - 5748: its entry points are `filterVisibleThreadListThreads`, `partitionThreadList` and `deriveThreadListShelves`.
-- 5748: web and iOS pass both, and the own copies in `Sidebar.logic.ts` and `threadListV2.ts` are gone.
 - 5748: the status helpers are `hasUnseenCompletion` and `resolveThreadListStatus` in `@t3tools/client-runtime/state/thread-status`; `Sidebar.logic.ts` no longer exports them.
 - 5748: `apps/mobile/src/lib/mobileTheme.ts` re-exports `packages/shared/src/mobileTheme.ts`; `threadActivity.ts` became `packages/client-runtime/src/work-log/threadFeed.ts`.
-- 5748: `formatBytes` is `@t3tools/shared/formatBytes`. The iOS theme and label patches edit the shared files.
 - 5748: a formatter fixup on a line several patches sit beside conflicts once in its own commit and once in each later patch; resolve both to the wrapped line.
 - `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
-- 5651: desktop updates poll hourly and on resume (#47132); `patches-tt/0005` keeps its services beside upstream's `powerMonitor`.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
 - 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
