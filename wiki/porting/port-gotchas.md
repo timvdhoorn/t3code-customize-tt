@@ -90,7 +90,7 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
 - 5766: upstream deleted about 21k tests (#49319), whole files and single tests; a patch's edit to a deleted upstream test goes with it, a patch's own test stays.
-- 5766: an own test from a deleted file or test moves to a patch-owned file: `ProviderModelPicker.singleColumn.browser.test.tsx` (`patches-tt/0016`).
+- 5766: an own test from a deleted file or test moves to a patch-owned file.
 - 5766: `PendingBackgroundWorkTurnItem` gained `origin?: string` and `subagentId` (f9785f114f); `patches-tt/0006` narrows `origin` to the subagent union.
 - 5766: iOS thread search is `useThreadListSearchMatches({ threads, projects, ... })` (#47191); `ThreadNavigationSidebar` no longer imports `useThreadSearch`.
 - 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
