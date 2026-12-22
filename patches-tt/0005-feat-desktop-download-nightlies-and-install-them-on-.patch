@@ -1,24 +1,24 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Fri, 16 Oct 2026 21:55:48 +0200
-Subject: [PATCH 05/30] feat(desktop): download nightlies and install them on
+Subject: [PATCH 05/29] feat(desktop): download nightlies and install them on
  quit in customized builds
 
 ---
- .../updates/DesktopUpdateAutomation.test.ts   | 280 ++++++++++++++++++
- .../src/updates/DesktopUpdateAutomation.ts    |  87 ++++++
+ .../updates/DesktopUpdateAutomation.test.ts   | 305 ++++++++++++++++++
+ .../src/updates/DesktopUpdateAutomation.ts    |  87 +++++
  apps/desktop/src/updates/DesktopUpdates.ts    | 115 ++++++-
  .../desktop/src/updates/updatesTestHarness.ts |  36 ++-
- 4 files changed, 510 insertions(+), 8 deletions(-)
+ 4 files changed, 535 insertions(+), 8 deletions(-)
  create mode 100644 apps/desktop/src/updates/DesktopUpdateAutomation.test.ts
  create mode 100644 apps/desktop/src/updates/DesktopUpdateAutomation.ts
 
 diff --git a/apps/desktop/src/updates/DesktopUpdateAutomation.test.ts b/apps/desktop/src/updates/DesktopUpdateAutomation.test.ts
 new file mode 100644
-index 0000000000..75de802827
+index 000000000000..951e51b81808
 --- /dev/null
 +++ b/apps/desktop/src/updates/DesktopUpdateAutomation.test.ts
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,305 @@
 +import { assert, describe, it } from "@effect/vitest";
 +import * as Effect from "effect/Effect";
 +import * as Layer from "effect/Layer";
@@ -39,6 +39,7 @@ index 0000000000..75de802827
 +  coveredNightly: () => string | undefined = () => FOUND,
 +  prebuiltNightly: () => string | undefined = () => FOUND,
 +  metered = false,
++  alwaysOn = true,
 +) => {
 +  let emit: (eventName: string, payload?: unknown) => void = () => {};
 +  const harness = makeHarness({
@@ -47,6 +48,7 @@ index 0000000000..75de802827
 +    coveredNightly,
 +    prebuiltNightly,
 +    metered,
++    alwaysOn,
 +    checkForUpdates: Effect.sync(() => emit("update-available", { version: FOUND })),
 +  });
 +  emit = harness.emit;
@@ -258,6 +260,29 @@ index 0000000000..75de802827
 +    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 +  });
 +
++  it.effect("a customized build also downloads on a machine that is not always on", () => {
++    const harness = harnessFindingUpdate(
++      CUSTOMIZED,
++      () => FOUND,
++      () => FOUND,
++      false,
++      false,
++    );
++
++    return Effect.scoped(
++      Effect.gen(function* () {
++        const updates = yield* DesktopUpdates.DesktopUpdates;
++        yield* updates.configure;
++        yield* updates.check("manual");
++        yield* flushCallbacks;
++        yield* flushCallbacks;
++        yield* flushCallbacks;
++        assert.equal(harness.downloadCount(), 1);
++        assert.equal(harness.autoInstallOnAppQuit(), true);
++      }),
++    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
++  });
++
 +  it.effect("a download the user starts in a customized build never installs on quit", () => {
 +    const harness = harnessFindingUpdate(CUSTOMIZED, () => undefined);
 +
@@ -301,7 +326,7 @@ index 0000000000..75de802827
 +});
 diff --git a/apps/desktop/src/updates/DesktopUpdateAutomation.ts b/apps/desktop/src/updates/DesktopUpdateAutomation.ts
 new file mode 100644
-index 0000000000..3bc648b2f4
+index 000000000000..3bc648b2f4d4
 --- /dev/null
 +++ b/apps/desktop/src/updates/DesktopUpdateAutomation.ts
 @@ -0,0 +1,87 @@
@@ -393,10 +418,10 @@ index 0000000000..3bc648b2f4
 +
 +export const PREBUILT_POLL_INTERVAL = "1 minute";
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index 5038529250..a29dd9bf9c 100644
+index fafd96037e48..039728cf3844 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
-@@ -45,6 +45,15 @@ import * as IpcChannels from "../ipc/channels.ts";
+@@ -46,6 +46,15 @@ import * as IpcChannels from "../ipc/channels.ts";
  import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
  import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
  import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
@@ -412,9 +437,9 @@ index 5038529250..a29dd9bf9c 100644
  import {
    normalizeDesktopUpdateReleaseNotes,
    releaseNotesOfOfferedVersion,
-@@ -426,6 +435,9 @@ export const make = Effect.gen(function* () {
-   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+@@ -428,6 +437,9 @@ export const make = Effect.gen(function* () {
    const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+   const alwaysOn = yield* DesktopAlwaysOn.DesktopAlwaysOn;
    const networkCost = yield* DesktopNetworkCost.DesktopNetworkCost;
 +  const automation = yield* DesktopUpdateAutomation;
 +  const coveredNightly = yield* DesktopCoveredNightly;
@@ -422,7 +447,7 @@ index 5038529250..a29dd9bf9c 100644
    const electronWindow = yield* ElectronWindow.ElectronWindow;
    const environment = yield* DesktopEnvironment.DesktopEnvironment;
    const fileSystem = yield* FileSystem.FileSystem;
-@@ -482,6 +494,21 @@ export const make = Effect.gen(function* () {
+@@ -484,6 +496,21 @@ export const make = Effect.gen(function* () {
        }),
      );
  
@@ -444,7 +469,7 @@ index 5038529250..a29dd9bf9c 100644
    const appUpdateYmlConfig = yield* fileSystem
      .readFileString(environment.appUpdateYmlPath, "utf-8")
      .pipe(
-@@ -717,12 +744,13 @@ export const make = Effect.gen(function* () {
+@@ -719,12 +746,13 @@ export const make = Effect.gen(function* () {
        );
      });
  
@@ -464,7 +489,7 @@ index 5038529250..a29dd9bf9c 100644
    });
  
    const failDownload = Effect.fn("desktop.updates.failDownload")(function* (message: string) {
-@@ -776,6 +804,80 @@ export const make = Effect.gen(function* () {
+@@ -778,6 +806,80 @@ export const make = Effect.gen(function* () {
        ),
    );
  
@@ -545,7 +570,7 @@ index 5038529250..a29dd9bf9c 100644
    // A poll already checked the feed. Only explicit downloads and missing-file recovery refresh it.
    const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
      source: "background" | "explicit",
-@@ -1766,6 +1868,7 @@ export const make = Effect.gen(function* () {
+@@ -1779,6 +1881,7 @@ export const make = Effect.gen(function* () {
        };
      }),
      download: Effect.gen(function* () {
@@ -554,10 +579,10 @@ index 5038529250..a29dd9bf9c 100644
        return {
          accepted: result.accepted,
 diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
-index d2705ef6e0..6508349fa5 100644
+index 03fc348eb05d..3e259f779f84 100644
 --- a/apps/desktop/src/updates/updatesTestHarness.ts
 +++ b/apps/desktop/src/updates/updatesTestHarness.ts
-@@ -20,6 +20,7 @@ import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+@@ -21,6 +21,7 @@ import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
  import * as DesktopState from "../app/DesktopState.ts";
  import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
  import * as DesktopUpdates from "./DesktopUpdates.ts";
@@ -565,17 +590,17 @@ index d2705ef6e0..6508349fa5 100644
  
  export const flushCallbacks = Effect.yieldNow;
  
-@@ -50,6 +51,9 @@ export interface UpdatesHarnessOptions {
-   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
+@@ -52,6 +53,9 @@ export interface UpdatesHarnessOptions {
    readonly wslBackend?: boolean;
    readonly metered?: boolean;
+   readonly alwaysOn?: boolean;
 +  readonly automation?: DesktopUpdateAutomation.DesktopUpdateAutomationPolicy;
 +  readonly coveredNightly?: () => string | undefined;
 +  readonly prebuiltNightly?: () => string | undefined;
  }
  
  export function makeHarness(options: UpdatesHarnessOptions = {}) {
-@@ -59,6 +63,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -61,6 +65,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
    let allowDowngrade = false;
    const checkAllowedDowngrade: boolean[] = [];
    let fullChangelog = false;
@@ -584,7 +609,7 @@ index d2705ef6e0..6508349fa5 100644
    const feedUrls: ElectronUpdater.ElectronUpdaterFeedUrl[] = [];
    const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
    const sentStates: DesktopUpdateState[] = [];
-@@ -86,8 +92,14 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -88,8 +94,14 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
        Effect.sync(() => {
          feedUrls.push(options);
        }),
@@ -601,7 +626,7 @@ index d2705ef6e0..6508349fa5 100644
      setChannel: () => Effect.void,
      setAllowPrerelease: () => Effect.void,
      allowDowngrade: Effect.sync(() => allowDowngrade),
-@@ -336,6 +348,24 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -345,6 +357,24 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
          }),
        }),
      ),
@@ -626,7 +651,7 @@ index d2705ef6e0..6508349fa5 100644
      Layer.provideMerge(layerUpdater),
      Layer.provideMerge(layerPowerMonitor),
      Layer.provideMerge(layerWindow),
-@@ -373,6 +403,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -382,6 +412,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
      /** Whether each feed check could offer an older release, and the flag now. */
      checkAllowedDowngrade,
      allowDowngrade: () => allowDowngrade,
