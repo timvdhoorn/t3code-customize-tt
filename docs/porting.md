@@ -130,7 +130,8 @@ yourself. Only a port the tool handed to an agent itself (`--fix`) is published 
 
 To change a patch rather than port it, apply the patches in such a worktree, commit the change into
 the patch's commit, run `checks --source <dir>`, and regenerate the patch folder as `export_patches`
-does (`git format-patch --no-signature --zero-commit`, one file per commit).
+does (`git format-patch --no-signature --zero-commit`, one file per commit), keeping each
+file's number: the docs name patches by it, so a deleted patch leaves a gap.
 
 ## After the port
 
