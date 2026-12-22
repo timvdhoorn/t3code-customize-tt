@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-22 change | Patches ported to nightly 6614 | porting/current-port.md | patches-tt/, patches-ios/
+- 2026-12-22 fix | The export keeps patch numbers, gaps included | porting/port-gotchas.md | tests/test_export_numbers.py
 - 2026-12-21 remove | Single-column model picker deleted (Tim); builds already left it out, so nothing changes in the app | porting/current-port.md | skip-own.json, docs/fork-changes.md
 - 2026-12-21 remove | Topic folders in the sidebar no longer tracked (Tim): the watched upstream PRs are merged or closed | status.md | pingdotgg/t3code#45791, #26714, #15988
 - 2026-12-21 fix | PreviewView browser test finds canvas frames by CSS locator (#252) | - | patches-tt/0032

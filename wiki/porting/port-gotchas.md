@@ -1,13 +1,16 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-21
+> Updated: 2026-12-22
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6614: #62732 opens new threads on a machine with a usable provider (`readNewThreadProject`, web `readNewThreadProjectRef`); a group's + (ios `0013`, tt `0024`) starts on its own destination and skips it.
+- 6614: ae3f14f27c stops automatic downloads on metered connections; `0005`'s own download checks `networkCost.isMetered()` too.
+- 6614: #62217 memoizes mobile section sorters (`createMemoizedSectionThreadSorters`); ios `0011` keeps the import beside its own folder sections.
+- 6600: `WorkspaceFileSystem` writes are `Effect.uninterruptible`; `0032` keeps `createOnly` inside it.
 - 6587: #62151 moved the host storage helpers to `@t3tools/client-runtime/host-storage`; `0011` keeps only its `ThreadDetailsCoreLoad` import.
 - 6587: upstream rewrote `apps/mobile/src/lib/storage.test.ts` to `it.effect` with a store per test; ios `0003`/`0008` preference tests follow, save-then-load and drop-invalid as two tests.
-- 6587: `format-patch` in the export numbers patches without gaps; rename them back to their old names (match on the subject) before committing.
 - 6559: #56959's head sits on #61365 (virtualised Agents lists); `0025` takes the PR head's `ThreadSubagentsPanel`/`ThreadAgentsScreen`.
 - 6559: #61424 moved `SCRATCH_PROJECT_TITLE` to `scratchProjectTitle.ts`; #61472 adds `threadGroupPinnable` and pin targets.
 - 6559: #61292 reactors use `streamReactorEvents` (`0002` harness mocks it).
@@ -45,7 +48,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6233: thread lists drop V2 names (#55593): mobile `threadList.ts`, `thread-list-items.tsx`, `buildThreadListItems`, `ThreadListGroupHeader`/`ThreadListRow`; `checks-ios.json` moves `threadList.test.ts`.
 - 6233: `reorderProjects(state, groups, from, to)` takes project order groups (`2ddbef8858`); `patches-tt/0017` keeps dnd-kit folder drag and calls it with `projectFolders`.
 - 6233: upstream's Boring sidebar adds a pinned-folder pin icon (`4c9e373c08`) and drop-thread-on-folder (`945f7001ef`); `patches-tt/0018` keeps the icon on its folder header.
-- 6233: `ProviderReplayHarness` moved to `apps/server/testkit/ProviderReplayHarness.ts`; server tests import `../../testkit/...`.
 - 6233: shell gained `latestRunQuiet`; fixtures in `patches-tt/0002` include it.
 - 6233: thread groups gain icon, color and tint (#51385); `SidebarThreadGroup`, `ThreadListGroupHeader` take the new props in `0024`, `ios/0013`/`0014`.
 - 6233: `CodexAdapterOptions` keeps upstream's `viewedIdlePolicy` beside `registerUsageLimitsReader` (`0009`).
@@ -63,7 +65,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6158: `ClientSettingsPatch` is `Partial<ClientSettings>` upstream; `0007`/`0011` drop their own Struct block.
 - 6158: upstream's `quietRows` (41a9da3cef) covers the old quiet-list patch; dropped, own patches after it keep their numbers (gap at `patches-tt/0013`).
 - 6158: mobile thread groups (#54214): `ios/0011` routes Pinned and its folder rows through upstream's `push`.
-- 6158: MessagesTimeline scroll test "stays at the end when a shorter question..." flaked once under load.
 - 6106: upstream binds nothing to `chat.citeSelection` (#52017) and cites through its own toolbar keydown; `0015` only adds the `mod+l` default and the tooltip.
 - 6106: #53461/#53486: no `typescript`, no per-package typecheck; `typechecker()` and `lint_command()` follow the root `check` (`effect-tsgo vp lint`).
 - 6106: own `vi.mock` tests join `legacy-mock-soup-allowlist.json` in their patch (#53486).
