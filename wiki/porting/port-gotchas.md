@@ -5,6 +5,10 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6640: #62970 deleted mobile's copy of the list builder; ios `0011` and `0015` hook into client-runtime's `threadListLayout.ts`, their tests import `@t3tools/client-runtime/state/thread-list`.
+- 6640: #62884 measures Machine load's CPU since the last snapshot (`lastSnapshotCpu`, `ids`); `0011` carries `perCpu` in both readings and looks up siblings after it.
+- 6640: `vp fmt` now formats the i18n catalogs, one line per entry (width 320), but keeps an expanded entry; collapse those by hand.
+- While `checks` runs, `HEAD` of the worktree is `HEAD~<ios count>`: note the tip before starting.
 - 6627: #62756 stops background downloads on machines that are not always on (`DesktopAlwaysOn`); `0005`'s own download ignores it on purpose, a test holds that.
 - 6627: #62957 replaces the parent link in `ChatView` with `resolveThreadOrigin`; `0006` sets its `agent of`/`subagent of` label in `timelineOriginLink`.
 - 6627: #56412 adds `serverReportClientError` beside the push scopes in `RpcAuthorization.ts` (`0003`).
@@ -14,7 +18,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - MessagesTimeline browser test "stays at the end when a shorter question..." is flaky (6158, 6614 on devbox3 only): rerun.
 - 6587: #62151 moved the host storage helpers to `@t3tools/client-runtime/host-storage`; `0011` keeps only its `ThreadDetailsCoreLoad` import.
 - 6587: upstream rewrote `apps/mobile/src/lib/storage.test.ts` to `it.effect` with a store per test; ios `0003`/`0008` preference tests follow, save-then-load and drop-invalid as two tests.
-- 6559: #56959's head sits on #61365 (virtualised Agents lists); `0025` takes the PR head's `ThreadSubagentsPanel`/`ThreadAgentsScreen`.
 - 6559: #61424 moved `SCRATCH_PROJECT_TITLE` to `scratchProjectTitle.ts`; #61472 adds `threadGroupPinnable` and pin targets.
 - 6559: #61292 reactors use `streamReactorEvents` (`0002` harness mocks it).
 - 6559: `useSideThreadTrigger` reads `useOwnerWindow`: SSR tests wrap in `OwnerWindowContext`.
@@ -32,12 +35,10 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6418: mobile group edits use `threadGroupEditor.ts`; ios `0017` keeps `lead`.
 - 6360: #58177 adds `canMarkUnread` below the mobile row menu's group actions; ios `0017` keeps `thread` as their dependency.
 - 6347: #56301 tracks probe and window times in `WeakMap`s in `usageLimits.ts` (`probes`, `updateTimes`, `usageReports`); the shared patch's per-window `checkedAt` merge registers its results there.
-- 6347: #57411 landed and #56959 moved to head `2fc66f3ca35a` (scroll-loaded earlier agents, 20 per page), squashed into `0025`.
 - 6329: #50768 made adapters lazy: `CodexDriver` uses `makeLazyProviderAdapter` (usage-limits reader in its options).
 - 6329: the Claude session interface moved to `ClaudeAdapterSupport.ts` (`contextCategories` there).
 - 6329: #56956 landed, old tt `0025` dropped; `0006` keeps upstream's `formatSelectedEffort` with the default-effort fallback.
 - 6316: the Boring sidebar folder name gets a tooltip when cut off (`cutOffName`, `observeResize`); `0017` keeps it beside its `useSortable` drag.
-- 6316: #56954, #56986, #56985 landed; the 6303 cherry-picks went and #56959's new head is rebased on 6316, so `0026` is its three commits squashed.
 - 6303: the global `m` resolver is gone on web and mobile (`~/i18n/messages` only exports types) and `gt-i18n` has no `mFallback`; default resolvers use `mSource`, components `useMessages()`.
 - 6303: `ws.ts` split its RPC handlers over several layers; a service a handler uses is yielded in that handler's layer (`directPush` beside `relayClient`, `0003`).
 - 6303: `useThreadShells` removed (#56276); the heatmap (`0019`) reads `useQuietThreadShells()`.
@@ -86,7 +87,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5825: Machine load reads `summarizeHostStorage` and per-disk `disks` (#49104) and pauses when hidden; `patches-tt/0011` keeps `cpuCoreUtilization` and its core rows beside them.
 - 5825: the sidebar list motion counts `draftIds`; `patches-tt/0017` keeps `draggedProjectFolderId === null` there.
 - 5812: upstream's mobile folders (#49717) use `projectFolders` (`groups`, `buildProjectFolderSections`, `v2-project-folder` rows).
-- 5812: `patches-ios/0011` wraps `buildProjectFolderSections` (`threadListV2.folderPins.ts`) and puts the pinned rows in front of each folder.
 - 5812: the iOS stack must typecheck without a skipped own patch: `checks` stops on it, so fix leftovers in the patch that adds them (0004 kept `savedConnectionsById` and a double import until 2026-12-06).
 - 5812: `formatContextWindowTokens(value, locale?)` takes the formatting locale (#49654); `patches-ios/0003` carries it into client-runtime.
 - 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.

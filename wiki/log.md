@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-22 change | Patches ported to nightly 6640; mobile list patches on the shared builder, #56959 at `700d14dfa898`; none redundant | porting/current-port.md | ported-prs.json
 - 2026-12-22 change | Patches ported to nightly 6627; 3 conflicts (push scopes, update harness, parent link in ChatView) | porting/current-port.md | patches-tt/, patches-ios/
 - 2026-12-22 remove | Preview Canvas deleted (Tim), with its outside-repo check; ours in #249, #252; source: github.com/zqkra/preview-canvas | porting/current-port.md | checks-tt.json, ported-prs.json
 - 2026-12-22 change | Patches ported to nightly 6614 | porting/current-port.md | patches-tt/, patches-ios/

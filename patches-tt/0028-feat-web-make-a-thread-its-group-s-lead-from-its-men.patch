@@ -8,7 +8,7 @@ Subject: [PATCH 26/29] feat(web): make a thread its group's lead from its menu
  .../CommandPaletteThreadActions.tsx           |   2 +
  .../Sidebar.leadPromote.browser.test.tsx      | 129 ++++++++++++++++++
  apps/web/src/components/Sidebar.tsx           |   7 +-
- apps/web/src/components/ThreadGroupDialog.tsx |  32 ++++-
+ apps/web/src/components/ThreadGroupDialog.tsx |  28 +++-
  .../components/threadActionMenu.logic.test.ts |  22 +++
  .../src/components/threadActionMenu.logic.ts  |  37 ++++-
  apps/web/src/contextMenuFallback.ts           |   9 ++
@@ -18,11 +18,11 @@ Subject: [PATCH 26/29] feat(web): make a thread its group's lead from its menu
  .../src/state/threadGroupLead.ts              |   5 +
  .../client-runtime/src/state/threadGroups.ts  |  11 +-
  packages/contracts/src/orchestrationV2.ts     |   7 +-
- 14 files changed, 280 insertions(+), 10 deletions(-)
+ 14 files changed, 277 insertions(+), 9 deletions(-)
  create mode 100644 apps/web/src/components/Sidebar.leadPromote.browser.test.tsx
 
 diff --git a/apps/server/src/mcp/toolkits/thread/handlers.ts b/apps/server/src/mcp/toolkits/thread/handlers.ts
-index 045ed9bf3ff7..9436b1387900 100644
+index 045ed9bf3f..9436b13879 100644
 --- a/apps/server/src/mcp/toolkits/thread/handlers.ts
 +++ b/apps/server/src/mcp/toolkits/thread/handlers.ts
 @@ -556,13 +556,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
@@ -43,7 +43,7 @@ index 045ed9bf3ff7..9436b1387900 100644
                }
              : { ...common, type: "thread.group.set", group: null },
 diff --git a/apps/web/src/components/CommandPaletteThreadActions.tsx b/apps/web/src/components/CommandPaletteThreadActions.tsx
-index 185b5e45b7f4..627a9fadc1b3 100644
+index 185b5e45b7..627a9fadc1 100644
 --- a/apps/web/src/components/CommandPaletteThreadActions.tsx
 +++ b/apps/web/src/components/CommandPaletteThreadActions.tsx
 @@ -5,6 +5,7 @@ import {
@@ -64,7 +64,7 @@ index 185b5e45b7f4..627a9fadc1b3 100644
    clock: ClockIcon,
 diff --git a/apps/web/src/components/Sidebar.leadPromote.browser.test.tsx b/apps/web/src/components/Sidebar.leadPromote.browser.test.tsx
 new file mode 100644
-index 000000000000..d14ae1b18a9e
+index 0000000000..d14ae1b18a
 --- /dev/null
 +++ b/apps/web/src/components/Sidebar.leadPromote.browser.test.tsx
 @@ -0,0 +1,129 @@
@@ -198,12 +198,12 @@ index 000000000000..d14ae1b18a9e
 +    .toEqual(expect.arrayContaining([[ThreadId.make(conflict.id), null]]));
 +});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 0c8474918cd2..32f910aaca0f 100644
+index fb6c9a4206..de444d2d8c 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -265,8 +265,10 @@ import { Button } from "./ui/button";
- import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
- import { textDirection } from "../textDirection";
+@@ -265,8 +265,10 @@ import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcu
+ import { Button } from "./ui/button";
+ import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
  import {
 +  groupLeadAction,
    joinableGroups,
@@ -212,7 +212,7 @@ index 0c8474918cd2..32f910aaca0f 100644
    ungrouped,
    useSetThreadGroups,
  } from "./ThreadGroupDialog";
-@@ -3485,7 +3487,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3490,7 +3492,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  ),
                  canTriage: threadTriagePermitted(threadRef.environmentId),
                  ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
@@ -221,7 +221,7 @@ index 0c8474918cd2..32f910aaca0f 100644
                    : {}),
                  branch: thread.branch ?? null,
                  isPinned,
-@@ -3553,6 +3555,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3558,6 +3560,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
            case "ungroup":
              void setThreadGroups(ungrouped([thread]));
              return;
@@ -232,23 +232,19 @@ index 0c8474918cd2..32f910aaca0f 100644
              if (wasPoppedOut) closeThreadPopout(threadRef);
              else popOutThread(threadRef, messages);
 diff --git a/apps/web/src/components/ThreadGroupDialog.tsx b/apps/web/src/components/ThreadGroupDialog.tsx
-index 55092f6a552c..b991cfdd18e8 100644
+index 679faaf05e..7a413a85f1 100644
 --- a/apps/web/src/components/ThreadGroupDialog.tsx
 +++ b/apps/web/src/components/ThreadGroupDialog.tsx
-@@ -3,7 +3,11 @@ import { randomUUID } from "../lib/utils";
- import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
- import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+@@ -5,6 +5,8 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
  import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
--import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
-+import {
+ import {
+   searchableThreadGroups,
 +  threadGroupEditTargets,
 +  threadGroupLead,
-+  threadGroupName,
-+} from "@t3tools/client-runtime/state/thread-groups";
- import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
- import type { ThreadGroup } from "@t3tools/contracts";
- import { Atom } from "effect/reactivity";
-@@ -80,6 +84,22 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
+   threadGroupName,
+   threadGroupSearch,
+ } from "@t3tools/client-runtime/state/thread-groups";
+@@ -84,6 +86,22 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
      .filter((group) => threads.some((thread) => thread.group?.id !== group.id));
  }
  
@@ -271,7 +267,7 @@ index 55092f6a552c..b991cfdd18e8 100644
  /**
   * Moves threads into or out of groups, each on its own environment. A thread that changed group
   * since the caller read it keeps its newer group. Returns the changes that failed.
-@@ -173,7 +193,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () =>
+@@ -179,7 +197,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () =>
        request.kind === "add"
          ? pendingThreads
          : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
@@ -289,7 +285,7 @@ index 55092f6a552c..b991cfdd18e8 100644
        close();
        return;
 diff --git a/apps/web/src/components/threadActionMenu.logic.test.ts b/apps/web/src/components/threadActionMenu.logic.test.ts
-index 671dac30b0dc..3b3dbc8dce12 100644
+index 671dac30b0..3b3dbc8dce 100644
 --- a/apps/web/src/components/threadActionMenu.logic.test.ts
 +++ b/apps/web/src/components/threadActionMenu.logic.test.ts
 @@ -114,4 +114,26 @@ describe("buildSidebarThreadMenuItems", () => {
@@ -320,7 +316,7 @@ index 671dac30b0dc..3b3dbc8dce12 100644
 +  });
  });
 diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
-index 67aee61eabd8..3e4741c7244a 100644
+index 67aee61eab..3e4741c724 100644
 --- a/apps/web/src/components/threadActionMenu.logic.ts
 +++ b/apps/web/src/components/threadActionMenu.logic.ts
 @@ -38,7 +38,7 @@ export type ThreadActionMenuId =
@@ -403,7 +399,7 @@ index 67aee61eabd8..3e4741c7244a 100644
      {
        id: "rename",
 diff --git a/apps/web/src/contextMenuFallback.ts b/apps/web/src/contextMenuFallback.ts
-index d2a11d3d8562..c52dd4fec515 100644
+index d2a11d3d85..c52dd4fec5 100644
 --- a/apps/web/src/contextMenuFallback.ts
 +++ b/apps/web/src/contextMenuFallback.ts
 @@ -129,6 +129,15 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
@@ -423,7 +419,7 @@ index d2a11d3d8562..c52dd4fec515 100644
      { tag: "rect", attrs: { width: "8", height: "6", x: "5", y: "4", rx: "1" } },
      { tag: "rect", attrs: { width: "8", height: "6", x: "11", y: "14", rx: "1" } },
 diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
-index 967430213f3c..281117147473 100644
+index 967430213f..2811171474 100644
 --- a/apps/web/src/hooks/useThreadActionMenu.ts
 +++ b/apps/web/src/hooks/useThreadActionMenu.ts
 @@ -1,6 +1,8 @@
@@ -455,10 +451,10 @@ index 967430213f3c..281117147473 100644
            onFind?.(threadRef);
            return;
 diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-index 6433a3c2fc51..bdda8bce3617 100644
+index e2390bcfd1..cdfa8f31d6 100644
 --- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
 +++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-@@ -221,6 +221,7 @@
+@@ -218,6 +218,7 @@
    "apps/web/src/components/Sidebar.browser.test.tsx",
    "apps/web/src/components/Sidebar.folderPins.browser.test.tsx",
    "apps/web/src/components/Sidebar.leadGroup.browser.test.tsx",
@@ -467,7 +463,7 @@ index 6433a3c2fc51..bdda8bce3617 100644
    "apps/web/src/components/Sidebar.shortcuts.browser.test.tsx",
    "apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts",
 diff --git a/packages/client-runtime/src/state/threadGroupLead.test.ts b/packages/client-runtime/src/state/threadGroupLead.test.ts
-index 200f5ddafb33..f1f51735286a 100644
+index 200f5ddafb..f1f5173528 100644
 --- a/packages/client-runtime/src/state/threadGroupLead.test.ts
 +++ b/packages/client-runtime/src/state/threadGroupLead.test.ts
 @@ -32,4 +32,21 @@ describe("threadGroupLead", () => {
@@ -493,7 +489,7 @@ index 200f5ddafb33..f1f51735286a 100644
 +  });
  });
 diff --git a/packages/client-runtime/src/state/threadGroupLead.ts b/packages/client-runtime/src/state/threadGroupLead.ts
-index 0a5bf1b8cce3..57ec66e4c8b4 100644
+index 0a5bf1b8cc..57ec66e4c8 100644
 --- a/packages/client-runtime/src/state/threadGroupLead.ts
 +++ b/packages/client-runtime/src/state/threadGroupLead.ts
 @@ -4,9 +4,14 @@ type Member = {
@@ -512,10 +508,10 @@ index 0a5bf1b8cce3..57ec66e4c8b4 100644
    for (const member of members) {
      if (member.openedByThreadId === undefined) continue;
 diff --git a/packages/client-runtime/src/state/threadGroups.ts b/packages/client-runtime/src/state/threadGroups.ts
-index 85fc6144029d..33124a536eec 100644
+index 62c39e7b02..4539e4e7e9 100644
 --- a/packages/client-runtime/src/state/threadGroups.ts
 +++ b/packages/client-runtime/src/state/threadGroups.ts
-@@ -297,7 +297,11 @@ function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+@@ -298,7 +298,11 @@ function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
    // A member that joined from an older client may lack the icon.
    return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
      .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
@@ -528,7 +524,7 @@ index 85fc6144029d..33124a536eec 100644
      .sort((a, b) => a.name.localeCompare(b.name));
  }
  
-@@ -311,7 +315,10 @@ export function createListedThreadGroupsCache() {
+@@ -312,7 +316,10 @@ export function createListedThreadGroupsCache() {
    return (threads: readonly Listed[]) => {
      const groups = listedThreadGroups(threads);
      const key = groups
@@ -541,7 +537,7 @@ index 85fc6144029d..33124a536eec 100644
      if (key !== previousKey) {
        previous = groups;
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 422b674db8f5..01b705d1b3bd 100644
+index ff528a54ee..e123b472a2 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
 @@ -613,6 +613,7 @@ export const ThreadGroup = Schema.Struct({

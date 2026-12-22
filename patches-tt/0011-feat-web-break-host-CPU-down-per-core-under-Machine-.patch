@@ -12,7 +12,7 @@ Memory and disk stay upstream's. Drop when pingdotgg/t3code#36693 merges.
 ---
  .../settings/DesktopClientSettings.test.ts    |   1 +
  .../resourceTelemetry/HostResources.test.ts   | 106 ++++++++++++-
- .../src/resourceTelemetry/HostResources.ts    |  75 ++++++++-
+ .../src/resourceTelemetry/HostResources.ts    |  76 +++++++++-
  .../components/chat/ThreadDetailsCoreLoad.tsx |  69 +++++++++
  .../chat/ThreadDetailsItemsMenu.tsx           |   8 +
  ...dDetailsMachineLoad.cores.browser.test.tsx | 143 ++++++++++++++++++
@@ -20,12 +20,12 @@ Memory and disk stay upstream's. Drop when pingdotgg/t3code#36693 merges.
  .../legacy-mock-soup-allowlist.json           |   1 +
  packages/contracts/src/resourceTelemetry.ts   |   1 +
  packages/contracts/src/settings.ts            |   1 +
- 10 files changed, 415 insertions(+), 12 deletions(-)
+ 10 files changed, 416 insertions(+), 12 deletions(-)
  create mode 100644 apps/web/src/components/chat/ThreadDetailsCoreLoad.tsx
  create mode 100644 apps/web/src/components/chat/ThreadDetailsMachineLoad.cores.browser.test.tsx
 
 diff --git a/apps/desktop/src/settings/DesktopClientSettings.test.ts b/apps/desktop/src/settings/DesktopClientSettings.test.ts
-index b1e249b973db..27a1235a8bfb 100644
+index b1e249b973..27a1235a8b 100644
 --- a/apps/desktop/src/settings/DesktopClientSettings.test.ts
 +++ b/apps/desktop/src/settings/DesktopClientSettings.test.ts
 @@ -64,6 +64,7 @@ const clientSettings: ClientSettings = {
@@ -37,7 +37,7 @@ index b1e249b973db..27a1235a8bfb 100644
    loadBalancingEnabled: false,
    loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
 diff --git a/apps/server/src/resourceTelemetry/HostResources.test.ts b/apps/server/src/resourceTelemetry/HostResources.test.ts
-index 24d19084c595..1d3e8fc2586d 100644
+index 24d19084c5..1d3e8fc258 100644
 --- a/apps/server/src/resourceTelemetry/HostResources.test.ts
 +++ b/apps/server/src/resourceTelemetry/HostResources.test.ts
 @@ -10,8 +10,9 @@ import * as Fiber from "effect/Fiber";
@@ -172,18 +172,19 @@ index 24d19084c595..1d3e8fc2586d 100644
      Effect.gen(function* () {
        const snapshot = yield* read;
 diff --git a/apps/server/src/resourceTelemetry/HostResources.ts b/apps/server/src/resourceTelemetry/HostResources.ts
-index 85179397271f..7354e0b76cf8 100644
+index 4d7d324349..718d07c535 100644
 --- a/apps/server/src/resourceTelemetry/HostResources.ts
 +++ b/apps/server/src/resourceTelemetry/HostResources.ts
-@@ -99,16 +99,23 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
+@@ -99,17 +99,25 @@ function parseCpuList(list: string): ReadonlySet<number> | null {
  
  // os.cpus() compacts online CPUs, so its indices are not CPU ids; /proc/stat lines are keyed.
  function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
--  const cpu = { idle: 0, total: 0, count: 0 };
+-  const cpu = { idle: 0, total: 0, count: 0, ids: "" };
 +  const cpu = {
 +    idle: 0,
 +    total: 0,
 +    count: 0,
++    ids: "",
 +    perCpu: new Map<number, { idle: number; total: number }>(),
 +  };
    for (const [, id, fields] of stat.matchAll(/^cpu(\d+) (.+)$/gm)) {
@@ -197,22 +198,23 @@ index 85179397271f..7354e0b76cf8 100644
 -    cpu.total += idle + at(0) + at(1) + at(2) + at(5) + at(6) + at(7);
 +    cpu.total += total;
      cpu.count++;
+     cpu.ids += `${id},`;
 +    cpu.perCpu.set(Number(id), { idle, total });
    }
    return cpu.count > 0 ? cpu : null;
  }
-@@ -122,7 +129,33 @@ function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
+@@ -123,7 +131,33 @@ function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
      }),
      { idle: 0, total: 0 },
    );
--  return { ...cpu, count: cpus.length };
+-  return { ...cpu, count: cpus.length, ids: "" };
 +  const perCpu = new Map(
 +    cpus.map(({ times }, id) => [
 +      id,
 +      { idle: times.idle, total: times.user + times.nice + times.sys + times.idle + times.irq },
 +    ]),
 +  );
-+  return { ...cpu, count: cpus.length, perCpu };
++  return { ...cpu, count: cpus.length, ids: "", perCpu };
 +}
 +
 +function coreUtilization(
@@ -236,7 +238,7 @@ index 85179397271f..7354e0b76cf8 100644
  }
  
  interface CpuLimit {
-@@ -664,6 +697,11 @@ function parseWindowsDrives(
+@@ -666,6 +700,11 @@ function parseWindowsDrives(
    return buildWindowsMounts(drives, t3Dirs);
  }
  
@@ -248,7 +250,7 @@ index 85179397271f..7354e0b76cf8 100644
  function cgroupNumber(text: string, pattern: RegExp): number | null {
    const value = pattern.exec(text)?.[1];
    return value === undefined ? null : Number(value);
-@@ -724,6 +762,8 @@ const make = Effect.fn("makeHostResources")(function* () {
+@@ -727,6 +766,8 @@ const make = Effect.fn("makeHostResources")(function* () {
      readonly usage: ReadonlyMap<string, number>;
    } | null>(null);
  
@@ -257,12 +259,12 @@ index 85179397271f..7354e0b76cf8 100644
    const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
  
    const cgroupRoot = yield* Effect.cached(
-@@ -1328,6 +1368,29 @@ const make = Effect.fn("makeHostResources")(function* () {
-   const sample = Effect.fn("HostResources.sample")(function* () {
-     const cgroup = yield* serverCgroup;
-     const previousCpu = yield* readServerCpu(cgroup);
+@@ -1339,6 +1380,29 @@ const make = Effect.fn("makeHostResources")(function* () {
+       yield* Effect.sleep("200 millis");
+       cpu = yield* readServerCpu(cgroup);
+     }
 +    if (platform === "linux") {
-+      for (const id of previousCpu.perCpu.keys()) {
++      for (const id of cpu.perCpu.keys()) {
 +        if (siblings.has(id)) continue;
 +        const list = yield* readFile(
 +          `/sys/devices/system/cpu/cpu${id}/topology/thread_siblings_list`,
@@ -284,10 +286,10 @@ index 85179397271f..7354e0b76cf8 100644
 +        );
 +      darwinNoSmt = darwinHasNoSmt(output);
 +    }
-     yield* Effect.sleep("200 millis");
-     const cpu = yield* readServerCpu(cgroup);
      const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
-@@ -1404,6 +1467,12 @@ const make = Effect.fn("makeHostResources")(function* () {
+     const totalDelta = cpu.total - previousCpu.total;
+     const idleDelta = cpu.idle - previousCpu.idle;
+@@ -1414,6 +1478,12 @@ const make = Effect.fn("makeHostResources")(function* () {
        diskFreeBytes: disk?.free ?? null,
        diskTotalBytes: disk?.total ?? null,
        ...(disks.length > 0 ? { disks } : {}),
@@ -302,7 +304,7 @@ index 85179397271f..7354e0b76cf8 100644
  
 diff --git a/apps/web/src/components/chat/ThreadDetailsCoreLoad.tsx b/apps/web/src/components/chat/ThreadDetailsCoreLoad.tsx
 new file mode 100644
-index 000000000000..7a8e558f5f6f
+index 0000000000..7a8e558f5f
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadDetailsCoreLoad.tsx
 @@ -0,0 +1,69 @@
@@ -376,7 +378,7 @@ index 000000000000..7a8e558f5f6f
 +  });
 +}
 diff --git a/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx b/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
-index 772f05343b50..6a85cac3812c 100644
+index 772f05343b..6a85cac381 100644
 --- a/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsItemsMenu.tsx
 @@ -20,6 +20,7 @@ export function ThreadDetailsItemsMenuItems() {
@@ -403,7 +405,7 @@ index 772f05343b50..6a85cac3812c 100644
            isDefaultThreadDetailsVisibility(visibility) && isDefaultThreadDetailsOrder(order)
 diff --git a/apps/web/src/components/chat/ThreadDetailsMachineLoad.cores.browser.test.tsx b/apps/web/src/components/chat/ThreadDetailsMachineLoad.cores.browser.test.tsx
 new file mode 100644
-index 000000000000..18ed8eb1a62a
+index 0000000000..18ed8eb1a6
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadDetailsMachineLoad.cores.browser.test.tsx
 @@ -0,0 +1,143 @@
@@ -551,7 +553,7 @@ index 000000000000..18ed8eb1a62a
 +  });
 +});
 diff --git a/apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx b/apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx
-index 2aa59817988a..1052107c51ea 100644
+index 2aa5981798..1052107c51 100644
 --- a/apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx
 @@ -9,10 +9,12 @@ import { AsyncResult, Atom } from "effect/reactivity";
@@ -613,10 +615,10 @@ index 2aa59817988a..1052107c51ea 100644
            label={gt({ context: "machine load row label" })`Memory`}
            fill={
 diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-index 3c134cdc7a2b..256b5d47061f 100644
+index 484837f73b..d6b7d15a68 100644
 --- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
 +++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
-@@ -242,6 +242,7 @@
+@@ -239,6 +239,7 @@
    "apps/web/src/components/chat/QueuedRunsControl.browser.test.tsx",
    "apps/web/src/components/chat/ThreadAutomationsPanel.permissions.browser.test.tsx",
    "apps/web/src/components/chat/ThreadDetailsCard.browser.test.tsx",
@@ -625,7 +627,7 @@ index 3c134cdc7a2b..256b5d47061f 100644
    "apps/web/src/components/chat/ThreadDetailsPrRow.browser.test.tsx",
    "apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx",
 diff --git a/packages/contracts/src/resourceTelemetry.ts b/packages/contracts/src/resourceTelemetry.ts
-index d58c7b687eed..620a8c5c1711 100644
+index d58c7b687e..620a8c5c17 100644
 --- a/packages/contracts/src/resourceTelemetry.ts
 +++ b/packages/contracts/src/resourceTelemetry.ts
 @@ -145,6 +145,7 @@ export const HostResourcesSnapshot = Schema.Struct({
@@ -637,7 +639,7 @@ index d58c7b687eed..620a8c5c1711 100644
  export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
  
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index b2367e44b04f..75159356d803 100644
+index b2367e44b0..75159356d8 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
 @@ -657,6 +657,7 @@ export const ClientSettingsSchema = Schema.Struct({

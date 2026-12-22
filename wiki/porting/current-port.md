@@ -6,7 +6,7 @@
 Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.18-nightly.20261222.6627 (`28f2c2db5c`), the one in `covered-nightly.txt`.
+- Shared patches: `patches-port/` targets nightly 0.1.18-nightly.20261222.6640 (`dae274ea78`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (29, gaps at `0013` and `0016`) and `patches-ios/` (20, gap at `0004`); a port applies 2 shared + 29 + 20 = 51 commits.
 - `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on a small line under every model picker row's name; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
@@ -15,7 +15,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - `patches-tt/0026`-`0028` / ios `0015`-`0017`: a group's lead (launcher, or "Make/Remove group lead", `ThreadGroup.lead`, `null` = none) heads it.
 - `0027`: ttmode pill in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.
 - `patches-tt/0017` ports upstream #47233, closed unmerged; Tim keeps it (`kept` in `ported-prs.json`).
-- `patches-tt/0025` ports open #56959 at head `43aad1c05c56` (focused Agents view, earlier agents load on scroll); its base, #57411 and #56956 are in 6360.
+- `patches-tt/0025` ports open #56959 at head `700d14dfa898` (focused Agents view, earlier agents load on scroll); its base, #57411 and #56956 are in 6360.
 - `patches-tt/0002`'s three `*.childThreads` server tests stay on the mock-soup allowlist upstream emptied for `apps/server`.
 - `patches-tt/0002` is server only (delivered workers settle, `settledBy`, `openedByThreadId`); web and iOS rows use upstream's `subagents` item, with no child nesting.
 - Left out (`skip-shared.json`): desktop stats line, throughput, compaction settings, subscription switch.
