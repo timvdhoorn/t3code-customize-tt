@@ -8,9 +8,9 @@ The group heading drops its pull request count and gets a + that starts
 a thread joining the group: directly when one project holds the group's
 threads, through a native menu when several do, disabled when none can.
 ---
- .../src/features/home/HomeRouteScreen.tsx     |   4 +-
+ .../src/features/home/HomeRouteScreen.tsx     |   6 +-
  apps/mobile/src/features/home/HomeScreen.tsx  |  14 +-
- .../workspace/WorkspaceThreadSidebar.tsx      |   5 +-
+ .../workspace/WorkspaceThreadSidebar.tsx      |   7 +-
  .../threads/NewTaskDraftRouteScreen.tsx       |   2 +
  .../features/threads/NewTaskDraftScreen.tsx   |   8 +-
  .../threads/ThreadGroupNewThreadButton.tsx    |  77 ++++++++
@@ -23,17 +23,17 @@ threads, through a native menu when several do, disabled when none can.
  apps/mobile/src/state/thread-group-current.ts |  13 ++
  apps/mobile/src/state/thread-outbox-model.ts  |   4 +
  apps/mobile/src/state/threadOutboxDelivery.ts |   2 +
- 15 files changed, 430 insertions(+), 18 deletions(-)
+ 15 files changed, 432 insertions(+), 20 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/ThreadGroupNewThreadButton.tsx
  create mode 100644 apps/mobile/src/features/threads/threadGroupNewThread.test.ts
  create mode 100644 apps/mobile/src/features/threads/threadGroupNewThread.ts
  create mode 100644 apps/mobile/src/state/thread-group-current.ts
 
 diff --git a/apps/mobile/src/features/home/HomeRouteScreen.tsx b/apps/mobile/src/features/home/HomeRouteScreen.tsx
-index a60ef9ab9d..fb51343e2b 100644
+index b371e8eea9..ee67a4d244 100644
 --- a/apps/mobile/src/features/home/HomeRouteScreen.tsx
 +++ b/apps/mobile/src/features/home/HomeRouteScreen.tsx
-@@ -54,6 +54,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
+@@ -55,6 +55,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
  import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
  import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
  import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
@@ -41,12 +41,14 @@ index a60ef9ab9d..fb51343e2b 100644
  
  export function HomeRouteScreen() {
    const gt = useGT();
-@@ -260,13 +261,14 @@ export function HomeRouteScreen() {
+@@ -261,14 +262,15 @@ export function HomeRouteScreen() {
          onSelectPendingTask={openPendingTask}
          onDeletePendingTask={confirmDeletePendingTask}
          onNewThreadOnBranch={handleNewThreadOnBranch}
--        onNewThreadInProject={(project) => {
-+        onNewThreadInProject={(project, group) => {
+-        onNewThreadInProject={(folderProject) => {
+-          const project = readNewThreadProject(folderProject);
++        onNewThreadInProject={(folderProject, group) => {
++          const project = group ? folderProject : readNewThreadProject(folderProject);
            selectThreadRoute({
              draft: {
                requestId: uuidv4(),
@@ -58,7 +60,7 @@ index a60ef9ab9d..fb51343e2b 100644
            });
          }}
 diff --git a/apps/mobile/src/features/home/HomeScreen.tsx b/apps/mobile/src/features/home/HomeScreen.tsx
-index 7b951e0b8c..aab8fd5ced 100644
+index 6840083704..9845babc44 100644
 --- a/apps/mobile/src/features/home/HomeScreen.tsx
 +++ b/apps/mobile/src/features/home/HomeScreen.tsx
 @@ -1,5 +1,6 @@
@@ -96,10 +98,10 @@ index 7b951e0b8c..aab8fd5ced 100644
 +    canStart: (id) => rowPermissionsByEnvironmentId.get(id)?.canGroupThreads === true,
 +    environmentLabel: (id) => environmentLabelsById.get(id) ?? null,
 +  });
-   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
-     useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
-   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
-@@ -730,6 +739,8 @@ export function HomeScreen(props: HomeScreenProps) {
+   const {
+     locale: snoozeMenuLocale,
+     minute: snoozePresetMinute,
+@@ -732,6 +741,8 @@ export function HomeScreen(props: HomeScreenProps) {
            snoozePresetSettings={snoozePresetsByEnvironmentId.get(item.heading.environmentIds[0]!)}
            actions={props.bulkActions}
            onToggle={toggleThreadGroup}
@@ -108,7 +110,7 @@ index 7b951e0b8c..aab8fd5ced 100644
            pane={sidebarSurface ? "sidebar" : "screen"}
          />
        );
-@@ -894,6 +905,7 @@ export function HomeScreen(props: HomeScreenProps) {
+@@ -892,6 +903,7 @@ export function HomeScreen(props: HomeScreenProps) {
      titleRegenerationEnvironmentIds,
      snoozePresetsByEnvironmentId,
      rowPermissionsByEnvironmentId,
@@ -117,24 +119,26 @@ index 7b951e0b8c..aab8fd5ced 100644
      searchQuery: props.searchQuery,
      selectedThreadKey,
 diff --git a/apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx b/apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx
-index 8694c6f43e..3bb47abdf5 100644
+index ac6730ba59..37eb1aaff6 100644
 --- a/apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx
 +++ b/apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx
-@@ -15,6 +15,8 @@ import { openSettings } from "../../settings/settings-navigation";
- import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
+@@ -16,6 +16,8 @@ import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
  import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
  import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
+ import { readNewThreadProject } from "../../../state/new-thread-project";
 +import { threadGroupDraftRouteParams } from "../../threads/threadGroupNewThread";
 +import type { ThreadGroup } from "@t3tools/contracts";
  
  type Route = { readonly name: string; readonly params?: object };
  
-@@ -63,13 +65,14 @@ export function WorkspaceThreadSidebar() {
+@@ -64,14 +66,15 @@ export function WorkspaceThreadSidebar() {
        selectedThreadKey={selectedThread}
        onOpenSettings={() => openWorkspaceTab("settings")}
        onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
--      onNewThreadInProject={(project: EnvironmentProject) =>
-+      onNewThreadInProject={(project: EnvironmentProject, group?: ThreadGroup) =>
+-      onNewThreadInProject={(folderProject: EnvironmentProject) => {
+-        const project = readNewThreadProject(folderProject);
++      onNewThreadInProject={(folderProject: EnvironmentProject, group?: ThreadGroup) => {
++        const project = group ? folderProject : readNewThreadProject(folderProject);
          selectThreadRoute({
            draft: {
              requestId: uuidv4(),
@@ -143,8 +147,8 @@ index 8694c6f43e..3bb47abdf5 100644
              title: project.title,
 +            ...threadGroupDraftRouteParams(group),
            },
-         })
-       }
+         });
+       }}
 diff --git a/apps/mobile/src/features/threads/NewTaskDraftRouteScreen.tsx b/apps/mobile/src/features/threads/NewTaskDraftRouteScreen.tsx
 index db7ca04ecc..5272b465e2 100644
 --- a/apps/mobile/src/features/threads/NewTaskDraftRouteScreen.tsx
@@ -166,7 +170,7 @@ index db7ca04ecc..5272b465e2 100644
        )}
      </>
 diff --git a/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx b/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
-index d175af57e9..ba3b92b592 100644
+index 82e3bc29f2..490e91eee2 100644
 --- a/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
 +++ b/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
 @@ -6,6 +6,7 @@ import { DraftThreadHeader } from "./DraftThreadHeader";
@@ -186,7 +190,7 @@ index d175af57e9..ba3b92b592 100644
  
  import * as Dialog from "../../components/ui/Dialog";
  import { useAtomValue } from "@effect/atom-react";
-@@ -167,6 +168,7 @@ export function NewTaskDraftScreen(props: {
+@@ -168,6 +169,7 @@ export function NewTaskDraftScreen(props: {
    };
    readonly draftId?: string;
    readonly incomingShareId?: string;
@@ -194,7 +198,7 @@ index d175af57e9..ba3b92b592 100644
  }) {
    const gt = useGT();
    const m = useMessages();
-@@ -708,7 +710,9 @@ export function NewTaskDraftScreen(props: {
+@@ -709,7 +711,9 @@ export function NewTaskDraftScreen(props: {
      }
      // Persist locally before clearing or leaving the draft; server setup runs on the thread.
      flow.setSubmitting(true);
@@ -289,7 +293,7 @@ index 0000000000..35b66968bb
 +  );
 +}
 diff --git a/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx b/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
-index 9a11d5d9c4..3cb7abc099 100644
+index cd40bc9e87..c212300d7a 100644
 --- a/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
 +++ b/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
 @@ -1,5 +1,7 @@
@@ -320,10 +324,10 @@ index 9a11d5d9c4..3cb7abc099 100644
 +    canStart: (id) => rowPermissionsByEnvironmentId.get(id)?.canGroupThreads === true,
 +    environmentLabel: (id) => environmentLabelsById.get(id) ?? null,
 +  });
-   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
-     useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
-   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
-@@ -532,6 +541,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
+   const {
+     locale: snoozeMenuLocale,
+     minute: snoozePresetMinute,
+@@ -534,6 +543,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
      titleRegenerationEnvironmentIds,
      snoozePresetsByEnvironmentId,
      rowPermissionsByEnvironmentId,
@@ -331,7 +335,7 @@ index 9a11d5d9c4..3cb7abc099 100644
      threadSearchMatchByKey,
      rowLayout,
      threadSwipes,
-@@ -707,6 +717,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
+@@ -705,6 +715,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
              snoozePresetSettings={snoozePresetsByEnvironmentId.get(item.heading.environmentIds[0]!)}
              actions={threadListActions}
              onToggle={toggleThreadGroup}
@@ -341,10 +345,10 @@ index 9a11d5d9c4..3cb7abc099 100644
            />
          );
 diff --git a/apps/mobile/src/features/threads/thread-list-items.tsx b/apps/mobile/src/features/threads/thread-list-items.tsx
-index 1a1cc5e028..da57e42d75 100644
+index fb3f820434..1ff01d5f28 100644
 --- a/apps/mobile/src/features/threads/thread-list-items.tsx
 +++ b/apps/mobile/src/features/threads/thread-list-items.tsx
-@@ -166,6 +166,8 @@ import {
+@@ -169,6 +169,8 @@ import {
  } from "./ThreadHostPressureIcon";
  import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
  import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -353,7 +357,7 @@ index 1a1cc5e028..da57e42d75 100644
  import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
  import {
    resolveSidebarRowLines,
-@@ -788,6 +790,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
+@@ -791,6 +793,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
    readonly actions: ThreadGroupHeadingActions;
    readonly pane?: "screen" | "sidebar";
    readonly onToggle: (heading: ThreadListGroupHeading) => void;
@@ -362,7 +366,7 @@ index 1a1cc5e028..da57e42d75 100644
  }) {
    const gt = useGT();
    const m = useMessages();
-@@ -807,7 +811,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
+@@ -810,7 +814,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
      theme[sidebarPane ? "--color-drawer-foreground-muted" : "--color-foreground-muted"],
    );
    const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
@@ -370,7 +374,7 @@ index 1a1cc5e028..da57e42d75 100644
    const settled = heading.section === "settled";
    const snoozed = heading.section === "snoozed";
    const pinned = heading.section === "pinned";
-@@ -909,7 +912,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
+@@ -912,7 +915,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
        },
      )}`,
      ...(props.sharedWakeLabelText ? [props.sharedWakeLabelText] : []),
@@ -378,7 +382,7 @@ index 1a1cc5e028..da57e42d75 100644
    ].join(", ");
    return (
      <View
-@@ -984,21 +986,17 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
+@@ -987,21 +989,17 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
                </Text>
              </View>
            ) : null}

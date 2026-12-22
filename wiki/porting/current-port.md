@@ -1,12 +1,12 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-21
+> Updated: 2026-12-22
 
 Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.18-nightly.20261221.6587 (`e6cb4d2b65`), the one in `covered-nightly.txt`.
+- Shared patches: `patches-port/` targets nightly 0.1.18-nightly.20261222.6614 (`6aaa08a8fb`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (30, gaps at `0013` and `0016`) and `patches-ios/` (20, gap at `0004`); a port applies 2 shared + 30 + 20 = 52 commits.
 - `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on a small line under every model picker row's name; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
