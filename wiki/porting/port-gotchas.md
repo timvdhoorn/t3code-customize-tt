@@ -8,7 +8,7 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6614: #62732 opens new threads on a machine with a usable provider (`readNewThreadProject`, web `readNewThreadProjectRef`); a group's + (ios `0013`, tt `0024`) starts on its own destination and skips it.
 - 6614: ae3f14f27c stops automatic downloads on metered connections; `0005`'s own download checks `networkCost.isMetered()` too.
 - 6614: #62217 memoizes mobile section sorters (`createMemoizedSectionThreadSorters`); ios `0011` keeps the import beside its own folder sections.
-- MessagesTimeline browser test "stays at the end when a shorter question..." is flaky (6158, and 6614 on devbox3 while devbox1 and mbp passed): rerun the checks.
+- MessagesTimeline browser test "stays at the end when a shorter question..." is flaky (6158, 6614 on devbox3 only): rerun.
 - 6600: `WorkspaceFileSystem` writes are `Effect.uninterruptible`; `0032` keeps `createOnly` inside it.
 - 6587: #62151 moved the host storage helpers to `@t3tools/client-runtime/host-storage`; `0011` keeps only its `ThreadDetailsCoreLoad` import.
 - 6587: upstream rewrote `apps/mobile/src/lib/storage.test.ts` to `it.effect` with a store per test; ios `0003`/`0008` preference tests follow, save-then-load and drop-invalid as two tests.
