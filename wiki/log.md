@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-22 remove | Preview Canvas deleted (Tim), with its outside-repo check; ours in #249, #252; source: github.com/zqkra/preview-canvas | porting/current-port.md | checks-tt.json, ported-prs.json
 - 2026-12-22 change | Patches ported to nightly 6614 | porting/current-port.md | patches-tt/, patches-ios/
 - 2026-12-22 fix | The export keeps patch numbers, gaps included | porting/port-gotchas.md | tests/test_export_numbers.py
 - 2026-12-21 remove | Single-column model picker deleted (Tim); builds already left it out, so nothing changes in the app | porting/current-port.md | skip-own.json, docs/fork-changes.md
