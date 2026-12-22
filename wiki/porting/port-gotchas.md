@@ -5,11 +5,13 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6627: #62756 stops background downloads on machines that are not always on (`DesktopAlwaysOn`); `0005`'s own download ignores it on purpose, a test holds that.
+- 6627: #62957 replaces the parent link in `ChatView` with `resolveThreadOrigin`; `0006` sets its `agent of`/`subagent of` label in `timelineOriginLink`.
+- 6627: #56412 adds `serverReportClientError` beside the push scopes in `RpcAuthorization.ts` (`0003`).
 - 6614: #62732 opens new threads on a machine with a usable provider (`readNewThreadProject`, web `readNewThreadProjectRef`); a group's + (ios `0013`, tt `0024`) starts on its own destination and skips it.
 - 6614: ae3f14f27c stops automatic downloads on metered connections; `0005`'s own download checks `networkCost.isMetered()` too.
 - 6614: #62217 memoizes mobile section sorters (`createMemoizedSectionThreadSorters`); ios `0011` keeps the import beside its own folder sections.
 - MessagesTimeline browser test "stays at the end when a shorter question..." is flaky (6158, 6614 on devbox3 only): rerun.
-- 6600: `WorkspaceFileSystem` writes are `Effect.uninterruptible`; `0032` keeps `createOnly` inside it.
 - 6587: #62151 moved the host storage helpers to `@t3tools/client-runtime/host-storage`; `0011` keeps only its `ThreadDetailsCoreLoad` import.
 - 6587: upstream rewrote `apps/mobile/src/lib/storage.test.ts` to `it.effect` with a store per test; ios `0003`/`0008` preference tests follow, save-then-load and drop-invalid as two tests.
 - 6559: #56959's head sits on #61365 (virtualised Agents lists); `0025` takes the PR head's `ThreadSubagentsPanel`/`ThreadAgentsScreen`.
@@ -102,8 +104,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
-- 5597: `msg` with values or context returns `string | Msg`; resolve it with `m()` before an `aria-label`. The resolver type is `M` from `gt-i18n` (`gt-i18n/types` is gone).
-- 5597: `managedProvider` gained a `published` gate and the Claude and Codex drivers `awaitEnrichmentOnRefresh`; the usage-limits patch keeps both beside `pollUsageLimits`.
 - On macOS `python3 -m unittest discover -s tests` has 4 failures and 1 error on `main` (`test_lint_step`, `test_platforms`, `test_port_flow`): compare against that baseline.
 - `git-guard` blocks `git add -A`/`git add .`, also in a port worktree; stage resolved files by name.
 - A blocked command runs nothing at all: check for conflict markers (`rg -n '^(<<<<<<<|>>>>>>>) '`) before `continue`.
