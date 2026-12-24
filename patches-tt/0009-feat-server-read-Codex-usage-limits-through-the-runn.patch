@@ -11,15 +11,15 @@ reader: once the session's app-server connection is initialized it asks
 account/rateLimits/read, times out after 3 seconds and never spawns or
 initializes anything itself.
 ---
- .../Adapters/CodexAdapter.test.ts             | 41 +++++++++++++++++++
- .../orchestration-v2/Adapters/CodexAdapter.ts | 30 +++++++++++++-
- 2 files changed, 70 insertions(+), 1 deletion(-)
+ .../Adapters/CodexAdapter.test.ts             | 43 +++++++++++++++++++
+ .../orchestration-v2/Adapters/CodexAdapter.ts | 24 +++++++++++
+ 2 files changed, 67 insertions(+)
 
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
-index be0cbb0be3..dd61d9ff99 100644
+index 74dd22da610..a97722a495f 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
-@@ -654,6 +654,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
+@@ -703,6 +703,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
      readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
      readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
      readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -27,7 +27,7 @@ index be0cbb0be3..dd61d9ff99 100644
      readonly models?: CodexAdapter.CodexAdapterOptions["models"];
      readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
      readonly promptSuggestions?: Effect.Effect<boolean>;
-@@ -689,6 +690,9 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
+@@ -738,6 +739,9 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
      },
      ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
      ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
@@ -37,14 +37,16 @@ index be0cbb0be3..dd61d9ff99 100644
      ...(options.models === undefined ? {} : { models: options.models }),
      digest: yield* Digest.Digest,
      fileSystem: yield* FileSystem.FileSystem,
-@@ -933,6 +937,43 @@ describe("CodexAdapter session lifecycle & initialize", () => {
+@@ -982,6 +986,45 @@ describe("CodexAdapter session lifecycle & initialize", () => {
          assert.isTrue(Option.isSome(settled) && failedOnDeadline(settled.value));
        }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
    );
 +  it.effect("reads fresh limits through the existing initialized session connection", () =>
 +    Effect.gen(function* () {
 +      let reader:
-+        | Effect.Effect<import("@t3tools/contracts").ServerProviderUsageLimits | undefined>
++        | Effect.Effect<
++            import("@t3tools/contracts/providerUsageLimits").ServerProviderUsageLimits | undefined
++          >
 +        | undefined;
 +      const { controller } = yield* openCodexHarness({
 +        scenario: "limits-only-existing-client",
@@ -82,40 +84,34 @@ index be0cbb0be3..dd61d9ff99 100644
  
  describe("CodexAdapter model, approvals, MCP & steering", () => {
 diff --git a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
-index 8f78646d63..a06913ed33 100644
+index aa24dea810b..d8a47d09f09 100644
 --- a/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
-@@ -42,6 +42,7 @@ import {
- } from "../../provider/CodexProvider.ts";
- import {
-   codexRateLimitsToUpdate,
+@@ -48,6 +48,7 @@ import {
+   codexUsageLimitResetAt,
+   activeCodexUsageLimit,
+   type CodexRateLimitSnapshot,
 +  codexRateLimitsToLimits,
-   mergeCodexRateLimits,
-   codexMessageResetAt,
-   codexTimeZone,
-@@ -110,6 +111,7 @@ import type {
-   ProviderTurnId,
-   ProviderInstanceId,
-   ResolvedMcpServer,
-+  ServerProviderUsageLimits,
+ } from "../../provider/codexUsageLimits.ts";
+ import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+ import {
+@@ -89,6 +90,7 @@ import type {
    RuntimeMode,
- } from "@t3tools/contracts";
- import * as CodexClient from "effect-codex-app-server/client";
-@@ -2378,7 +2380,12 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
-     Pick<CodexAdapterOptions, "viewedIdlePolicy">,
-   hooks: Pick<
-     CodexAdapterOptions,
--    "onUsageLimits" | "usageLogin" | "resolveRuntime" | "compatibility" | "models"
-+    | "onUsageLimits"
-+    | "usageLogin"
-+    | "resolveRuntime"
-+    | "compatibility"
-+    | "models"
+ } from "@t3tools/contracts/providerPolicy";
+ import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
++import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+ import type {
+   ServerProviderAuth,
+   ServerProviderCompatibilityAdvisory,
+@@ -2508,6 +2510,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
+     | "compatibility"
+     | "models"
+     | "skillNamesByCwd"
 +    | "registerUsageLimitsReader"
    > = {},
  ) {
    const clientFactory = yield* CodexAppServerClientFactory;
-@@ -2439,6 +2446,9 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
+@@ -2568,6 +2571,9 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
  export interface CodexAdapterOptions {
    readonly sampleUsage: CodexSampleUsage.CodexSampleUsage["Service"];
    readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
@@ -125,10 +121,10 @@ index 8f78646d63..a06913ed33 100644
    readonly instanceId: ProviderInstanceId;
    readonly settings: CodexSettings;
    readonly environment: NodeJS.ProcessEnv;
-@@ -2716,6 +2726,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
-             ),
-             withAppServerDeadline("config/read"),
-           );
+@@ -2919,6 +2925,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
+             Effect.logDebug("Codex skills read failed.").pipe(Effect.as(new Set<string>())),
+           ),
+         );
 +
 +        if (adapterOptions.registerUsageLimitsReader) {
 +          yield* adapterOptions.registerUsageLimitsReader(
