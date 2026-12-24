@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-24 change | Patches ported to nightly 6720; 183 upstream commits, contracts and Effect barrels gone, own imports follow; none redundant | porting/port-gotchas.md | patches-port/, patches-tt/, patches-ios/
 - 2026-12-24 change | Patches ported to nightly 6683; 6 conflicts; #56959 closed upstream, kept (Tim), its paging now in an own file | porting/current-port.md | patches-tt/0025, ported-prs.json
 - 2026-12-22 change | Patches ported to nightly 6640; mobile list patches on the shared builder, #56959 at `700d14dfa898`; none redundant | porting/current-port.md | ported-prs.json
 - 2026-12-22 change | Patches ported to nightly 6627; 3 conflicts (push scopes, update harness, parent link in ChatView) | porting/current-port.md | patches-tt/, patches-ios/

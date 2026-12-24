@@ -5,6 +5,12 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6720: #64051 removed the `@t3tools/contracts` root export: import `@t3tools/contracts/<module>`, also in `import()` types.
+- 6720: a new contract module needs an entry in `packages/contracts/package.json` `exports` (`threadActivity`, `threadTtmode`).
+- 6720: #64050 bans Effect barrels (`from "effect"`): one namespace import per module.
+- 6720: #61029 retries Add to group with `attempt`/`creating` around `setGroups`; `0028` passes `lead` in that call.
+- 6720: #64073 clears the search before it closes the automation editor; `0031` clears `new` there too.
+- 6720: #62881 adds `accessRow` to mobile settings; ios `0005` puts the notifications row below it.
 - 6683: #63573 removed `includeEarlier`/`earlierLimit` and `primaryRows` from `deriveThreadSubagentsOverview`; `0025` splits `rows` itself in `threadSubagentsEarlier.ts`.
 - 6683: #63822 merged settle and archive into `closeThread`/`closeThreadIfUnchanged` (`action`); `0002` sends `settledBy` only for `settle`.
 - 6683: #64005 adds `skillNamesByCwd` to the Codex driver and adapter, beside the usage-limits reader (shared patch, `0009`).
@@ -93,17 +99,12 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5812: upstream's mobile folders (#49717) use `projectFolders` (`groups`, `buildProjectFolderSections`, `v2-project-folder` rows).
 - 5812: the iOS stack must typecheck without a skipped own patch: `checks` stops on it, so fix leftovers in the patch that adds them (0004 kept `savedConnectionsById` and a double import until 2026-12-06).
 - 5812: `formatContextWindowTokens(value, locale?)` takes the formatting locale (#49654); `patches-ios/0003` carries it into client-runtime.
-- 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.
 - 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
-- 5766: `PendingBackgroundWorkTurnItem` gained `origin?: string` and `subagentId` (f9785f114f); `patches-tt/0006` narrows `origin` to the subagent union.
-- 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
-- 5748: its entry points are `filterVisibleThreadListThreads`, `partitionThreadList` and `deriveThreadListShelves`.
-- 5748: `apps/mobile/src/lib/mobileTheme.ts` re-exports `packages/shared/src/mobileTheme.ts`; `threadActivity.ts` became `packages/client-runtime/src/work-log/threadFeed.ts`.
 - 5748: a formatter fixup on a line several patches sit beside conflicts once in its own commit and once in each later patch; resolve both to the wrapped line.
-- `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
+- `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
 - On macOS `python3 -m unittest discover -s tests` has 4 failures and 1 error on `main` (`test_lint_step`, `test_platforms`, `test_port_flow`): compare against that baseline.
 - `git-guard` blocks `git add -A`/`git add .`, also in a port worktree; stage resolved files by name.
 - A blocked command runs nothing at all: check for conflict markers (`rg -n '^(<<<<<<<|>>>>>>>) '`) before `continue`.
