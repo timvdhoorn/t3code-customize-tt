@@ -11,7 +11,7 @@ the user, or the user kept, pinned or snoozed it. Settles record settledBy
 through t3_thread_launch or create_threads record openedByThreadId (the
 server side of pingdotgg/t3code#16699).
 ---
- ...rchestratorMcpService.childThreads.test.ts | 182 ++++++
+ ...rchestratorMcpService.childThreads.test.ts | 186 ++++++
  apps/server/src/mcp/OrchestratorMcpService.ts |   1 +
  .../project/handlers.childThreads.test.ts     | 109 ++++
  .../src/mcp/toolkits/project/handlers.test.ts |   1 +
@@ -21,7 +21,7 @@ server side of pingdotgg/t3code#16699).
  .../SubagentProjection.childThreads.test.ts   |  84 +++
  .../ThreadLaunchService.test.ts               |  21 +
  .../orchestration-v2/ThreadLaunchService.ts   |   4 +
- .../ThreadManagementService.test.ts           |  30 +
+ .../ThreadManagementService.test.ts           |  31 +
  .../ThreadManagementService.ts                |   2 +
  ...lementService.childThreads.service.test.ts | 575 ++++++++++++++++++
  ...readSettlementService.childThreads.test.ts | 118 ++++
@@ -32,7 +32,7 @@ server side of pingdotgg/t3code#16699).
  ...hestrationV2ShellWire.childThreads.test.ts | 136 +++++
  .../contracts/src/orchestrationV2ShellWire.ts |   2 +
  .../src/server/subagentProjection.ts          |   1 +
- 21 files changed, 1443 insertions(+), 6 deletions(-)
+ 21 files changed, 1448 insertions(+), 6 deletions(-)
  create mode 100644 apps/server/src/mcp/OrchestratorMcpService.childThreads.test.ts
  create mode 100644 apps/server/src/mcp/toolkits/project/handlers.childThreads.test.ts
  create mode 100644 apps/server/src/orchestration-v2/SubagentProjection.childThreads.test.ts
@@ -42,10 +42,10 @@ server side of pingdotgg/t3code#16699).
 
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.childThreads.test.ts b/apps/server/src/mcp/OrchestratorMcpService.childThreads.test.ts
 new file mode 100644
-index 0000000000..2bccbc22f5
+index 0000000000..2af1d67d1d
 --- /dev/null
 +++ b/apps/server/src/mcp/OrchestratorMcpService.childThreads.test.ts
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,186 @@
 +import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { assert, describe, it } from "@effect/vitest";
@@ -68,6 +68,7 @@ index 0000000000..2bccbc22f5
 +import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 +import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 +import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import * as ServerConfig from "../config.ts";
 +import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 +import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 +import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -176,6 +177,9 @@ index 0000000000..2bccbc22f5
 +              NodeCrypto.layer,
 +              layerRegistry,
 +              layerSettings,
++              ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-create-main-thread-" }).pipe(
++                Layer.provide(NodeServices.layer),
++              ),
 +              providerRegistryLayer([
 +                providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
 +              ]),
@@ -229,10 +233,10 @@ index 0000000000..2bccbc22f5
 +  );
 +});
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index 8f7c460c80..a6187b2656 100644
+index 75dbea6e54..8b8d1f3016 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
-@@ -3872,6 +3872,7 @@ const make = Effect.gen(function* () {
+@@ -3904,6 +3904,7 @@ const make = Effect.gen(function* () {
                      : { linkOrigin: parent.thread.linkOrigin }),
                    launchedFrom: { threadId: scope.thread.threadId },
                    ...(initialMessage === undefined ? {} : { initialMessage }),
@@ -380,18 +384,18 @@ index dd7687f300..d82e1d2fed 100644
          creationSource: "mcp",
          ...(linkOrigin === undefined ? {} : { linkOrigin }),
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index dcd745f037..37d5d9ab22 100644
+index 14bb8eb0b7..0c1b80d08f 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -553,6 +553,7 @@ export interface OrchestratorV2Shape {
+@@ -571,6 +571,7 @@ export interface OrchestratorV2Shape {
      readonly expectedLatestRunId: RunId;
      readonly requestedAt: DateTime.Utc;
      readonly requestedSequence: number;
 +    readonly settledBy?: "agent" | "auto";
-   }) => Effect.Effect<"settled" | "superseded", OrchestratorV2Error>;
+   }) => Effect.Effect<"applied" | "superseded", OrchestratorV2Error>;
    readonly searchThreadStream: (
      input: OrchestrationV2SearchThreadInput,
-@@ -5012,6 +5013,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -5073,6 +5074,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
          rootThreadId: command.threadId,
          ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
        },
@@ -401,7 +405,7 @@ index dcd745f037..37d5d9ab22 100644
        forkedFrom: null,
        createdAt: now,
        updatedAt: now,
-@@ -6141,8 +6145,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -6216,8 +6220,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
            const wasPinned = thread.pinnedAt != null;
            const alreadySettled =
              thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
@@ -414,7 +418,7 @@ index dcd745f037..37d5d9ab22 100644
              settledOverride: "settled",
              settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
              // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
-@@ -18931,6 +18938,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -19172,6 +19179,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              type: "thread.settle",
              commandId: command.commandId,
              threadId: command.threadId,
@@ -422,19 +426,19 @@ index dcd745f037..37d5d9ab22 100644
              ...(command.settledAt === undefined ? {} : { settledAt: command.settledAt }),
            },
            events,
-@@ -20893,6 +20901,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-             commandId: input.commandId,
-             threadId: input.threadId,
-             expectedLatestRunId: input.expectedLatestRunId,
-+            ...(input.settledBy === undefined ? {} : { settledBy: input.settledBy }),
-           });
-           return "settled" as const;
-         }),
+@@ -21254,6 +21262,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+               commandId: input.commandId,
+               threadId: input.threadId,
+               expectedLatestRunId: input.expectedLatestRunId,
++              ...(input.settledBy === undefined ? {} : { settledBy: input.settledBy }),
+             });
+             return "applied" as const;
+           }
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index eefd426c9d..453af1e91e 100644
+index d369e30a8b..516496b193 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -2595,6 +2595,12 @@ export function threadShellFromProjection(
+@@ -2658,6 +2658,12 @@ export function threadShellFromProjection(
        ? {}
        : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
      lineage: projection.thread.lineage,
@@ -447,7 +451,7 @@ index eefd426c9d..453af1e91e 100644
      forkedFrom: projection.thread.forkedFrom,
      activeProviderThreadId: projection.thread.activeProviderThreadId,
      ...(projection.thread.historyOrigin === undefined
-@@ -2905,6 +2911,12 @@ function shellFromState(input: {
+@@ -2968,6 +2974,12 @@ function shellFromState(input: {
        ? {}
        : { activeOrderAt: input.state.thread.activeOrderAt ?? null }),
      lineage: input.state.thread.lineage,
@@ -602,15 +606,15 @@ index 0d32bc060a..61bcb1664f 100644
                  ? {}
                  : { importedNativeThread: input.importedNativeThread }),
 diff --git a/apps/server/src/orchestration-v2/ThreadManagementService.test.ts b/apps/server/src/orchestration-v2/ThreadManagementService.test.ts
-index 5d4b569114..39a2908eaf 100644
+index e5b25cb3c3..225d1afd7a 100644
 --- a/apps/server/src/orchestration-v2/ThreadManagementService.test.ts
 +++ b/apps/server/src/orchestration-v2/ThreadManagementService.test.ts
-@@ -941,3 +941,33 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
+@@ -1005,3 +1005,34 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
      }),
    );
  });
 +
-+it.effect("settleThread marks the thread as settled by its agent", () => {
++it.effect("closeThread marks a settled thread as settled by its agent", () => {
 +  const projectId = ProjectId.make("project:thread-management:settled-by");
 +  const threadId = ThreadId.make("thread:thread-management:settled-by");
 +  return Effect.gen(function* () {
@@ -630,7 +634,8 @@ index 5d4b569114..39a2908eaf 100644
 +      createdBy: "user",
 +      creationSource: "web",
 +    });
-+    yield* threads.settleThread({
++    yield* threads.closeThread({
++      action: "settle",
 +      threadId,
 +      commandId: CommandId.make("command:settled-by:settle"),
 +      byOwnAgent: false,
@@ -640,10 +645,10 @@ index 5d4b569114..39a2908eaf 100644
 +  }).pipe(Effect.provide(makeLayer()));
 +});
 diff --git a/apps/server/src/orchestration-v2/ThreadManagementService.ts b/apps/server/src/orchestration-v2/ThreadManagementService.ts
-index 7a82707b34..e216d9d317 100644
+index 0f22949099..ed8e49dc12 100644
 --- a/apps/server/src/orchestration-v2/ThreadManagementService.ts
 +++ b/apps/server/src/orchestration-v2/ThreadManagementService.ts
-@@ -1752,6 +1752,7 @@ const make = Effect.gen(function* () {
+@@ -1867,6 +1867,7 @@ const make = Effect.gen(function* () {
            expectedLatestRunId: latest.id,
            requestedAt,
            requestedSequence,
@@ -651,11 +656,11 @@ index 7a82707b34..e216d9d317 100644
          })
          .pipe(
            Effect.as(true),
-@@ -1794,6 +1795,7 @@ const make = Effect.gen(function* () {
-       type: "thread.settle",
+@@ -1919,6 +1920,7 @@ const make = Effect.gen(function* () {
+       type: `thread.${input.action}`,
        commandId: input.commandId,
        threadId: input.threadId,
-+      settledBy: "agent",
++      ...(input.action === "settle" ? { settledBy: "agent" as const } : {}),
      });
      return { sequence: result.sequence };
    });
@@ -1493,7 +1498,7 @@ index 2006760fee..5959e5efe9 100644
    } satisfies ThreadSettlementServiceV2["Service"];
  });
 diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
-index 8edf2e71e2..de45d6fc4b 100644
+index 087bcd6af5..e786b53428 100644
 --- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 +++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
 @@ -3585,6 +3585,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
@@ -1576,9 +1581,9 @@ index 8edf2e71e2..de45d6fc4b 100644
 +    }),
 +  );
 +
-   it.effect("settles a thread its own agent settled once the turn completes", () =>
-     Effect.gen(function* () {
-       const orchestrator = yield* Orchestrator.OrchestratorV2;
+   it.effect.each(["settle", "archive"] as const)(
+     "applies an agent's %s of its own thread once the turn completes",
+     (action) =>
 diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
 index 32b1c280e7..e04642db35 100644
 --- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
@@ -1594,7 +1599,7 @@ index 32b1c280e7..e04642db35 100644
    "apps/web/src/browser/ElectronBrowserHost.browser.test.tsx",
    "apps/web/src/browser/ServerBrowserSurface.browser.test.tsx",
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 0cdc948cb9..7eb4c2d3e8 100644
+index 1137505fce..6e21965baa 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
 @@ -637,6 +637,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
@@ -1606,7 +1611,7 @@ index 0cdc948cb9..7eb4c2d3e8 100644
    forkedFrom: Schema.NullOr(
      Schema.Union([
        Schema.Struct({ type: Schema.Literal("run"), threadId: ThreadId, runId: RunId }),
-@@ -2790,6 +2792,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
+@@ -2803,6 +2805,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    /** Issues linked to this thread; optional so pre-linking servers still decode. */
    issues: Schema.optional(Schema.Array(ThreadIssueLink)),
    lineage: OrchestrationV2AppThreadLineage,
@@ -1615,7 +1620,7 @@ index 0cdc948cb9..7eb4c2d3e8 100644
    forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
    activeProviderThreadId: Schema.NullOr(ProviderThreadId),
    historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
-@@ -2888,6 +2892,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
+@@ -2901,6 +2905,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
    branchPullRequest: OrchestrationV2ThreadShell.fields.branchPullRequest,
    issues: OrchestrationV2ThreadShell.fields.issues,
    lineage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.lineage),
@@ -1624,7 +1629,7 @@ index 0cdc948cb9..7eb4c2d3e8 100644
    forkedFrom: Schema.optionalKey(OrchestrationV2ThreadShell.fields.forkedFrom),
    activeProviderThreadId: Schema.optionalKey(
      OrchestrationV2ThreadShell.fields.activeProviderThreadId,
-@@ -3637,6 +3643,7 @@ export const OrchestrationV2Command = Schema.Union([
+@@ -3659,6 +3665,7 @@ export const OrchestrationV2Command = Schema.Union([
      launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
      /** Only the server sets this, for a thread that is a workflow run's agent step. */
      workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
@@ -1632,7 +1637,7 @@ index 0cdc948cb9..7eb4c2d3e8 100644
      importedNativeThread: Schema.optional(
        Schema.Struct({
          ref: Schema.Struct({
-@@ -3700,6 +3707,7 @@ export const OrchestrationV2Command = Schema.Union([
+@@ -3722,6 +3729,7 @@ export const OrchestrationV2Command = Schema.Union([
      threadId: ThreadId,
      expectedLatestRunId: Schema.optional(RunId),
      settledAt: Schema.optional(Schema.DateTimeUtc),

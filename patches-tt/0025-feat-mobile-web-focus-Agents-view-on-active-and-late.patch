@@ -7,7 +7,7 @@ Subject: [PATCH 23/29] feat(mobile,web): focus Agents view on active and
 Port of upstream pingdotgg/t3code#56959 (head 2fc66f3ca35a).
 ---
  .../features/thread/ThreadAgentsScreen.tsx    | 204 +++++++++++++-----
- .../features/threads/ThreadAgentsSheet.tsx    |  74 ++++++-
+ .../features/threads/ThreadAgentsSheet.tsx    |  80 ++++++-
  apps/mobile/src/i18n/translations/de.json     |   2 +
  apps/mobile/src/i18n/translations/en.json     |   2 +
  apps/mobile/src/i18n/translations/es.json     |   2 +
@@ -19,7 +19,7 @@ Port of upstream pingdotgg/t3code#56959 (head 2fc66f3ca35a).
  apps/mobile/src/i18n/translations/ru.json     |   2 +
  apps/mobile/src/i18n/translations/sv.json     |   2 +
  apps/mobile/src/i18n/translations/zh.json     |   2 +
- .../components/chat/ThreadSubagentsPanel.tsx  |  92 +++++++-
+ .../components/chat/ThreadSubagentsPanel.tsx  |  98 ++++++++-
  apps/web/src/i18n/translations/de.json        |   5 +-
  apps/web/src/i18n/translations/en.json        |   3 +
  apps/web/src/i18n/translations/es.json        |   5 +-
@@ -31,13 +31,27 @@ Port of upstream pingdotgg/t3code#56959 (head 2fc66f3ca35a).
  apps/web/src/i18n/translations/ru.json        |   5 +-
  apps/web/src/i18n/translations/sv.json        |   5 +-
  apps/web/src/i18n/translations/zh.json        |   5 +-
- 25 files changed, 372 insertions(+), 77 deletions(-)
+ packages/client-runtime/package.json          |   1 +
+ .../src/state/threadSubagents.ts              |   2 +-
+ .../src/state/threadSubagentsEarlier.test.ts  | 184 ++++++++++++++++
+ .../src/state/threadSubagentsEarlier.ts       |  69 ++++++
+ 29 files changed, 637 insertions(+), 80 deletions(-)
+ create mode 100644 packages/client-runtime/src/state/threadSubagentsEarlier.test.ts
+ create mode 100644 packages/client-runtime/src/state/threadSubagentsEarlier.ts
 
 diff --git a/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx b/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
-index 6cb8f76fe1..97fe14547e 100644
+index 6cb8f76fe1..02ad44ec42 100644
 --- a/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
 +++ b/apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx
-@@ -249,6 +249,8 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
+@@ -17,6 +17,7 @@ import {
+   type ThreadSubagentOverviewRow,
+   type ThreadTurnSubagents,
+ } from "@t3tools/client-runtime/state/thread-subagents";
++import { pageEarlierSubagents } from "@t3tools/client-runtime/state/thread-subagents-earlier";
+ import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+ import type {
+   EnvironmentId,
+@@ -249,6 +250,8 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
    return sections;
  }
  
@@ -46,7 +60,7 @@ index 6cb8f76fe1..97fe14547e 100644
  type AgentTreeContext = {
    readonly environmentId: EnvironmentId;
    readonly reach: ReturnType<typeof useLinkedThreadReach>;
-@@ -454,6 +456,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
+@@ -454,6 +457,9 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
      threadId,
    }));
  
@@ -56,24 +70,28 @@ index 6cb8f76fe1..97fe14547e 100644
    useMountThreadFamily(threadRef, "sheet");
    const familyReadState = threadFamilyRead(
      useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
-@@ -492,11 +497,28 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
-         projection: subagentsSource,
-         shells: descendantShells,
-         childShellsComplete: familyReadState === "settled",
+@@ -485,7 +491,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
+     return map;
+   }, [descendantShells, parentShell]);
+ 
+-  const overview = useMemo(
++  const allAgents = useMemo(
+     () =>
+       deriveThreadSubagentsOverview({
+         currentThreadId: threadRef.threadId,
+@@ -496,7 +502,23 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
+       }),
+     [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+   );
+-  const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
++  const overview = useMemo(
++    () =>
++      pageEarlierSubagents(allAgents, {
++        projection: subagentsSource,
 +        includeEarlier: showEarlier,
 +        earlierLimit,
-         resolve: m,
-       }),
--    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
-+    [
-+      descendantShells,
-+      earlierLimit,
-+      familyReadState,
-+      m,
-+      showEarlier,
-+      subagentsSource,
-+      threadRef.threadId,
-+    ],
++      }),
++    [allAgents, earlierLimit, showEarlier, subagentsSource],
 +  );
 +  const primarySections = useMemo(
 +    () => agentSections(overview.primaryRows),
@@ -82,8 +100,7 @@ index 6cb8f76fe1..97fe14547e 100644
 +  const earlierSections = useMemo(
 +    () => (showEarlier ? agentSections(overview.earlierRows) : []),
 +    [overview.earlierRows, showEarlier],
-   );
--  const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
++  );
    const reachSubagents = useMemo(
      () => [
        ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
@@ -287,10 +304,18 @@ index 6cb8f76fe1..97fe14547e 100644
        </ScrollPage>
      </View>
 diff --git a/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx b/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
-index cff83c8eea..f90b66598e 100644
+index cff83c8eea..53d9050dc7 100644
 --- a/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
 +++ b/apps/mobile/src/features/threads/ThreadAgentsSheet.tsx
-@@ -35,8 +35,10 @@ import { StyleSheet, View } from "react-native";
+@@ -11,6 +11,7 @@ import {
+   type ThreadSubagentOverviewRow,
+   type ThreadTurnSubagents,
+ } from "@t3tools/client-runtime/state/thread-subagents";
++import { pageEarlierSubagents } from "@t3tools/client-runtime/state/thread-subagents-earlier";
+ import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
+ import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+ import {
+@@ -35,8 +36,10 @@ import { StyleSheet, View } from "react-native";
  import { useSafeAreaInsets } from "react-native-safe-area-context";
  
  import { AppBar } from "../../components/ui/AppBar";
@@ -301,7 +326,7 @@ index cff83c8eea..f90b66598e 100644
  import { AppText as Text } from "../../components/ui/AppText";
  import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
  import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
-@@ -66,6 +68,7 @@ import { useLinkedThreadReach } from "../../state/linkedThread";
+@@ -66,6 +69,7 @@ import { useLinkedThreadReach } from "../../state/linkedThread";
  import { useOpenThreadInspector } from "./thread-inspector-navigation";
  import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
  
@@ -309,7 +334,7 @@ index cff83c8eea..f90b66598e 100644
  const CARD_RADIUS = LIST_SECTION_RADIUS;
  
  type AgentNode = {
-@@ -96,6 +99,13 @@ type AgentsListItem =
+@@ -96,6 +100,13 @@ type AgentsListItem =
        readonly group: SubagentWorkflowGroup;
        readonly subagent: OrchestrationV2Subagent;
        readonly gapBefore: boolean;
@@ -323,7 +348,7 @@ index cff83c8eea..f90b66598e 100644
      };
  
  /** Rebuilds the tree from rows flattened parent-first with their depth. */
-@@ -312,6 +322,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+@@ -312,6 +323,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
    const gt = useGT();
    const messages = useMessages();
  
@@ -333,16 +358,27 @@ index cff83c8eea..f90b66598e 100644
    useMountThreadFamily(target, "sheet");
    const familyReadState = threadFamilyRead(
      useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
-@@ -341,6 +354,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+@@ -336,13 +350,18 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+     shellsById.set(shell.id, shell);
+   }
+ 
+-  const overview = deriveThreadSubagentsOverview({
++  const allAgents = deriveThreadSubagentsOverview({
+     currentThreadId: target.threadId,
      projection: subagentsSource,
      shells: descendantShells,
      childShellsComplete: familyReadState === "settled",
-+    includeEarlier: showEarlier,
-+    earlierLimit,
      resolve: messages,
    });
++  const overview = pageEarlierSubagents(allAgents, {
++    projection: subagentsSource,
++    includeEarlier: showEarlier,
++    earlierLimit,
++  });
    const reachSubagents = [
-@@ -418,7 +433,19 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+     ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
+     ...[...overview.workflowMemberDescendants.values()].flatMap((descendants) =>
+@@ -418,7 +437,19 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
      onOpen: openChildThread,
    };
  
@@ -363,7 +399,7 @@ index cff83c8eea..f90b66598e 100644
  
    const content = (
      <LegendList
-@@ -434,6 +461,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+@@ -434,6 +465,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
        keyExtractor={(item) => item.key}
        estimatedItemSize={76}
        recycleItems
@@ -376,7 +412,7 @@ index cff83c8eea..f90b66598e 100644
        // UIKit must inset content beneath the floating translucent iOS header.
        contentInsetAdjustmentBehavior="automatic"
        contentContainerStyle={{
-@@ -465,6 +498,45 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
+@@ -465,6 +502,45 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
              </View>
            );
          }
@@ -423,10 +459,10 @@ index cff83c8eea..f90b66598e 100644
            <View
              className="overflow-hidden border-continuous border-border bg-grouped-card"
 diff --git a/apps/mobile/src/i18n/translations/de.json b/apps/mobile/src/i18n/translations/de.json
-index badeae07ef..1c59af0c9b 100644
+index 0b2fcc3aa6..53be2f0dd3 100644
 --- a/apps/mobile/src/i18n/translations/de.json
 +++ b/apps/mobile/src/i18n/translations/de.json
-@@ -7592,6 +7592,8 @@
+@@ -7609,6 +7609,8 @@
    "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
    "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
    "20102b1884591f73": "Noch keine Agenten",
@@ -436,10 +472,10 @@ index badeae07ef..1c59af0c9b 100644
    "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% verbraucht"],
 diff --git a/apps/mobile/src/i18n/translations/en.json b/apps/mobile/src/i18n/translations/en.json
-index 83a9c72c0b..955ad704ce 100644
+index a785c182b0..14ab5016ef 100644
 --- a/apps/mobile/src/i18n/translations/en.json
 +++ b/apps/mobile/src/i18n/translations/en.json
-@@ -6944,6 +6944,8 @@
+@@ -6961,6 +6961,8 @@
    "d26940b4c84bc412": "Could not pair directly",
    "cf60d69dc03bf548": "This route changed or was removed while pairing.",
    "20102b1884591f73": "No agents yet",
@@ -449,10 +485,10 @@ index 83a9c72c0b..955ad704ce 100644
    "9fb5b0ab2b41bf4d": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% used"],
 diff --git a/apps/mobile/src/i18n/translations/es.json b/apps/mobile/src/i18n/translations/es.json
-index e784c8a314..c7c65dc85d 100644
+index 1d1c176876..30a443002c 100644
 --- a/apps/mobile/src/i18n/translations/es.json
 +++ b/apps/mobile/src/i18n/translations/es.json
-@@ -7432,6 +7432,8 @@
+@@ -7449,6 +7449,8 @@
    "d26940b4c84bc412": "No se pudo emparejar directamente",
    "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
    "20102b1884591f73": "Aún no hay agentes",
@@ -462,10 +498,10 @@ index e784c8a314..c7c65dc85d 100644
    "9fb5b0ab2b41bf4d": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% usado"],
 diff --git a/apps/mobile/src/i18n/translations/fr.json b/apps/mobile/src/i18n/translations/fr.json
-index 9d53fc73ad..60fe5ad2f8 100644
+index 6780d8ca48..74249cc7a4 100644
 --- a/apps/mobile/src/i18n/translations/fr.json
 +++ b/apps/mobile/src/i18n/translations/fr.json
-@@ -7456,6 +7456,8 @@
+@@ -7473,6 +7473,8 @@
    "d26940b4c84bc412": "Impossible d’associer directement",
    "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
    "20102b1884591f73": "Pas encore d’agent",
@@ -475,10 +511,10 @@ index 9d53fc73ad..60fe5ad2f8 100644
    "9fb5b0ab2b41bf4d": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% utilisés"],
 diff --git a/apps/mobile/src/i18n/translations/ja.json b/apps/mobile/src/i18n/translations/ja.json
-index 2872f981f6..454f687224 100644
+index 358e525761..07fff6972e 100644
 --- a/apps/mobile/src/i18n/translations/ja.json
 +++ b/apps/mobile/src/i18n/translations/ja.json
-@@ -7446,6 +7446,8 @@
+@@ -7463,6 +7463,8 @@
    "d26940b4c84bc412": "直接ペアリングできませんでした",
    "cf60d69dc03bf548": "ペアリング中にこのルートが変更または削除されました。",
    "20102b1884591f73": "エージェントはまだいません",
@@ -488,10 +524,10 @@ index 2872f981f6..454f687224 100644
    "9fb5b0ab2b41bf4d": "使用制限バーを残量に応じて減らす代わりに、使用量に応じて0%から100%まで増やします。",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% 使用済み"],
 diff --git a/apps/mobile/src/i18n/translations/ko.json b/apps/mobile/src/i18n/translations/ko.json
-index c0df1284c6..e3e3e0d661 100644
+index 317f0f1a8a..f0e95cc211 100644
 --- a/apps/mobile/src/i18n/translations/ko.json
 +++ b/apps/mobile/src/i18n/translations/ko.json
-@@ -6716,6 +6716,8 @@
+@@ -6733,6 +6733,8 @@
    "d26940b4c84bc412": "직접 페어링하지 못했습니다",
    "cf60d69dc03bf548": "페어링 중에 이 경로가 변경되거나 삭제되었습니다.",
    "20102b1884591f73": "아직 에이전트 없음",
@@ -501,10 +537,10 @@ index c0df1284c6..e3e3e0d661 100644
    "9fb5b0ab2b41bf4d": "남은 할당량을 줄이는 대신 사용량에 따라 제한 막대를 0%에서 100%까지 채웁니다.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% 사용"],
 diff --git a/apps/mobile/src/i18n/translations/pl.json b/apps/mobile/src/i18n/translations/pl.json
-index 34187957de..cf881a4f83 100644
+index 9e9bc3bba8..c901acfd8b 100644
 --- a/apps/mobile/src/i18n/translations/pl.json
 +++ b/apps/mobile/src/i18n/translations/pl.json
-@@ -7983,6 +7983,8 @@
+@@ -8000,6 +8000,8 @@
    "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
    "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
    "20102b1884591f73": "Brak agentów",
@@ -514,10 +550,10 @@ index 34187957de..cf881a4f83 100644
    "9fb5b0ab2b41bf4d": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% wykorzystano"],
 diff --git a/apps/mobile/src/i18n/translations/pt-BR.json b/apps/mobile/src/i18n/translations/pt-BR.json
-index 6e1afe234d..98a250537a 100644
+index 70c08e36d1..0a7666ead6 100644
 --- a/apps/mobile/src/i18n/translations/pt-BR.json
 +++ b/apps/mobile/src/i18n/translations/pt-BR.json
-@@ -7398,6 +7398,8 @@
+@@ -7415,6 +7415,8 @@
    "d26940b4c84bc412": "Não foi possível parear diretamente",
    "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
    "20102b1884591f73": "Nenhum agente ainda",
@@ -527,10 +563,10 @@ index 6e1afe234d..98a250537a 100644
    "9fb5b0ab2b41bf4d": "Preencher as barras de limite de 0% a 100% usado em vez de esvaziar a cota restante.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% usado"],
 diff --git a/apps/mobile/src/i18n/translations/ru.json b/apps/mobile/src/i18n/translations/ru.json
-index 472314db7c..31fe7f70aa 100644
+index 4389862307..7eadf6eac3 100644
 --- a/apps/mobile/src/i18n/translations/ru.json
 +++ b/apps/mobile/src/i18n/translations/ru.json
-@@ -7831,6 +7831,8 @@
+@@ -7848,6 +7848,8 @@
    "d26940b4c84bc412": "Не удалось выполнить прямое сопряжение",
    "cf60d69dc03bf548": "Во время сопряжения этот маршрут был изменён или удалён.",
    "20102b1884591f73": "Агентов пока нет",
@@ -540,10 +576,10 @@ index 472314db7c..31fe7f70aa 100644
    "9fb5b0ab2b41bf4d": "Заполнять полосы лимитов от 0% до 100% расхода вместо уменьшения оставшегося объёма.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% израсходовано"],
 diff --git a/apps/mobile/src/i18n/translations/sv.json b/apps/mobile/src/i18n/translations/sv.json
-index fc086d0154..08a3ce6833 100644
+index fcd46c63e4..f0a2e8d403 100644
 --- a/apps/mobile/src/i18n/translations/sv.json
 +++ b/apps/mobile/src/i18n/translations/sv.json
-@@ -7196,6 +7196,8 @@
+@@ -7213,6 +7213,8 @@
    "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
    "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
    "20102b1884591f73": "Inga agenter än",
@@ -553,10 +589,10 @@ index fc086d0154..08a3ce6833 100644
    "9fb5b0ab2b41bf4d": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% använt"],
 diff --git a/apps/mobile/src/i18n/translations/zh.json b/apps/mobile/src/i18n/translations/zh.json
-index 52910a1724..d6e861e041 100644
+index cb9808db15..8752edff9a 100644
 --- a/apps/mobile/src/i18n/translations/zh.json
 +++ b/apps/mobile/src/i18n/translations/zh.json
-@@ -6495,6 +6495,8 @@
+@@ -6512,6 +6512,8 @@
    "d26940b4c84bc412": "无法直接配对",
    "cf60d69dc03bf548": "配对期间，此线路已更改或移除。",
    "20102b1884591f73": "还没有智能体",
@@ -566,10 +602,18 @@ index 52910a1724..d6e861e041 100644
    "9fb5b0ab2b41bf4d": "让用量限制条从已用 0% 增长到 100%，而不是随剩余额度减少。",
    "e888395725d21116": [{ "i": 1, "v": "v" }, "% 已用"],
 diff --git a/apps/web/src/components/chat/ThreadSubagentsPanel.tsx b/apps/web/src/components/chat/ThreadSubagentsPanel.tsx
-index 47af93dc4e..f1fde699d5 100644
+index 467b6caaf3..445ec3d2b2 100644
 --- a/apps/web/src/components/chat/ThreadSubagentsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadSubagentsPanel.tsx
-@@ -847,6 +847,18 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+@@ -24,6 +24,7 @@ import {
+   deriveThreadSubagentsOverview,
+   type ThreadSubagentOverviewRow,
+ } from "@t3tools/client-runtime/state/thread-subagents";
++import { pageEarlierSubagents } from "@t3tools/client-runtime/state/thread-subagents-earlier";
+ import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+ import {
+   AuthOrchestrationOperateScope,
+@@ -847,6 +848,18 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
    );
  }
  
@@ -588,7 +632,7 @@ index 47af93dc4e..f1fde699d5 100644
  function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
    const gt = useGT();
    const m = useMessages();
-@@ -874,6 +886,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+@@ -874,6 +887,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
      orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
    );
    const [stoppingId, setStoppingId] = useState<string | null>(null);
@@ -597,16 +641,28 @@ index 47af93dc4e..f1fde699d5 100644
    // Rows unmount as they scroll out of view, so what the user opened and closed is kept here.
    const [expandedWorkflows, setExpandedWorkflows] = useState<ReadonlyMap<string, boolean>>(
      () => new Map(),
-@@ -891,6 +905,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
-     reopenedRemoteTaskIds: reopenedRemoteTasks,
-     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+@@ -884,7 +899,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+ 
+   const currentThread = projection?.thread ?? currentShell?.source ?? null;
+-  const overview = deriveThreadSubagentsOverview({
++  const allAgents = deriveThreadSubagentsOverview({
+     currentThreadId: threadId,
+     projection,
+     shells: descendantShells,
+@@ -893,6 +908,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
      childShellsComplete: familyReadState === "settled",
-+    includeEarlier: showEarlier,
-+    earlierLimit,
      resolve: m,
    });
++  const overview = pageEarlierSubagents(allAgents, {
++    projection,
++    includeEarlier: showEarlier,
++    earlierLimit,
++  });
  
-@@ -938,7 +954,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+   // A workflow starts expanded when it is active as its row first appears, and stays as it is
+   // from then on, whether or not its row has been scrolled into view yet.
+@@ -938,7 +958,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
      }
    };
  
@@ -615,7 +671,7 @@ index 47af93dc4e..f1fde699d5 100644
      const loadingEmpty =
        familyReadState === "pending" ||
        (familyReadState !== "failed" &&
-@@ -979,6 +995,26 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+@@ -979,6 +999,26 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
      );
    }
  
@@ -642,7 +698,7 @@ index 47af93dc4e..f1fde699d5 100644
    return (
      <TooltipProvider>
        <PanelCtx
-@@ -1024,7 +1060,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+@@ -1024,7 +1064,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
          }}
        >
          <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
@@ -651,7 +707,7 @@ index 47af93dc4e..f1fde699d5 100644
              <div
                ref={(node) =>
                  setScrollElement(
-@@ -1035,13 +1071,57 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
+@@ -1035,13 +1075,57 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
              >
                {/* A long-running thread keeps every agent it ever started; only the rows in view
                  are mounted. */}
@@ -714,10 +770,10 @@ index 47af93dc4e..f1fde699d5 100644
                  drawDistance={480}
                />
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index a420ed36da..8947f7d317 100644
+index 347b5275d7..ecabf7d9fb 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -12787,6 +12787,9 @@
+@@ -12832,6 +12832,9 @@
    "dff03ea9a1e7f90c": "Rechtes Panel schließen",
    "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
    "ab3eb29c2afd79f9": "Eingabe erforderlich",
@@ -727,7 +783,7 @@ index a420ed36da..8947f7d317 100644
    "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
    "56a3cb02e961194c": "Noch keine Subagenten",
    "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
-@@ -12870,8 +12873,6 @@
+@@ -12915,8 +12918,6 @@
    "cdba86ce40c29852": "Übergeben",
    "1957ad8996a70911": ["In Warteschlange (#", ["position"], ", ", ["state", "select", { "locked": "gesperrt", "mergeable": "bereit zum Mergen", "other": "wartet auf Prüfungen", "queued": "wartet", "unmergeable": "Merge nicht möglich" }], ")"],
    "00965e5fc25107db": ["Unterbrechen (", ["shortcut"], ")"],
@@ -737,10 +793,10 @@ index a420ed36da..8947f7d317 100644
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 77626cb160..b61b2c16d0 100644
+index 0c57995bee..e8bd7b9c4e 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -12011,6 +12011,9 @@
+@@ -12048,6 +12048,9 @@
    "dff03ea9a1e7f90c": "Close right panel",
    "06dea1c0b1c820eb": "Open subagents in panel",
    "ab3eb29c2afd79f9": "Needs input",
@@ -751,10 +807,10 @@ index 77626cb160..b61b2c16d0 100644
    "56a3cb02e961194c": "No subagents yet",
    "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 64b7195f02..ace57fa29c 100644
+index f89d03799b..9471ab27f7 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -12538,6 +12538,9 @@
+@@ -12578,6 +12578,9 @@
    "dff03ea9a1e7f90c": "Cerrar el panel derecho",
    "06dea1c0b1c820eb": "Abrir subagentes en el panel",
    "ab3eb29c2afd79f9": "Necesita respuesta",
@@ -764,7 +820,7 @@ index 64b7195f02..ace57fa29c 100644
    "bb587c71ad619254": "No se pudieron cargar los subagentes",
    "56a3cb02e961194c": "Aún no hay subagentes",
    "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
-@@ -12621,8 +12624,6 @@
+@@ -12661,8 +12664,6 @@
    "cdba86ce40c29852": "Transferir",
    "1957ad8996a70911": ["En cola (#", ["position"], ", ", ["state", "select", { "locked": "bloqueada", "mergeable": "lista para fusionar", "other": "esperando comprobaciones", "queued": "en espera", "unmergeable": "no se puede fusionar" }], ")"],
    "00965e5fc25107db": ["Interrumpir (", ["shortcut"], ")"],
@@ -774,10 +830,10 @@ index 64b7195f02..ace57fa29c 100644
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 29ec0477e3..9d63f2ca6b 100644
+index 7efb26caca..1e444d0d7b 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -12611,6 +12611,9 @@
+@@ -12651,6 +12651,9 @@
    "dff03ea9a1e7f90c": "Fermer le panneau de droite",
    "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
    "ab3eb29c2afd79f9": "Réponse requise",
@@ -787,7 +843,7 @@ index 29ec0477e3..9d63f2ca6b 100644
    "bb587c71ad619254": "Impossible de charger les sous-agents",
    "56a3cb02e961194c": "Aucun sous-agent pour le moment",
    "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
-@@ -12694,8 +12697,6 @@
+@@ -12734,8 +12737,6 @@
    "cdba86ce40c29852": "Transférer",
    "1957ad8996a70911": ["En file d’attente (#", ["position"], ", ", ["state", "select", { "locked": "verrouillée", "mergeable": "prête à fusionner", "other": "en attente des vérifications", "queued": "en attente", "unmergeable": "fusion impossible" }], ")"],
    "00965e5fc25107db": ["Interrompre (", ["shortcut"], ")"],
@@ -797,10 +853,10 @@ index 29ec0477e3..9d63f2ca6b 100644
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
    "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index fef9c984b7..a0a55deed4 100644
+index 1252605e49..74942e481e 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -12627,6 +12627,9 @@
+@@ -12667,6 +12667,9 @@
    "dff03ea9a1e7f90c": "右パネルを閉じる",
    "06dea1c0b1c820eb": "サブエージェントをパネルで開く",
    "ab3eb29c2afd79f9": "入力待ち",
@@ -810,7 +866,7 @@ index fef9c984b7..a0a55deed4 100644
    "bb587c71ad619254": "サブエージェントを読み込めませんでした",
    "56a3cb02e961194c": "サブエージェントはまだありません",
    "1108860eb12b1a2c": "サブエージェント・プルリクエスト・変更のパネルを自動的に開く",
-@@ -12710,8 +12713,6 @@
+@@ -12750,8 +12753,6 @@
    "cdba86ce40c29852": "引き継ぐ",
    "1957ad8996a70911": ["キュー内 (#", ["position"], ", ", ["state", "select", { "locked": "ロック中", "mergeable": "マージ可能", "other": "チェック待ち", "queued": "待機中", "unmergeable": "マージ不可" }], ")"],
    "00965e5fc25107db": ["中断 (", ["shortcut"], ")"],
@@ -820,10 +876,10 @@ index fef9c984b7..a0a55deed4 100644
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
    "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 5679d2abdf..2006bc18bb 100644
+index 24f7dc0a8b..e2901374b8 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -11789,6 +11789,9 @@
+@@ -11822,6 +11822,9 @@
    "dff03ea9a1e7f90c": "오른쪽 패널 닫기",
    "06dea1c0b1c820eb": "패널에서 서브에이전트 열기",
    "ab3eb29c2afd79f9": "입력 필요",
@@ -833,7 +889,7 @@ index 5679d2abdf..2006bc18bb 100644
    "bb587c71ad619254": "서브에이전트를 불러올 수 없습니다",
    "56a3cb02e961194c": "아직 서브에이전트가 없습니다",
    "1108860eb12b1a2c": "서브에이전트, 풀 리퀘스트 및 변경 사항 패널 미리 열기",
-@@ -11872,8 +11875,6 @@
+@@ -11905,8 +11908,6 @@
    "cdba86ce40c29852": "전달",
    "1957ad8996a70911": ["대기열에 있음 (#", ["position"], ", ", ["state", "select", { "locked": "잠김", "mergeable": "병합 가능", "other": "검사 대기 중", "queued": "대기 중", "unmergeable": "병합 불가" }], ")"],
    "00965e5fc25107db": ["중단 (", ["shortcut"], ")"],
@@ -843,11 +899,11 @@ index 5679d2abdf..2006bc18bb 100644
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
    "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index 4f6cb181b6..ef22614ce6 100644
+index fedf216951..65e4ead883 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -4073,8 +4073,8 @@
-   "b80b9f86f2172c46": "Wszystkie projekty",
+@@ -4079,8 +4079,8 @@
+   "8e4a0116a2538d46": [["hidden", "plural", { "few": [["hidden"], " ukryte"], "many": [["hidden"], " ukrytych"], "one": [["hidden"], " ukryty"], "other": [["hidden"], " ukrytych"] }]],
    "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
    "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
 -  "d01cbbcbbb3545c6": "Przenieś w górę",
@@ -857,7 +913,7 @@ index 4f6cb181b6..ef22614ce6 100644
    "98fc8937fe327596": "Tytuł wątku nie może być pusty",
    "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
    "19180f7cff28da58": "Nie udało się dokończyć wątku",
-@@ -13273,6 +13273,9 @@
+@@ -13315,6 +13315,9 @@
    "dff03ea9a1e7f90c": "Zamknij prawy panel",
    "06dea1c0b1c820eb": "Otwórz subagentów w panelu",
    "ab3eb29c2afd79f9": "Wymaga odpowiedzi",
@@ -867,7 +923,7 @@ index 4f6cb181b6..ef22614ce6 100644
    "bb587c71ad619254": "Nie udało się załadować subagentów",
    "56a3cb02e961194c": "Brak subagentów",
    "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
-@@ -13356,8 +13359,6 @@
+@@ -13398,8 +13401,6 @@
    "cdba86ce40c29852": "Przekaż",
    "1957ad8996a70911": ["W kolejce (#", ["position"], ", ", ["state", "select", { "locked": "zablokowano", "mergeable": "gotowe do scalenia", "other": "oczekiwanie na testy", "queued": "oczekiwanie", "unmergeable": "nie można scalić" }], ")"],
    "00965e5fc25107db": ["Przerwij (", ["shortcut"], ")"],
@@ -877,10 +933,10 @@ index 4f6cb181b6..ef22614ce6 100644
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index cc9d26df48..ad62e5f37a 100644
+index bb684909d6..abbacac2d7 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -12500,6 +12500,9 @@
+@@ -12540,6 +12540,9 @@
    "dff03ea9a1e7f90c": "Fechar painel direito",
    "06dea1c0b1c820eb": "Abrir subagentes no painel",
    "ab3eb29c2afd79f9": "Precisa de resposta",
@@ -890,7 +946,7 @@ index cc9d26df48..ad62e5f37a 100644
    "bb587c71ad619254": "Não foi possível carregar os subagentes",
    "56a3cb02e961194c": "Nenhum subagente ainda",
    "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
-@@ -12583,8 +12586,6 @@
+@@ -12623,8 +12626,6 @@
    "cdba86ce40c29852": "Transferir",
    "1957ad8996a70911": ["Na fila (#", ["position"], ", ", ["state", "select", { "locked": "bloqueada", "mergeable": "pronta para mesclar", "other": "aguardando verificações", "queued": "aguardando", "unmergeable": "não é possível mesclar" }], ")"],
    "00965e5fc25107db": ["Interromper (", ["shortcut"], ")"],
@@ -900,10 +956,10 @@ index cc9d26df48..ad62e5f37a 100644
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index df18adf087..22cefe0c29 100644
+index 53db80375e..3c8a90dc05 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -13260,6 +13260,9 @@
+@@ -13300,6 +13300,9 @@
    "dff03ea9a1e7f90c": "Закрыть правую панель",
    "06dea1c0b1c820eb": "Открыть субагентов в панели",
    "ab3eb29c2afd79f9": "Нужен ответ",
@@ -913,7 +969,7 @@ index df18adf087..22cefe0c29 100644
    "bb587c71ad619254": "Не удалось загрузить субагентов",
    "56a3cb02e961194c": "Субагентов пока нет",
    "1108860eb12b1a2c": "Заранее открывать панели субагентов, пул-реквестов и изменений",
-@@ -13343,8 +13346,6 @@
+@@ -13383,8 +13386,6 @@
    "cdba86ce40c29852": "Передать",
    "1957ad8996a70911": ["В очереди (#", ["position"], ", ", ["state", "select", { "locked": "заблокировано", "mergeable": "готово к слиянию", "other": "ожидание проверок", "queued": "ожидание", "unmergeable": "слияние невозможно" }], ")"],
    "00965e5fc25107db": ["Прервать (", ["shortcut"], ")"],
@@ -923,10 +979,10 @@ index df18adf087..22cefe0c29 100644
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 8691e921cb..cba4a05ffc 100644
+index 76ad91c434..311d5629a3 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -12285,6 +12285,9 @@
+@@ -12322,6 +12322,9 @@
    "dff03ea9a1e7f90c": "Stäng högerpanelen",
    "06dea1c0b1c820eb": "Öppna subagenter i panelen",
    "ab3eb29c2afd79f9": "Behöver svar",
@@ -936,7 +992,7 @@ index 8691e921cb..cba4a05ffc 100644
    "bb587c71ad619254": "Kunde inte läsa in subagenter",
    "56a3cb02e961194c": "Inga subagenter ännu",
    "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
-@@ -12368,8 +12371,6 @@
+@@ -12405,8 +12408,6 @@
    "cdba86ce40c29852": "Lämna över",
    "1957ad8996a70911": ["I kö (#", ["position"], ", ", ["state", "select", { "locked": "låst", "mergeable": "redo att slås ihop", "other": "väntar på kontroller", "queued": "väntar", "unmergeable": "kan inte slås ihop" }], ")"],
    "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
@@ -946,10 +1002,10 @@ index 8691e921cb..cba4a05ffc 100644
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
    "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index dbf6b93116..36c84135f1 100644
+index 52694c175f..ddc7c84b18 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -11572,6 +11572,9 @@
+@@ -11609,6 +11609,9 @@
    "dff03ea9a1e7f90c": "关闭右侧面板",
    "06dea1c0b1c820eb": "在面板中打开子智能体",
    "ab3eb29c2afd79f9": "需要输入",
@@ -959,7 +1015,7 @@ index dbf6b93116..36c84135f1 100644
    "bb587c71ad619254": "无法加载子智能体",
    "56a3cb02e961194c": "暂无子智能体",
    "1108860eb12b1a2c": "自动打开子智能体、PR 与更改面板",
-@@ -11655,8 +11658,6 @@
+@@ -11692,8 +11695,6 @@
    "cdba86ce40c29852": "交接",
    "1957ad8996a70911": ["排队中 (#", ["position"], ", ", ["state", "select", { "locked": "已锁定", "mergeable": "可合并", "other": "等待检查", "queued": "等待中", "unmergeable": "无法合并" }], ")"],
    "00965e5fc25107db": ["中断 (", ["shortcut"], ")"],
@@ -968,3 +1024,293 @@ index dbf6b93116..36c84135f1 100644
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
    "a9de1f058a7e1f55": ["输出：", ["tokens"]],
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 37709d5365..e9046237d4 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -180,6 +180,7 @@
+     "./state/context-window": "./src/state/contextWindow.ts",
+     "./state/output-speed": "./src/state/outputSpeed.ts",
+     "./state/thread-subagents": "./src/state/threadSubagents.ts",
++    "./state/thread-subagents-earlier": "./src/state/threadSubagentsEarlier.ts",
+     "./state/thread-undo": "./src/state/threadUndo.ts",
+     "./state/thread-settled": "./src/state/threadSettled.ts",
+     "./state/thread-search": "./src/state/threadSearch.ts",
+diff --git a/packages/client-runtime/src/state/threadSubagents.ts b/packages/client-runtime/src/state/threadSubagents.ts
+index 2dbff3e15c..294fa12b75 100644
+--- a/packages/client-runtime/src/state/threadSubagents.ts
++++ b/packages/client-runtime/src/state/threadSubagents.ts
+@@ -604,7 +604,7 @@ export function hasAnyThreadSubagents(input: {
+   );
+ }
+ 
+-function resolveFocusSubagentRunId(
++export function resolveFocusSubagentRunId(
+   projection: Pick<Projection, "runs" | "subagents"> | null | undefined,
+   eligible: ReadonlyArray<Subagent>,
+ ): RunId | null {
+diff --git a/packages/client-runtime/src/state/threadSubagentsEarlier.test.ts b/packages/client-runtime/src/state/threadSubagentsEarlier.test.ts
+new file mode 100644
+index 0000000000..bafa0c8288
+--- /dev/null
++++ b/packages/client-runtime/src/state/threadSubagentsEarlier.test.ts
+@@ -0,0 +1,184 @@
++import { describe, expect, it } from "vite-plus/test";
++import {
++  NodeId,
++  ProviderDriverKind,
++  ProviderInstanceId,
++  RunId,
++  ThreadId,
++  type OrchestrationV2Subagent,
++  type OrchestrationV2ThreadShell,
++} from "@t3tools/contracts";
++import * as DateTime from "effect/DateTime";
++
++import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
++import { pageEarlierSubagents } from "./threadSubagentsEarlier.ts";
++
++const parentId = ThreadId.make("thread-1");
++const minute = (value: number) =>
++  DateTime.makeUnsafe(Date.parse("2026-06-20T00:00:00.000Z") + value * 60_000);
++
++function subagent(
++  id: string,
++  runId: string,
++  status: "running" | "completed",
++  startMinute: number,
++  endMinute = startMinute,
++): OrchestrationV2Subagent {
++  return {
++    id: NodeId.make(id),
++    threadId: parentId,
++    runId: RunId.make(runId),
++    parentNodeId: NodeId.make("node-1"),
++    origin: "app_owned",
++    createdBy: "agent",
++    driver: ProviderDriverKind.make("codex"),
++    providerInstanceId: ProviderInstanceId.make("codex"),
++    providerThreadId: null,
++    childThreadId: ThreadId.make(id),
++    nativeTaskRef: null,
++    prompt: "Do the thing",
++    title: "Worker",
++    model: "gpt-5.4",
++    status,
++    result: null,
++    startedAt: minute(startMinute),
++    completedAt: status === "running" ? null : minute(endMinute),
++    updatedAt: minute(endMinute),
++  };
++}
++
++const run = (ordinal: number, status: "running" | "completed") =>
++  ({ id: RunId.make(`run-${ordinal}`), status, ordinal, startedAt: minute(0) }) as never;
++
++const shell = (id: string, parentThreadId: string, status: "running" | "idle") =>
++  ({
++    id: ThreadId.make(id),
++    status,
++    activityRunStatus: status === "running" ? "running" : null,
++    lineage: {
++      parentThreadId: ThreadId.make(parentThreadId),
++      relationshipToParent: "subagent",
++      rootThreadId: parentId,
++    },
++    createdAt: minute(0),
++    updatedAt: minute(0),
++  }) as unknown as OrchestrationV2ThreadShell;
++
++function page(input: {
++  readonly runs: ReadonlyArray<never>;
++  readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
++  readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
++  readonly includeEarlier?: boolean;
++  readonly earlierLimit?: number;
++}) {
++  const projection = { runs: [...input.runs], subagents: [...input.subagents] };
++  return pageEarlierSubagents(
++    deriveThreadSubagentsOverview({
++      currentThreadId: parentId,
++      projection,
++      shells: input.shells ?? [],
++    }),
++    {
++      projection,
++      includeEarlier: input.includeEarlier ?? false,
++      earlierLimit: input.earlierLimit ?? 20,
++    },
++  );
++}
++
++const ids = (rows: ReadonlyArray<{ readonly childThreadId: ThreadId | null }>) =>
++  rows.map((row) => row.childThreadId);
++
++describe("pageEarlierSubagents", () => {
++  it("shows active and focus-turn agents first and pages the rest with exact counts", () => {
++    const runs = [run(1, "completed"), run(2, "running")];
++    const subagents = [
++      ...Array.from({ length: 40 }, (_, i) => subagent(`old-${i}`, "run-1", "completed", i)),
++      subagent("live", "run-2", "running", 60),
++      subagent("recent", "run-2", "completed", 60, 61),
++    ];
++
++    const collapsed = page({ runs, subagents });
++    expect(ids(collapsed.primaryRows)).toEqual(["live", "recent"]);
++    expect(collapsed.earlierRows).toEqual([]);
++    expect(collapsed.earlierCount).toBe(40);
++    expect(collapsed.remainingEarlierCount).toBe(40);
++    expect(collapsed.totalCount).toBe(42);
++    expect(collapsed.liveCount).toBe(1);
++    expect(collapsed.settledCount).toBe(41);
++
++    const paged = page({ runs, subagents, includeEarlier: true, earlierLimit: 10 });
++    expect(ids(paged.primaryRows)).toEqual(["live", "recent"]);
++    expect(ids(paged.earlierRows)).toEqual(Array.from({ length: 10 }, (_, i) => `old-${39 - i}`));
++    expect(paged.earlierCount).toBe(40);
++    expect(paged.remainingEarlierCount).toBe(30);
++    expect(paged.totalCount).toBe(42);
++  });
++
++  it("keeps a settled parent from an earlier turn in view while its child is active", () => {
++    const overview = page({
++      runs: [run(1, "completed"), run(2, "running")],
++      subagents: [
++        subagent("old", "run-1", "completed", 1),
++        subagent("current", "run-2", "running", 60),
++      ],
++      shells: [
++        shell("old", "thread-1", "idle"),
++        shell("current", "thread-1", "running"),
++        shell("grandchild", "old", "running"),
++      ],
++    });
++
++    expect(ids(overview.primaryRows)).toEqual(["current", "old", "grandchild"]);
++    expect(overview.earlierCount).toBe(0);
++  });
++
++  it("focuses the latest turn that launched agents when a newer turn had none", () => {
++    const overview = page({
++      runs: [run(1, "completed"), run(2, "completed"), run(3, "completed")],
++      subagents: [
++        subagent("turn-1", "run-1", "completed", 0, 120),
++        subagent("turn-2", "run-2", "completed", 60, 61),
++      ],
++    });
++
++    expect(ids(overview.primaryRows)).toEqual(["turn-2"]);
++    expect(overview.earlierCount).toBe(1);
++  });
++
++  it("pages whole subtrees and counts their nested agents", () => {
++    const overview = page({
++      runs: [run(1, "completed"), run(2, "completed")],
++      subagents: [
++        subagent("old-a", "run-1", "completed", 2),
++        subagent("old-b", "run-1", "completed", 1),
++        subagent("current", "run-2", "completed", 60),
++      ],
++      shells: [
++        shell("old-a", "thread-1", "idle"),
++        shell("old-b", "thread-1", "idle"),
++        shell("nested", "old-a", "idle"),
++        shell("current", "thread-1", "idle"),
++      ],
++      includeEarlier: true,
++      earlierLimit: 1,
++    });
++
++    expect(ids(overview.primaryRows)).toEqual(["current"]);
++    expect(ids(overview.earlierRows)).toEqual(["old-a", "nested"]);
++    expect(overview.earlierCount).toBe(3);
++    expect(overview.remainingEarlierCount).toBe(1);
++  });
++
++  it("keeps eight settled agents of the focus turn in view", () => {
++    const overview = page({
++      runs: [run(1, "completed")],
++      subagents: Array.from({ length: 11 }, (_, i) =>
++        subagent(`agent-${i}`, "run-1", "completed", i),
++      ),
++    });
++
++    expect(overview.primaryRows).toHaveLength(8);
++    expect(overview.earlierCount).toBe(3);
++  });
++});
+diff --git a/packages/client-runtime/src/state/threadSubagentsEarlier.ts b/packages/client-runtime/src/state/threadSubagentsEarlier.ts
+new file mode 100644
+index 0000000000..af9abf940e
+--- /dev/null
++++ b/packages/client-runtime/src/state/threadSubagentsEarlier.ts
+@@ -0,0 +1,69 @@
++import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
++
++import {
++  partitionProjectionSubagents,
++  resolveFocusSubagentRunId,
++  type ThreadSubagentOverviewRow,
++  type ThreadSubagentsOverview,
++} from "./threadSubagents.ts";
++
++const FOCUSED_SETTLED_SUBAGENT_LIMIT = 8;
++
++export interface ThreadSubagentsPagedOverview extends ThreadSubagentsOverview {
++  readonly primaryRows: ReadonlyArray<ThreadSubagentOverviewRow>;
++  readonly earlierRows: ReadonlyArray<ThreadSubagentOverviewRow>;
++  readonly earlierCount: number;
++  readonly remainingEarlierCount: number;
++}
++
++export function pageEarlierSubagents(
++  overview: ThreadSubagentsOverview,
++  input: {
++    readonly projection:
++      | Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">
++      | null
++      | undefined;
++    readonly includeEarlier: boolean;
++    readonly earlierLimit: number;
++  },
++): ThreadSubagentsPagedOverview {
++  const { eligible } = partitionProjectionSubagents(input.projection);
++  const focusRunId = resolveFocusSubagentRunId(input.projection, eligible);
++  const isInFocusTurn = ({ rawSubagent }: ThreadSubagentOverviewRow) =>
++    focusRunId === null ||
++    (rawSubagent !== null &&
++      (rawSubagent.runId === focusRunId ||
++        (rawSubagent.workflow !== undefined && rawSubagent.runId === null)));
++
++  const subtrees: ThreadSubagentOverviewRow[][] = [];
++  for (const row of overview.rows) {
++    if (row.depth === 0) subtrees.push([row]);
++    else subtrees.at(-1)?.push(row);
++  }
++
++  const primary: ThreadSubagentOverviewRow[][] = [];
++  const earlier: ThreadSubagentOverviewRow[][] = [];
++  let settledSlots = FOCUSED_SETTLED_SUBAGENT_LIMIT;
++  for (const subtree of subtrees) {
++    const root = subtree[0]!;
++    if (root.subtreeActive) {
++      primary.push(subtree);
++    } else if (settledSlots > 0 && isInFocusTurn(root)) {
++      primary.push(subtree);
++      settledSlots -= 1;
++    } else {
++      earlier.push(subtree);
++    }
++  }
++  if (primary.length === 0) primary.push(...earlier.splice(0, FOCUSED_SETTLED_SUBAGENT_LIMIT));
++
++  const earlierRows = input.includeEarlier ? earlier.slice(0, input.earlierLimit).flat() : [];
++  const earlierCount = earlier.reduce((count, subtree) => count + subtree.length, 0);
++  return {
++    ...overview,
++    primaryRows: primary.flat(),
++    earlierRows,
++    earlierCount,
++    remainingEarlierCount: earlierCount - earlierRows.length,
++  };
++}

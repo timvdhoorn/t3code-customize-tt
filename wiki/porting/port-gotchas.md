@@ -1,10 +1,15 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-22
+> Updated: 2026-12-24
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6683: #63573 removed `includeEarlier`/`earlierLimit` and `primaryRows` from `deriveThreadSubagentsOverview`; `0025` splits `rows` itself in `threadSubagentsEarlier.ts`.
+- 6683: #63822 merged settle and archive into `closeThread`/`closeThreadIfUnchanged` (`action`); `0002` sends `settledBy` only for `settle`.
+- 6683: #64005 adds `skillNamesByCwd` to the Codex driver and adapter, beside the usage-limits reader (shared patch, `0009`).
+- 6683: `OrchestratorMcpService` needs `ServerConfig`; `0002`'s `childThreads` test provides `ServerConfig.layerTest`.
+- 6683: #61866 shows running subagents on grouped mobile rows; ios `0014` stays, it follows the whole row setting.
 - 6640: #62970 deleted mobile's copy of the list builder; ios `0011` and `0015` hook into client-runtime's `threadListLayout.ts`, their tests import `@t3tools/client-runtime/state/thread-list`.
 - 6640: #62884 measures Machine load's CPU since the last snapshot (`lastSnapshotCpu`, `ids`); `0011` carries `perCpu` in both readings and looks up siblings after it.
 - 6640: `vp fmt` now formats the i18n catalogs, one line per entry (width 320), but keeps an expanded entry; collapse those by hand.
@@ -15,14 +20,13 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6614: #62732 opens new threads on a machine with a usable provider (`readNewThreadProject`, web `readNewThreadProjectRef`); a group's + (ios `0013`, tt `0024`) starts on its own destination and skips it.
 - 6614: ae3f14f27c stops automatic downloads on metered connections; `0005`'s own download checks `networkCost.isMetered()` too.
 - 6614: #62217 memoizes mobile section sorters (`createMemoizedSectionThreadSorters`); ios `0011` keeps the import beside its own folder sections.
-- MessagesTimeline browser test "stays at the end when a shorter question..." is flaky (6158, 6614 on devbox3 only): rerun.
+- MessagesTimeline browser tests are flaky under load: "stays at the end when a shorter question...", "keeps following a streaming turn..." (6683): rerun.
 - 6587: #62151 moved the host storage helpers to `@t3tools/client-runtime/host-storage`; `0011` keeps only its `ThreadDetailsCoreLoad` import.
 - 6587: upstream rewrote `apps/mobile/src/lib/storage.test.ts` to `it.effect` with a store per test; ios `0003`/`0008` preference tests follow, save-then-load and drop-invalid as two tests.
 - 6559: #61424 moved `SCRATCH_PROJECT_TITLE` to `scratchProjectTitle.ts`; #61472 adds `threadGroupPinnable` and pin targets.
 - 6559: #61292 reactors use `streamReactorEvents` (`0002` harness mocks it).
 - 6559: `useSideThreadTrigger` reads `useOwnerWindow`: SSR tests wrap in `OwnerWindowContext`.
 - 6533: #58684 uses `iosBundleIdentifier` for the keychain group in `app.config.ts`; ios `0001` keeps it.
-- 6517: `Orchestrator.settleThreadIfUnchanged` takes optional `settledBy`; `0002` passes `"agent"` through it.
 - 6517: `ServerSettingsService` gains `updateProjectSettingsOverrides` (own mocks add it); `useEnvironment` split into `useEnvironmentConnected`/`useEnvironmentLabel`.
 - 6517: #60777 formats every context token count with the locale; ios `0003` carries it into client-runtime `formatNumber`.
 - 6517: `ThreadRelationshipsPanel` skips rerenders with equal props: `kind.browser.test` renders a second screen for tooltips.
@@ -92,13 +96,9 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5812: `readRuntimeFields` in `ServerEnvironment.ts` holds `agentActivityPublishing` (and `alwaysOn`); `patches-tt/0003` folds the direct-push check into it.
 - 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
-- 5766: upstream deleted about 21k tests (#49319), whole files and single tests; a patch's edit to a deleted upstream test goes with it, a patch's own test stays.
-- 5766: an own test from a deleted file or test moves to a patch-owned file.
 - 5766: `PendingBackgroundWorkTurnItem` gained `origin?: string` and `subagentId` (f9785f114f); `patches-tt/0006` narrows `origin` to the subagent union.
-- 5766: iOS thread search is `useThreadListSearchMatches({ threads, projects, ... })` (#47191); `ThreadNavigationSidebar` no longer imports `useThreadSearch`.
 - 5748: upstream moved the sidebar's listing and partition rules to `packages/client-runtime/src/state/threadList.ts`; iOS builds its list from them too.
 - 5748: its entry points are `filterVisibleThreadListThreads`, `partitionThreadList` and `deriveThreadListShelves`.
-- 5748: the status helpers are `hasUnseenCompletion` and `resolveThreadListStatus` in `@t3tools/client-runtime/state/thread-status`; `Sidebar.logic.ts` no longer exports them.
 - 5748: `apps/mobile/src/lib/mobileTheme.ts` re-exports `packages/shared/src/mobileTheme.ts`; `threadActivity.ts` became `packages/client-runtime/src/work-log/threadFeed.ts`.
 - 5748: a formatter fixup on a line several patches sit beside conflicts once in its own commit and once in each later patch; resolve both to the wrapped line.
 - `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
