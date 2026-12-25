@@ -11,4 +11,4 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 ## Open
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.
-- devbox3 has no customized 6774: the build runs out of memory in lint, see [devbox3](machines/devbox3.md#memory).
+- devbox3 has no customized 6774: systemd-oomd kills the build when the machine is busy, see [devbox3](machines/devbox3.md#memory).
