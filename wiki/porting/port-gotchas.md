@@ -1,10 +1,17 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-24
+> Updated: 2026-12-25
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6774: #64466 moved the Cite buttons to `AssistantSelectionMenu`; `0015`'s tooltip and `citeShortcut` prop sit there.
+- 6774: #65481 adds a `notice` line to model rows (web, mobile); the limits line of `0030`/ios `0018` comes before it, `block` on web.
+- 6774: #64534 adds `overageAllowed` to usage windows beside the shared patch's fields; Copilot has monthly windows only, so `0030` shows none.
+- 6774: #65248 makes mobile `composerRowHeight` `null` until reported; ios `0016` keeps only its first-value remeasure.
+- 6774: `ClaudeAdapter` publishes usage through `providerTurnPayload` (#65206); `0012` spreads it in `publish`.
+- 6774: #65084 gives the context row `role="img"` and a spoken description; `0012` makes it a `button` when it expands.
+- 6774: the i18n catalogs append at the end again: keep upstream's block, append the patch's keys, drop repeated keys.
 - 6720: #64051 removed the `@t3tools/contracts` root export: import `@t3tools/contracts/<module>`, also in `import()` types.
 - 6720: a new contract module needs an entry in `packages/contracts/package.json` `exports` (`threadActivity`, `threadTtmode`).
 - 6720: #64050 bans Effect barrels (`from "effect"`): one namespace import per module.
@@ -84,22 +91,15 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6106: `0022` wraps `withPreviousProviderTurnUsage` (`providerTurnOutputSpeed.ts`).
 - 6106: adapter tests use `layerAdapterTest` instead of a hand-made `Layer.mergeAll`; `ProviderTurnControlService.test.ts` is gone (#53528).
 - 6004: upstream Working fade (#51706) adds `section` to `RowPosition` in `Sidebar.motion.ts`; `0017` measures it per folder row.
-- 5980: `V2LifecycleRow.kind.test.tsx` (`0006`) mocks `ChatMarkdown`; mobile: `subagentCardPreview`.
 - 5967: Subagents panel (#49751) is subagents only; `patches-tt/0002`, `0006` stay. Its mobile `ThreadAgentsSheet` omits `origin`: optional in `SubagentRow` (`patches-ios/0007`).
-- 5967: Cite toolbar (`0015`) portals into `portalContainer` (pop-outs, #49694).
 - 5927: upstream thread groups (#51000) add `threadGroupsEnabledAtom` to `createEnvironmentThreadShellAtoms`; own harnesses pass it in the patch that adds the test, not a later one.
-- 5927: settled group members stay adjacent (`adjacentGroupMembers` over `settledPage.visible`); Pinned takes `pinned` per head, since an unpinned group member sits there too.
 - 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
 - 5927: `checks` needs about 14 GB free on devbox1; under memory pressure systemd-oomd kills it (exit 137) and the worktree stays at `HEAD~<ios count>`: check it out at the tip before rerunning.
 - 5825: the compact shell wire (#48467) needs a `THREAD_SHELL_WIRE_POLICY` entry and an `OrchestrationV2ThreadShellPatch` field for every shell field; `patches-tt/0002` adds its two as `keep`.
 - 5825: the opening socket subscription also sends `compactShell`, `compactIds` and `acceptShellDeltas` (`SHELL_WIRE_FLAGS` in `shell-sync.test.ts`), beside `SUBSCRIBE_FLAGS`.
 - 5825: usage access (`needsUsageAccess`, #48546) wins in `applyUsageLimits` and `resolveUsageLimitsAfterProbe`; the shared usage-limits patch checks it before its merge.
 - 5825: Machine load reads `summarizeHostStorage` and per-disk `disks` (#49104) and pauses when hidden; `patches-tt/0011` keeps `cpuCoreUtilization` and its core rows beside them.
-- 5825: the sidebar list motion counts `draftIds`; `patches-tt/0017` keeps `draggedProjectFolderId === null` there.
-- 5812: upstream's mobile folders (#49717) use `projectFolders` (`groups`, `buildProjectFolderSections`, `v2-project-folder` rows).
 - 5812: the iOS stack must typecheck without a skipped own patch: `checks` stops on it, so fix leftovers in the patch that adds them (0004 kept `savedConnectionsById` and a double import until 2026-12-06).
-- 5812: `formatContextWindowTokens(value, locale?)` takes the formatting locale (#49654); `patches-ios/0003` carries it into client-runtime.
-- 5812: the folder preview count is `PROJECT_FOLDER_PREVIEW_COUNT` from `@t3tools/client-runtime/state/thread-list`; `patches-tt/0018` passes it to `previewFolderThreads`.
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
 - 5748: a formatter fixup on a line several patches sit beside conflicts once in its own commit and once in each later patch; resolve both to the wrapped line.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
