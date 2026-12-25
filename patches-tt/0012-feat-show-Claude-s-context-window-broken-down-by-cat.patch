@@ -7,17 +7,17 @@ Subject: [PATCH 12/29] feat: show Claude's context window broken down by
 ---
  .../ClaudeAdapter.contextCategories.test.ts   |  19 +++
  .../Adapters/ClaudeAdapter.test.ts            | 116 +++++++++++++++++
- .../Adapters/ClaudeAdapter.ts                 | 107 +++++++++++++---
+ .../Adapters/ClaudeAdapter.ts                 |  85 ++++++++++--
  .../Adapters/ClaudeAdapterSupport.ts          |   5 +
  .../Adapters/ClaudeQueryFake.ts               |   4 +
- .../ThreadDetailsContext.browser.test.tsx     |  95 ++++++++++++++
- .../components/chat/ThreadDetailsUsage.tsx    | 121 ++++++++++++++++--
+ .../ThreadDetailsContext.browser.test.tsx     |  97 ++++++++++++++
+ .../components/chat/ThreadDetailsUsage.tsx    | 122 ++++++++++++++++--
  .../src/state/contextCategories.test.ts       |  66 ++++++++++
  .../src/state/contextWindow.categories.ts     |  75 +++++++++++
  .../client-runtime/src/state/contextWindow.ts |   5 +
  packages/contracts/src/orchestrationV2.ts     |   3 +-
  packages/contracts/src/providerRuntime.ts     |   9 ++
- 12 files changed, 589 insertions(+), 36 deletions(-)
+ 12 files changed, 581 insertions(+), 25 deletions(-)
  create mode 100644 apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.contextCategories.test.ts
  create mode 100644 apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx
  create mode 100644 packages/client-runtime/src/state/contextCategories.test.ts
@@ -49,10 +49,10 @@ index 00000000000..cf09072b5d6
 +  });
 +});
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
-index b8d936044a2..ed773984dc0 100644
+index 39016165231..11bd50a028e 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
-@@ -7336,6 +7336,122 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
+@@ -7407,6 +7407,122 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
        }).pipe(Effect.provide(layerAdapterTest)),
    );
  
@@ -176,7 +176,7 @@ index b8d936044a2..ed773984dc0 100644
      "runs native compaction and keeps its context watermark separate from billed usage",
      () =>
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
-index 334bca4251e..936c4ac1636 100644
+index 67ee2a7c30e..45ffdbaa281 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
 @@ -171,6 +171,7 @@ import type {
@@ -209,7 +209,7 @@ index 334bca4251e..936c4ac1636 100644
  // message_delta usage is per-message cumulative; null or absent fields retain message_start values and zeros replace them.
  function mergeClaudeStreamUsage(
    current: ClaudeMessageUsage,
-@@ -2418,6 +2434,13 @@ export const makeClaudeQueryRunner = (
+@@ -2523,6 +2539,13 @@ export const makeClaudeQueryRunner = (
            },
            catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
          }),
@@ -223,7 +223,7 @@ index 334bca4251e..936c4ac1636 100644
          readMcpResource: ({ server, uri }) =>
            Effect.tryPromise({
              try: () => queryRuntime.readMcpResource(server, uri),
-@@ -7499,6 +7522,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+@@ -7637,6 +7660,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
          const lastProviderThreadByNativeThread = yield* Ref.make(
            new Map<string, OrchestrationV2ProviderThread>(),
          );
@@ -236,7 +236,7 @@ index 334bca4251e..936c4ac1636 100644
          const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
          // The title T3 last applied to each native session, so a turn renames it only when the
          // thread title changed. A native `/rename` T3 never applied survives later turns.
-@@ -8181,28 +8210,64 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+@@ -8324,16 +8353,52 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                );
              }
            }
@@ -244,45 +244,22 @@ index 334bca4251e..936c4ac1636 100644
 -            type: "provider_turn.updated",
 -            driver: CLAUDE_PROVIDER,
 -            threadId: context.input.threadId,
+-            // A worktree handoff settles this snapshot, so it carries the message cursor.
 -            providerTurn: {
--              id: context.providerTurnId,
--              providerThreadId: context.input.providerThread.id,
--              nodeId: context.input.rootNodeId,
--              runAttemptId: context.input.attemptId,
--              nativeTurnRef: {
--                driver: CLAUDE_PROVIDER,
--                nativeId: context.nativeTurnId,
--                strength: "strong",
+-              ...providerTurnPayload({ context, status: "running", completedAt: null }),
+-              tokenUsage,
+-            },
+-          });
 +          const publish = (categories: ReadonlyArray<ContextUsageCategory> | undefined) =>
 +            emitProviderEvent({
 +              type: "provider_turn.updated",
 +              driver: CLAUDE_PROVIDER,
 +              threadId: context.input.threadId,
++              // A worktree handoff settles this snapshot, so it carries the message cursor.
 +              providerTurn: {
-+                id: context.providerTurnId,
-+                providerThreadId: context.input.providerThread.id,
-+                nodeId: context.input.rootNodeId,
-+                runAttemptId: context.input.attemptId,
-+                nativeTurnRef: {
-+                  driver: CLAUDE_PROVIDER,
-+                  nativeId: context.nativeTurnId,
-+                  strength: "strong",
-+                },
-+                ordinal: context.providerTurnOrdinal,
-+                status: "running",
-+                startedAt: context.startedAt,
-+                completedAt: null,
++                ...providerTurnPayload({ context, status: "running", completedAt: null }),
 +                tokenUsage: categories === undefined ? tokenUsage : { ...tokenUsage, categories },
-+                ...(context.executedModel === undefined ? {} : { model: context.executedModel }),
-               },
--              ordinal: context.providerTurnOrdinal,
--              status: "running",
--              startedAt: context.startedAt,
--              completedAt: null,
--              tokenUsage,
--              ...(context.executedModel === undefined ? {} : { model: context.executedModel }),
--            },
--          });
++              },
 +            });
 +          const known = contextCategoriesByNativeThread.get(context.nativeThreadId);
 +          yield* publish(known?.rows);
@@ -369,16 +346,18 @@ index bcd7d3f26b4..a24bdfb7840 100644
            (() => Effect.die("ClaudeQueryFake: unexpected readMcpResource")),
 diff --git a/apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx b/apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx
 new file mode 100644
-index 00000000000..f48e0775ada
+index 00000000000..f8a975fa667
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,97 @@
 +import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 +import { expect, it } from "vite-plus/test";
 +import { page, userEvent } from "vite-plus/test/browser";
 +
 +import { render } from "../../../test/render";
 +import { ThreadDetailsContext } from "./ThreadDetailsUsage";
++
++const CONTEXT_ROW_NAME = "Context: 20% used. 40k of 200k tokens. Compacts at 167k";
 +
 +const usage = (
 +  categories: NonNullable<ContextWindowSnapshot["categories"]> | null,
@@ -417,7 +396,7 @@ index 00000000000..f48e0775ada
 +it("draws one bar segment per used category and lists them on hover", async () => {
 +  await using screen = await render(<ThreadDetailsContext usage={usage(categories)} />);
 +  expect(screen.container.querySelectorAll("[data-context-segment]")).toHaveLength(2);
-+  await page.getByLabelText("Context: 20% used").hover();
++  await page.getByLabelText(CONTEXT_ROW_NAME).hover();
 +  await expect.element(page.getByText("System prompt")).toBeVisible();
 +  await expect.element(page.getByText("Free space")).toBeVisible();
 +  await expect.element(page.getByText("16%", { exact: true })).toBeVisible();
@@ -425,7 +404,7 @@ index 00000000000..f48e0775ada
 +
 +it("expands the same list under the bar on click and collapses it again", async () => {
 +  await using _screen = await render(<ThreadDetailsContext usage={usage(categories)} />);
-+  const row = page.getByRole("button", { name: "Context: 20% used" });
++  const row = page.getByRole("button", { name: CONTEXT_ROW_NAME });
 +  await expect.element(row).toHaveAttribute("aria-expanded", "false");
 +  await row.click();
 +  await expect.element(row).toHaveAttribute("aria-expanded", "true");
@@ -438,14 +417,14 @@ index 00000000000..f48e0775ada
 +  await using screen = await render(<ThreadDetailsContext usage={usage(null)} />);
 +  expect(screen.container.querySelectorAll("[data-context-segment]")).toHaveLength(0);
 +  await expect
-+    .element(page.getByRole("button", { name: "Context: 20% used" }))
++    .element(page.getByRole("button", { name: CONTEXT_ROW_NAME }))
 +    .not.toBeInTheDocument();
-+  await expect.element(page.getByLabelText("Context: 20% used")).toBeVisible();
++  await expect.element(page.getByLabelText(CONTEXT_ROW_NAME)).toBeVisible();
 +});
 +
 +it("toggles with Enter and Space, ignores key repeat and points at the list", async () => {
 +  await using _screen = await render(<ThreadDetailsContext usage={usage(categories)} />);
-+  const row = page.getByRole("button", { name: "Context: 20% used" });
++  const row = page.getByRole("button", { name: CONTEXT_ROW_NAME });
 +  (row.element() as HTMLElement).focus();
 +  await userEvent.keyboard("{Enter}");
 +  await expect.element(row).toHaveAttribute("aria-expanded", "true");
@@ -469,7 +448,7 @@ index 00000000000..f48e0775ada
 +  expect(screen.container.querySelector(".text-warning-foreground")).not.toBeNull();
 +});
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index 8813254623f..47ee14faf61 100644
+index 510a3b9860f..5ee52e77605 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 @@ -22,14 +22,19 @@ import * as Arr from "effect/Array";
@@ -494,10 +473,10 @@ index 8813254623f..47ee14faf61 100644
  import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
  import { useFormattingLocale } from "../../i18n/I18nProvider";
  import { formatContextWindowTokens } from "../../lib/contextWindow";
-@@ -362,6 +367,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
-   const m = useMessages();
-   const locale = useFormattingLocale();
-   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
+@@ -384,6 +389,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
+         })`Compacts at ${{ tokens: formatContextWindowTokens(threshold, locale) }}`
+       : null,
+   ].filter((detail) => detail !== null);
 +  const [expanded, setExpanded] = useState(false);
 +  const listId = useId();
 +  const categories = contextCategoryRows(usage.categories, maxTokens);
@@ -505,7 +484,7 @@ index 8813254623f..47ee14faf61 100644
    return (
      <ThreadDetailsSection
        headingId="thread-details-context-heading"
-@@ -376,6 +385,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
+@@ -398,6 +407,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
            tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
            tick={tick}
            muted
@@ -516,7 +495,7 @@ index 8813254623f..47ee14faf61 100644
            value={
              maxTokens !== null
                ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
-@@ -411,9 +424,15 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
+@@ -434,9 +447,15 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
                    {formatContextWindowCompactionMessage(threshold, m, locale)}
                  </span>
                ) : null}
@@ -532,7 +511,7 @@ index 8813254623f..47ee14faf61 100644
        </div>
      </ThreadDetailsSection>
    );
-@@ -455,6 +474,37 @@ function limitValueColor(tone: UsageTone) {
+@@ -478,6 +497,37 @@ function limitValueColor(tone: UsageTone) {
        : "text-foreground";
  }
  
@@ -570,7 +549,7 @@ index 8813254623f..47ee14faf61 100644
  function LimitRow({
    anchor,
    reading,
-@@ -600,6 +650,10 @@ export function UsageRow({
+@@ -623,6 +673,10 @@ export function UsageRow({
    tooltip,
    muted = false,
    opensUsage = false,
@@ -581,7 +560,7 @@ index 8813254623f..47ee14faf61 100644
  }: {
    readonly label: string;
    /** Bar fill from 0 to 100. Null hides the bar. */
-@@ -614,6 +668,10 @@ export function UsageRow({
+@@ -637,6 +691,10 @@ export function UsageRow({
    readonly tooltip: ReactNode;
    readonly muted?: boolean;
    readonly opensUsage?: boolean;
@@ -592,7 +571,7 @@ index 8813254623f..47ee14faf61 100644
  }) {
    const gt = useGT();
    // A description is only read on focus, so NVDA browse mode would skip these details.
-@@ -623,7 +681,9 @@ export function UsageRow({
+@@ -646,7 +704,9 @@ export function UsageRow({
        "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
        opensUsage
          ? "group cursor-pointer active:bg-black/[0.06] dark:active:bg-white/[0.12]"
@@ -603,12 +582,13 @@ index 8813254623f..47ee14faf61 100644
      ),
    };
    return (
-@@ -633,7 +693,23 @@ export function UsageRow({
-           opensUsage ? (
+@@ -657,7 +717,24 @@ export function UsageRow({
              <Link to="/usage" onClick={openUsageLimits} {...rowProps} />
            ) : (
--            <div tabIndex={0} {...rowProps} />
+             // Without a role, NVDA browse mode ignores the label and reads the visible text.
+-            <div role="img" tabIndex={0} {...rowProps} />
 +            <div
++              role="img"
 +              tabIndex={0}
 +              {...rowProps}
 +              {...(onToggle
@@ -628,7 +608,7 @@ index 8813254623f..47ee14faf61 100644
            )
          }
        >
-@@ -645,23 +721,40 @@ export function UsageRow({
+@@ -669,23 +746,40 @@ export function UsageRow({
              {fill > 0 ? (
                <span
                  className={cn(
@@ -870,7 +850,7 @@ index 5ad98fddfc3..1efd312ec9b 100644
      };
    }
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index f0b1b58dd3a..aeb0df6f357 100644
+index ced73f66b4c..3ca9dc89258 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
 @@ -99,7 +99,7 @@ import {
