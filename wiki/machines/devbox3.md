@@ -12,5 +12,6 @@ A second headless T3 server (`"kind": "server"` in `machines.json`, SSH alias `d
 
 ## Memory
 - 15 GB RAM, 8 GB swap, shared with five GitHub Actions runners.
-- Two `server` builds for nightly 6774 died in the lint of the changed files (`oom-kill` by systemd-oomd, unit peak 6.1 GB plus 4.1 GB swap), one of them with no CI job running at the start. In the second one tests and typechecks had passed.
+- Two `server` builds for nightly 6774 were killed by systemd-oomd (`oom-kill`); the last one in the lint of the changed files,
+  at a unit peak of 6.1 GB plus 4.1 GB swap, with no CI job running at its start and its tests and typechecks passed.
 - The daily timer retries. Until a build succeeds the server keeps running the version it runs.
