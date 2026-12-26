@@ -8,222 +8,29 @@ The group heading drops its pull request count and gets a + that starts
 a thread joining the group: directly when one project holds the group's
 threads, through a native menu when several do, disabled when none can.
 ---
- .../src/features/home/HomeRouteScreen.tsx     |   6 +-
- apps/mobile/src/features/home/HomeScreen.tsx  |  14 +-
- .../workspace/WorkspaceThreadSidebar.tsx      |   7 +-
- .../threads/NewTaskDraftRouteScreen.tsx       |   2 +
- .../features/threads/NewTaskDraftScreen.tsx   |   7 +-
- .../threads/ThreadGroupNewThreadButton.tsx    |  77 ++++++++
- .../threads/ThreadNavigationSidebar.tsx       |  14 +-
- .../features/threads/thread-list-items.tsx    |  22 ++-
- .../features/threads/thread-route-state.ts    |   3 +
- .../threads/threadGroupNewThread.test.ts      | 166 ++++++++++++++++++
- .../features/threads/threadGroupNewThread.ts  | 113 ++++++++++++
- apps/mobile/src/lib/projectThreadStartTurn.ts |   3 +
- apps/mobile/src/state/thread-group-current.ts |  13 ++
- apps/mobile/src/state/thread-outbox-model.ts  |   4 +
- apps/mobile/src/state/threadOutboxDelivery.ts |   2 +
- 15 files changed, 434 insertions(+), 19 deletions(-)
+ .../threads/ThreadGroupNewThreadButton.tsx    |  80 ++++++++++++
+ .../features/threads/thread-list-items.tsx    |  19 ++-
+ .../threads/threadGroupNewThread.test.ts      | 116 ++++++++++++++++++
+ 3 files changed, 203 insertions(+), 12 deletions(-)
  create mode 100644 apps/mobile/src/features/threads/ThreadGroupNewThreadButton.tsx
  create mode 100644 apps/mobile/src/features/threads/threadGroupNewThread.test.ts
- create mode 100644 apps/mobile/src/features/threads/threadGroupNewThread.ts
- create mode 100644 apps/mobile/src/state/thread-group-current.ts
 
-diff --git a/apps/mobile/src/features/home/HomeRouteScreen.tsx b/apps/mobile/src/features/home/HomeRouteScreen.tsx
-index 85b47aae6fa..e2f8c1f1d16 100644
---- a/apps/mobile/src/features/home/HomeRouteScreen.tsx
-+++ b/apps/mobile/src/features/home/HomeRouteScreen.tsx
-@@ -56,6 +56,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
- import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
- import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
- import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
-+import { threadGroupDraftRouteParams } from "../threads/threadGroupNewThread";
- 
- export function HomeRouteScreen() {
-   const gt = useGT();
-@@ -266,14 +267,15 @@ export function HomeRouteScreen() {
-         onSelectPendingTask={openPendingTask}
-         onDeletePendingTask={confirmDeletePendingTask}
-         onNewThreadOnBranch={handleNewThreadOnBranch}
--        onNewThreadInProject={(folderProject) => {
--          const project = readNewThreadProject(folderProject);
-+        onNewThreadInProject={(folderProject, group) => {
-+          const project = group ? folderProject : readNewThreadProject(folderProject);
-           selectThreadRoute({
-             draft: {
-               requestId: uuidv4(),
-               environmentId: String(project.environmentId),
-               projectId: String(project.id),
-               title: project.title,
-+              ...threadGroupDraftRouteParams(group),
-             },
-           });
-         }}
-diff --git a/apps/mobile/src/features/home/HomeScreen.tsx b/apps/mobile/src/features/home/HomeScreen.tsx
-index f87784a118f..06362fdceeb 100644
---- a/apps/mobile/src/features/home/HomeScreen.tsx
-+++ b/apps/mobile/src/features/home/HomeScreen.tsx
-@@ -5,6 +5,7 @@ import {
-   threadGroupHeadingPermissions,
-   threadListRowsAreEqual,
- } from "@t3tools/client-runtime/state/thread-list";
-+import { createThreadGroupDestinationsCache } from "../threads/threadGroupNewThread";
- import { useGT, useMessages } from "gt-react-native";
- 
- import { useContentTopInset } from "../../components/ui/useBarInset";
-@@ -25,6 +26,7 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
- import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
- import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-selection";
- import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
- import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
- import { useAtomValue } from "@effect/atom-react";
- import {
-@@ -195,7 +197,7 @@ interface HomeScreenProps {
-   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
-   readonly onDeletePendingTask: (pendingTask: PendingNewTask) => void;
-   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
--  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
-+  readonly onNewThreadInProject: (project: EnvironmentProject, group?: ThreadGroup) => void;
- }
- 
- const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
-@@ -514,6 +516,13 @@ export function HomeScreen(props: HomeScreenProps) {
-     titleRegenerationEnvironmentIds,
-   } = listEnvironments;
-   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
-+  const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
-+  const groupDestinations = readGroupDestinations({
-+    threads: props.threads,
-+    projects: props.projects,
-+    canStart: (id) => rowPermissionsByEnvironmentId.get(id)?.canGroupThreads === true,
-+    environmentLabel: (id) => environmentLabelsById.get(id) ?? null,
-+  });
-   const {
-     locale: snoozeMenuLocale,
-     minute: snoozePresetMinute,
-@@ -742,6 +751,8 @@ export function HomeScreen(props: HomeScreenProps) {
-           snoozePresetSettings={snoozePresetsByEnvironmentId.get(item.heading.environmentIds[0]!)}
-           actions={props.bulkActions}
-           onToggle={toggleThreadGroup}
-+          newThreadDestinations={groupDestinations.get(item.heading.group.id) ?? []}
-+          onNewThreadInGroup={onNewThreadInProject}
-           pane={sidebarSurface ? "sidebar" : "screen"}
-         />
-       );
-@@ -907,6 +918,7 @@ export function HomeScreen(props: HomeScreenProps) {
-     titleRegenerationEnvironmentIds,
-     snoozePresetsByEnvironmentId,
-     rowPermissionsByEnvironmentId,
-+    groupDestinations,
-     environmentLabelsById,
-     searchQuery: props.searchQuery,
-     selectedThreadKey,
-diff --git a/apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx b/apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx
-index 8ae7c7b120a..54c142c4dbc 100644
---- a/apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx
-+++ b/apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx
-@@ -16,6 +16,8 @@ import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
- import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
- import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
- import { readNewThreadProject } from "../../../state/new-thread-project";
-+import { threadGroupDraftRouteParams } from "../../threads/threadGroupNewThread";
-+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
- 
- type Route = { readonly name: string; readonly params?: object };
- 
-@@ -64,14 +66,15 @@ export function WorkspaceThreadSidebar() {
-       selectedThreadKey={selectedThread}
-       onOpenSettings={() => openWorkspaceTab("settings")}
-       onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
--      onNewThreadInProject={(folderProject: EnvironmentProject) => {
--        const project = readNewThreadProject(folderProject);
-+      onNewThreadInProject={(folderProject: EnvironmentProject, group?: ThreadGroup) => {
-+        const project = group ? folderProject : readNewThreadProject(folderProject);
-         selectThreadRoute({
-           draft: {
-             requestId: uuidv4(),
-             environmentId: String(project.environmentId),
-             projectId: String(project.id),
-             title: project.title,
-+            ...threadGroupDraftRouteParams(group),
-           },
-         });
-       }}
-diff --git a/apps/mobile/src/features/threads/NewTaskDraftRouteScreen.tsx b/apps/mobile/src/features/threads/NewTaskDraftRouteScreen.tsx
-index 65d92c78626..d19801e7de9 100644
---- a/apps/mobile/src/features/threads/NewTaskDraftRouteScreen.tsx
-+++ b/apps/mobile/src/features/threads/NewTaskDraftRouteScreen.tsx
-@@ -42,6 +42,7 @@ import { ThreadScreenFallback } from "./ThreadScreenHost";
- import { NewTaskDraftScreen } from "./NewTaskDraftScreen";
- 
- import type { NewTaskDraftRouteParams } from "./thread-route-state";
-+import { threadGroupFromDraftRoute } from "./threadGroupNewThread";
- export type { NewTaskDraftRouteParams } from "./thread-route-state";
- 
- const branchCheckouts = makeNewTaskBranchCheckouts({
-@@ -238,6 +239,7 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
-           initialProjectRef={preparedProjectRef}
-           incomingShareId={incomingShareId}
-           draftId={draftId}
-+          group={threadGroupFromDraftRoute(params)}
-         />
-       )}
-     </>
-diff --git a/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx b/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
-index 2ae299b8893..8b2e4a1ef9a 100644
---- a/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
-+++ b/apps/mobile/src/features/threads/NewTaskDraftScreen.tsx
-@@ -6,6 +6,7 @@ import { DraftThreadHeader } from "./DraftThreadHeader";
- import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
- import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
- import { submittedThreadParams } from "./thread-route-state";
-+import { withThreadGroup } from "./threadGroupNewThread";
- import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
- import { draftThreadShell } from "./draft-thread-shell";
- import { useRememberThreadProject } from "./useRememberThreadProject";
-@@ -16,6 +17,7 @@ import { AppBar } from "../../components/ui/AppBar";
- import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
- import { ThreadId } from "@t3tools/contracts/baseSchemas";
- import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
- import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
- import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
- 
-@@ -165,6 +167,7 @@ export function NewTaskDraftScreen(props: {
-   };
-   readonly draftId?: string;
-   readonly incomingShareId?: string;
-+  readonly group?: ThreadGroup;
- }) {
-   const gt = useGT();
-   const m = useMessages();
-@@ -716,7 +719,9 @@ export function NewTaskDraftScreen(props: {
-     }
-     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
-     flow.setSubmitting(true);
--    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
-+    const queued = await settlePromise(() =>
-+      enqueueThreadOutboxMessage(withThreadGroup(message, props.group)),
-+    );
-     flow.setSubmitting(false);
-     if (AsyncResult.isFailure(queued)) {
-       const error = squashAtomCommandFailure(queued);
 diff --git a/apps/mobile/src/features/threads/ThreadGroupNewThreadButton.tsx b/apps/mobile/src/features/threads/ThreadGroupNewThreadButton.tsx
 new file mode 100644
-index 00000000000..3aec9a8b666
+index 00000000000..effc88bb7e6
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/ThreadGroupNewThreadButton.tsx
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,80 @@
 +import type { MenuAction } from "@react-native-menu/menu";
-+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
++import { scopedProjectKey } from "@t3tools/client-runtime/environment";
++import type { ThreadGroupDestination } from "@t3tools/client-runtime/state/thread-groups";
++import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 +import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 +import { useGT } from "gt-react-native";
 +import { Pressable, View } from "react-native";
 +
 +import { SymbolView } from "../../components/ui/AppSymbol";
 +import { Menu } from "../../components/ui/Menu";
-+import type { ThreadGroupDestination } from "./threadGroupNewThread";
 +
 +/**
 + * A group heading's +: starts a thread that joins the group. One destination starts it there;
@@ -233,7 +40,7 @@ index 00000000000..3aec9a8b666
 +  readonly group: ThreadGroup;
 +  readonly destinations: ReadonlyArray<ThreadGroupDestination>;
 +  readonly tintColorClassName: string;
-+  readonly onNewThread: (project: EnvironmentProject, group: ThreadGroup) => void;
++  readonly onNewThread: (group: ThreadGroup, projectRef: ScopedProjectRef) => void;
 +}) {
 +  const gt = useGT();
 +  const label = gt`New thread in ${{ group: props.group.name }}`;
@@ -246,11 +53,13 @@ index 00000000000..3aec9a8b666
 +    />
 +  );
 +  if (props.destinations.length > 1) {
-+    const actions: MenuAction[] = props.destinations.map(({ project, environmentLabel }) => ({
-+      id: `${project.environmentId}:${project.id}`,
-+      title: project.title,
-+      ...(environmentLabel ? { subtitle: environmentLabel } : {}),
-+    }));
++    const actions: MenuAction[] = props.destinations.map(
++      ({ projectRef, projectLabel, environmentLabel }) => ({
++        id: scopedProjectKey(projectRef),
++        title: projectLabel,
++        ...(environmentLabel ? { subtitle: environmentLabel } : {}),
++      }),
++    );
 +    return (
 +      <Menu
 +        accessible
@@ -260,9 +69,9 @@ index 00000000000..3aec9a8b666
 +        actions={actions}
 +        onPressAction={({ nativeEvent }) => {
 +          const destination = props.destinations.find(
-+            ({ project }) => `${project.environmentId}:${project.id}` === nativeEvent.event,
++            ({ projectRef }) => scopedProjectKey(projectRef) === nativeEvent.event,
 +          );
-+          if (destination) props.onNewThread(destination.project, props.group);
++          if (destination) props.onNewThread(props.group, destination.projectRef);
 +        }}
 +      >
 +        <View
@@ -284,7 +93,7 @@ index 00000000000..3aec9a8b666
 +      className="size-[44px] items-center justify-center android:size-[48px]"
 +      disabled={!destination}
 +      onPress={() => {
-+        if (destination) props.onNewThread(destination.project, props.group);
++        if (destination) props.onNewThread(props.group, destination.projectRef);
 +      }}
 +      style={({ pressed }) => ({ opacity: !destination ? 0.35 : pressed ? 0.6 : 1 })}
 +    >
@@ -292,82 +101,19 @@ index 00000000000..3aec9a8b666
 +    </Pressable>
 +  );
 +}
-diff --git a/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx b/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
-index d79f7906aa1..aee9b371f5a 100644
---- a/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
-+++ b/apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
-@@ -5,6 +5,8 @@ import {
-   threadGroupHeadingPermissions,
-   threadListRowsAreEqual,
- } from "@t3tools/client-runtime/state/thread-list";
-+import { createThreadGroupDestinationsCache } from "./threadGroupNewThread";
-+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
- import { useGT, useMessages } from "gt-react-native";
- import { useActiveNewTask } from "../../state/active-new-task";
- import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
-@@ -137,7 +139,7 @@ interface ThreadNavigationSidebarProps {
-   readonly onOpenSettings: () => void;
-   readonly onOpenEnvironmentSettings: () => void;
-   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
--  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
-+  readonly onNewThreadInProject: (project: EnvironmentProject, group?: ThreadGroup) => void;
-   readonly onOpenPendingTask: (pendingTask: PendingNewTask) => void;
-   readonly onSearchQueryChange: (query: string) => void;
-   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
-@@ -357,6 +359,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
-     titleRegenerationEnvironmentIds,
-   } = listEnvironments;
-   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
-+  const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
-+  const groupDestinations = readGroupDestinations({
-+    threads,
-+    projects,
-+    canStart: (id) => rowPermissionsByEnvironmentId.get(id)?.canGroupThreads === true,
-+    environmentLabel: (id) => environmentLabelsById.get(id) ?? null,
-+  });
-   const {
-     locale: snoozeMenuLocale,
-     minute: snoozePresetMinute,
-@@ -532,6 +541,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
-     titleRegenerationEnvironmentIds,
-     snoozePresetsByEnvironmentId,
-     rowPermissionsByEnvironmentId,
-+    groupDestinations,
-     threadSearchMatchByKey,
-     rowLayout,
-     threadSwipes,
-@@ -713,6 +723,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
-             snoozePresetSettings={snoozePresetsByEnvironmentId.get(item.heading.environmentIds[0]!)}
-             actions={threadListActions}
-             onToggle={toggleThreadGroup}
-+            newThreadDestinations={groupDestinations.get(item.heading.group.id) ?? []}
-+            onNewThreadInGroup={onNewThreadInProject}
-             pane="sidebar"
-           />
-         );
 diff --git a/apps/mobile/src/features/threads/thread-list-items.tsx b/apps/mobile/src/features/threads/thread-list-items.tsx
-index 18e6fd4b897..ab5eca7cf71 100644
+index 03680036cf6..4b4d6dcf0a2 100644
 --- a/apps/mobile/src/features/threads/thread-list-items.tsx
 +++ b/apps/mobile/src/features/threads/thread-list-items.tsx
-@@ -174,6 +174,8 @@ import {
+@@ -176,6 +176,7 @@ import {
  } from "./ThreadHostPressureIcon";
  import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
  import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 +import { ThreadGroupNewThreadButton } from "./ThreadGroupNewThreadButton";
-+import type { ThreadGroupDestination } from "./threadGroupNewThread";
  import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
  import {
    resolveSidebarRowLines,
-@@ -796,6 +798,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
-   readonly actions: ThreadGroupHeadingActions;
-   readonly pane?: "screen" | "sidebar";
-   readonly onToggle: (heading: ThreadListGroupHeading) => void;
-+  readonly newThreadDestinations: ReadonlyArray<ThreadGroupDestination>;
-+  readonly onNewThreadInGroup: (project: EnvironmentProject, group: ThreadGroup) => void;
- }) {
-   const gt = useGT();
-   const m = useMessages();
-@@ -815,7 +819,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
+@@ -821,7 +822,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
      theme[sidebarPane ? "--color-drawer-foreground-muted" : "--color-foreground-muted"],
    );
    const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
@@ -375,7 +121,7 @@ index 18e6fd4b897..ab5eca7cf71 100644
    const settled = heading.section === "settled";
    const snoozed = heading.section === "snoozed";
    const pinned = heading.section === "pinned";
-@@ -915,7 +918,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
+@@ -947,7 +947,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
        },
      )}`,
      ...(props.sharedWakeLabelText ? [props.sharedWakeLabelText] : []),
@@ -383,7 +129,7 @@ index 18e6fd4b897..ab5eca7cf71 100644
    ].join(", ");
    return (
      <View
-@@ -990,21 +992,17 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
+@@ -1022,21 +1021,17 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props:
                </Text>
              </View>
            ) : null}
@@ -411,74 +157,27 @@ index 18e6fd4b897..ab5eca7cf71 100644
        <Menu
          accessible
          accessibilityLabel={gt`Group actions for ${{ name: heading.group.name }}`}
-diff --git a/apps/mobile/src/features/threads/thread-route-state.ts b/apps/mobile/src/features/threads/thread-route-state.ts
-index e237d9bf699..b0b84b62953 100644
---- a/apps/mobile/src/features/threads/thread-route-state.ts
-+++ b/apps/mobile/src/features/threads/thread-route-state.ts
-@@ -8,6 +8,8 @@ export type NewTaskDraftRouteParams = {
-   readonly cloning?: string | string[];
-   readonly draftId?: string | string[];
-   readonly incomingShareId?: string | string[];
-+  readonly groupId?: string | string[];
-+  readonly groupName?: string | string[];
- };
- 
- export function isDraftThreadRoute(
-@@ -37,5 +39,6 @@ export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
-     draft.branch ?? null,
-     draft.worktreePath ?? null,
-     first(draft.incomingShareId),
-+    first(draft.groupId),
-   ]);
- }
 diff --git a/apps/mobile/src/features/threads/threadGroupNewThread.test.ts b/apps/mobile/src/features/threads/threadGroupNewThread.test.ts
 new file mode 100644
-index 00000000000..a853517d9fe
+index 00000000000..fb9e1f636b0
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/threadGroupNewThread.test.ts
-@@ -0,0 +1,166 @@
-+import type {
-+  EnvironmentProject,
-+  EnvironmentThreadShell,
-+} from "@t3tools/client-runtime/state/shell";
+@@ -0,0 +1,116 @@
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
++import { createThreadGroupDestinationsCache } from "@t3tools/client-runtime/state/thread-groups";
 +import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import { makeThreadShellFixture } from "../../test-fixtures";
 +import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
-+import {
-+  createThreadGroupDestinationsCache,
-+  threadGroupDestinations,
-+  threadGroupDraftRouteParams,
-+  threadGroupFromDraftRoute,
-+  withThreadGroup,
-+} from "./threadGroupNewThread";
++import { draftRouteIdentity } from "./thread-route-state";
 +
 +const local = EnvironmentId.make("local");
 +const remote = EnvironmentId.make("remote");
 +const alpha = ProjectId.make("alpha");
 +const beta = ProjectId.make("beta");
 +const group: ThreadGroup = { id: "group-1", name: "Launch" };
-+
-+function project(
-+  environmentId: EnvironmentId,
-+  id: ProjectId,
-+  overrides: Partial<EnvironmentProject> = {},
-+): EnvironmentProject {
-+  return {
-+    environmentId,
-+    id,
-+    title: `${id} on ${environmentId}`,
-+    workspaceRoot: `/workspaces/${id}`,
-+    repositoryIdentity: null,
-+    defaultModelSelection: null,
-+    scripts: [],
-+    createdAt: "2026-06-01T00:00:00.000Z",
-+    updatedAt: "2026-06-01T00:00:00.000Z",
-+    ...overrides,
-+  } as EnvironmentProject;
-+}
 +
 +function thread(
 +  id: string,
@@ -493,23 +192,27 @@ index 00000000000..a853517d9fe
 +  };
 +}
 +
-+const labels = (id: EnvironmentId) => (id === local ? "This Mac" : "Devbox");
++const labels = {
++  projectLabel: ({ projectId }: { readonly projectId: string }) => projectId,
++  environmentLabel: (id: EnvironmentId) => (id === local ? "This Mac" : "Devbox"),
++};
 +
-+describe("threadGroupDestinations", () => {
++describe("destinations of the heading's +", () => {
 +  it("offers each project and machine holding a thread of the group once, in thread order", () => {
-+    const destinations = threadGroupDestinations({
++    const destinations = createThreadGroupDestinationsCache()({
++      ...labels,
 +      threads: [
 +        thread("t1", remote, beta),
 +        thread("t2", local, alpha),
 +        thread("t3", remote, beta),
 +        thread("t4", local, beta, { group: null }),
 +      ],
-+      projects: [project(local, alpha), project(local, beta), project(remote, beta)],
-+      canStart: () => true,
-+      environmentLabel: labels,
-+    }).get(group.id);
++    })(group.id);
 +    expect(
-+      destinations?.map(({ project, environmentLabel }) => [project.id, environmentLabel]),
++      destinations.map(({ projectRef, environmentLabel }) => [
++        projectRef.projectId,
++        environmentLabel,
++      ]),
 +    ).toEqual([
 +      [beta, "Devbox"],
 +      [alpha, "This Mac"],
@@ -517,66 +220,39 @@ index 00000000000..a853517d9fe
 +  });
 +
 +  it("names no machine when every destination is on one", () => {
-+    const destinations = threadGroupDestinations({
++    const destinations = createThreadGroupDestinationsCache()({
++      ...labels,
 +      threads: [thread("t1", local, alpha), thread("t2", local, beta)],
-+      projects: [project(local, alpha), project(local, beta)],
-+      canStart: () => true,
-+      environmentLabel: labels,
-+    }).get(group.id);
-+    expect(destinations?.map(({ environmentLabel }) => environmentLabel)).toEqual([null, null]);
++    })(group.id);
++    expect(destinations.map(({ environmentLabel }) => environmentLabel)).toEqual([null, null]);
 +  });
 +
-+  it("leaves out archived threads, archived or missing projects and machines that cannot start", () => {
-+    const destinations = threadGroupDestinations({
++  it("leaves out archived threads and projects that cannot start a thread", () => {
++    const destinations = createThreadGroupDestinationsCache()({
++      ...labels,
++      projectLabel: ({ environmentId }) => (environmentId === remote ? null : "Alpha"),
 +      threads: [
 +        thread("archived", local, alpha, { archivedAt: "2026-06-02T00:00:00.000Z" }),
-+        thread("archived-project", local, beta),
-+        thread("missing-project", local, ProjectId.make("gone")),
-+        thread("no-permission", remote, beta),
++        thread("cannot-start", remote, beta),
 +      ],
-+      projects: [
-+        project(local, alpha),
-+        project(local, beta, { archivedAt: "2026-06-02T00:00:00.000Z" } as never),
-+        project(remote, beta),
-+      ],
-+      canStart: (id) => id !== remote,
-+      environmentLabel: labels,
-+    });
-+    expect(destinations.get(group.id)).toBeUndefined();
++    })(group.id);
++    expect(destinations).toEqual([]);
 +  });
 +
-+  it("keeps the same map while no destination changed", () => {
++  it("keeps the same list while no destination changed", () => {
 +    const read = createThreadGroupDestinationsCache();
-+    const input = {
-+      threads: [thread("t1", local, alpha)],
-+      projects: [project(local, alpha)],
-+      canStart: () => true,
-+      environmentLabel: labels,
-+    };
-+    const first = read(input);
-+    expect(
-+      read({ ...input, threads: [thread("t1", local, alpha), thread("t2", local, alpha)] }),
-+    ).toBe(first);
-+    expect(read({ ...input, threads: [thread("t1", local, alpha, { group: null })] })).not.toBe(
-+      first,
-+    );
++    const first = read({ ...labels, threads: [thread("t1", local, alpha)] })(group.id);
++    const more = [thread("t1", local, alpha), thread("t2", local, alpha)];
++    expect(read({ ...labels, threads: more })(group.id)).toBe(first);
++    const left = [thread("t1", local, alpha, { group: null })];
++    expect(read({ ...labels, threads: left })(group.id)).toEqual([]);
 +  });
 +});
 +
 +describe("new thread in group", () => {
-+  it("carries the group through the draft route", () => {
-+    expect(threadGroupFromDraftRoute(threadGroupDraftRouteParams(group))).toEqual(group);
-+    expect(threadGroupDraftRouteParams(undefined)).toEqual({});
-+    expect(threadGroupFromDraftRoute({})).toBeUndefined();
-+    expect(threadGroupFromDraftRoute({ groupId: "bad id!", groupName: "Launch" })).toBeUndefined();
-+  });
-+
-+  it("starts only a new thread in the group", () => {
-+    const creation = { projectId: alpha, workspaceMode: "local" as const };
-+    expect(withThreadGroup({ creation }, group)).toEqual({ creation: { ...creation, group } });
-+    const followUp: { readonly text: string; readonly creation?: object } = { text: "hi" };
-+    expect(withThreadGroup(followUp, group)).toEqual({ text: "hi" });
-+    expect(withThreadGroup({ creation }, undefined)).toEqual({ creation });
++  it("opens another draft than an ordinary new thread in the project", () => {
++    const draft = { environmentId: "local", projectId: "alpha" };
++    expect(draftRouteIdentity({ ...draft, group })).not.toBe(draftRouteIdentity(draft));
 +  });
 +
 +  it("creates the thread in the group on the first send", () => {
@@ -603,218 +279,3 @@ index 00000000000..a853517d9fe
 +    expect("group" in buildProjectThreadStartTurnInput(spec).bootstrap.createThread).toBe(false);
 +  });
 +});
-diff --git a/apps/mobile/src/features/threads/threadGroupNewThread.ts b/apps/mobile/src/features/threads/threadGroupNewThread.ts
-new file mode 100644
-index 00000000000..ec2a4f48786
---- /dev/null
-+++ b/apps/mobile/src/features/threads/threadGroupNewThread.ts
-@@ -0,0 +1,113 @@
-+import type {
-+  EnvironmentProject,
-+  EnvironmentThreadShell,
-+} from "@t3tools/client-runtime/state/shell";
-+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-+import * as Schema from "effect/Schema";
-+
-+export interface ThreadGroupDestination {
-+  readonly project: EnvironmentProject;
-+  /** The machine's name, when the destinations are on more than one machine. */
-+  readonly environmentLabel: string | null;
-+}
-+
-+type DestinationInput = {
-+  readonly threads: ReadonlyArray<
-+    Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "group" | "archivedAt">
-+  >;
-+  readonly projects: ReadonlyArray<EnvironmentProject>;
-+  readonly canStart: (environmentId: EnvironmentId) => boolean;
-+  readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
-+};
-+
-+/**
-+ * Where "New thread in group" can start a thread, per group id: each project and machine that
-+ * holds an unarchived thread of the group, in thread order. Leaves out a project that is gone or
-+ * archived, and a machine that has Thread groups off or does not let this connection change its
-+ * threads.
-+ */
-+export function threadGroupDestinations(
-+  input: DestinationInput,
-+): ReadonlyMap<string, ReadonlyArray<ThreadGroupDestination>> {
-+  const projectsByGroup = new Map<string, EnvironmentProject[]>();
-+  const seen = new Set<string>();
-+  for (const thread of input.threads) {
-+    if (!thread.group || thread.archivedAt !== null) continue;
-+    const key = `${thread.group.id}\u0000${thread.environmentId}\u0000${thread.projectId}`;
-+    if (seen.has(key)) continue;
-+    seen.add(key);
-+    const project = input.projects.find(
-+      (candidate) =>
-+        candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
-+    );
-+    if (!project || project.archivedAt != null || !input.canStart(project.environmentId)) continue;
-+    const projects = projectsByGroup.get(thread.group.id) ?? [];
-+    projects.push(project);
-+    projectsByGroup.set(thread.group.id, projects);
-+  }
-+  const destinations = new Map<string, ReadonlyArray<ThreadGroupDestination>>();
-+  for (const [groupId, projects] of projectsByGroup) {
-+    const machines = new Set(projects.map((project) => project.environmentId));
-+    destinations.set(
-+      groupId,
-+      projects.map((project) => ({
-+        project,
-+        environmentLabel: machines.size > 1 ? input.environmentLabel(project.environmentId) : null,
-+      })),
-+    );
-+  }
-+  return destinations;
-+}
-+
-+/** `threadGroupDestinations` that keeps returning the same map while no destination changed. */
-+export function createThreadGroupDestinationsCache() {
-+  let previous: ReadonlyMap<string, ReadonlyArray<ThreadGroupDestination>> = new Map();
-+  let previousKey = "";
-+  return (input: DestinationInput) => {
-+    const destinations = threadGroupDestinations(input);
-+    const key = [...destinations]
-+      .map(([groupId, list]) =>
-+        [
-+          groupId,
-+          ...list.map(
-+            ({ project, environmentLabel }) =>
-+              `${project.environmentId}\u0000${project.id}\u0000${project.title}\u0000${environmentLabel ?? ""}`,
-+          ),
-+        ].join("\n"),
-+      )
-+      .join("\n\n");
-+    if (key !== previousKey) {
-+      previous = destinations;
-+      previousKey = key;
-+    }
-+    return previous;
-+  };
-+}
-+
-+const isThreadGroup = Schema.is(ThreadGroup);
-+
-+/** The draft route params that start the new thread in `group`. */
-+export function threadGroupDraftRouteParams(group: ThreadGroup | undefined) {
-+  return group ? { groupId: group.id, groupName: group.name } : {};
-+}
-+
-+/** The group a draft route starts its thread in, or undefined for an ordinary new thread. */
-+export function threadGroupFromDraftRoute(params: {
-+  readonly groupId?: string | string[];
-+  readonly groupName?: string | string[];
-+}): ThreadGroup | undefined {
-+  const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
-+  const group = { id: first(params.groupId), name: first(params.groupName) };
-+  return isThreadGroup(group) ? group : undefined;
-+}
-+
-+/** Starts a queued new thread in `group`; a message for an existing thread stays as it is. */
-+export function withThreadGroup<T extends { readonly creation?: object }>(
-+  message: T,
-+  group: ThreadGroup | undefined,
-+): T {
-+  return group && message.creation
-+    ? { ...message, creation: { ...message.creation, group } }
-+    : message;
-+}
-diff --git a/apps/mobile/src/lib/projectThreadStartTurn.ts b/apps/mobile/src/lib/projectThreadStartTurn.ts
-index 6752d9654c5..ad43ca189d1 100644
---- a/apps/mobile/src/lib/projectThreadStartTurn.ts
-+++ b/apps/mobile/src/lib/projectThreadStartTurn.ts
-@@ -2,6 +2,7 @@ import { CommandId, MessageId, ThreadId, type ProjectId } from "@t3tools/contrac
- import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
- import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
- import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
- import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
- import {
-   deriveThreadTitleSeed,
-@@ -34,6 +35,7 @@ export interface ProjectThreadStartTurnSpec {
-   readonly startFromOrigin: boolean;
-   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
-   readonly worktreeRepositories?: ReadonlyArray<string>;
-+  readonly group?: ThreadGroup;
- }
- 
- export function buildProjectThreadStartTurnInput(
-@@ -70,6 +72,7 @@ export function buildProjectThreadStartTurnInput(
-         branch: spec.branch,
-         worktreePath: isWorktree ? null : spec.worktreePath,
-         createdAt: spec.createdAt,
-+        ...(spec.group ? { group: spec.group } : {}),
-       },
-       ...(isWorktree
-         ? {
-diff --git a/apps/mobile/src/state/thread-group-current.ts b/apps/mobile/src/state/thread-group-current.ts
-new file mode 100644
-index 00000000000..49d8b80a103
---- /dev/null
-+++ b/apps/mobile/src/state/thread-group-current.ts
-@@ -0,0 +1,13 @@
-+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-+
-+import { appAtomRegistry } from "./atom-registry";
-+import { environmentThreadShells } from "./threads";
-+
-+/** The group under the name its threads carry now, so a rename after the draft opened holds. */
-+export function currentThreadGroup(group: ThreadGroup): ThreadGroup {
-+  return (
-+    appAtomRegistry
-+      .get(environmentThreadShells.threadShellsAtom)
-+      .find((thread) => thread.group?.id === group.id)?.group ?? group
-+  );
-+}
-diff --git a/apps/mobile/src/state/thread-outbox-model.ts b/apps/mobile/src/state/thread-outbox-model.ts
-index adb9e59c6ed..ebbd329ceae 100644
---- a/apps/mobile/src/state/thread-outbox-model.ts
-+++ b/apps/mobile/src/state/thread-outbox-model.ts
-@@ -17,6 +17,7 @@ import {
-   ModelSelection,
-   type ModelSelection as ModelSelectionType,
- } from "@t3tools/contracts/modelSelection";
-+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
- import {
-   DEFAULT_PROVIDER_INTERACTION_MODE,
-   ProviderInteractionMode,
-@@ -59,6 +60,7 @@ const QueuedThreadCreationSchema = Schema.Struct({
-   pullRequestReference: Schema.optional(Schema.String),
-   repositories: Schema.optional(Schema.Array(Schema.String)),
-   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
-+  group: Schema.optional(ThreadGroup),
- });
- 
- export const QueuedThreadMessageSchema = Schema.Struct({
-@@ -97,6 +99,8 @@ export interface QueuedThreadCreation {
-   readonly repositories?: ReadonlyArray<string>;
-   /** The project folder is no Git repository, so a new worktree needs no base branch. */
-   readonly startsFromRepositoryDefaults?: boolean;
-+  /** The thread group the new thread starts in. */
-+  readonly group?: ThreadGroup;
- }
- 
- export interface QueuedThreadMessage {
-diff --git a/apps/mobile/src/state/threadOutboxDelivery.ts b/apps/mobile/src/state/threadOutboxDelivery.ts
-index 1f7cb11f4dc..c038ac1184c 100644
---- a/apps/mobile/src/state/threadOutboxDelivery.ts
-+++ b/apps/mobile/src/state/threadOutboxDelivery.ts
-@@ -104,6 +104,7 @@ import {
- } from "./use-thread-outbox";
- import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
- import { workspaceConnections } from "./workspace";
-+import { currentThreadGroup } from "./thread-group-current";
- 
- const threadOutboxDebug = createDebugLogger("thread-outbox");
- 
-@@ -1287,6 +1288,7 @@ export function createThreadOutboxDelivery(): {
-           ...(workspace.repositories === undefined
-             ? {}
-             : { worktreeRepositories: workspace.repositories }),
-+          ...(creation.group ? { group: currentThreadGroup(creation.group) } : {}),
-         },
-         m,
-       ),

@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-26 change | Patches ported to nightly 6820; ios `0013` reduced to its button, the rest is upstream (#65495) | porting/current-port.md | patches-port/, patches-tt/, patches-ios/, docs/fork-changes.md
 - 2026-12-25 verify | devbox3: two server builds for 6774 killed by systemd-oomd during lint | machines/devbox3.md | status.md
 - 2026-12-25 change | Patches ported to nightly 6774; 262 upstream commits, 8 conflicts; half of the iOS composer fix now upstream (#65248) | porting/port-gotchas.md | patches-port/, patches-tt/, patches-ios/
 - 2026-12-24 change | Patches ported to nightly 6720; 183 upstream commits, contracts and Effect barrels gone, own imports follow; none redundant | porting/port-gotchas.md | patches-port/, patches-tt/, patches-ios/
