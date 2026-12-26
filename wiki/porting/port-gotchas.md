@@ -1,10 +1,12 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-25
+> Updated: 2026-12-26
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6820: #65495 moves `ThreadGroupDestination` to `@t3tools/client-runtime/state/thread-groups`; ios `0013` keeps only its button.
+- 6820: T3 Code Wrapped (#56858) adds `wrappedHistory` to the environment capabilities, beside `0019`'s `threadActivity`.
 - 6774: #64466 moved the Cite buttons to `AssistantSelectionMenu`; `0015`'s tooltip and `citeShortcut` prop sit there.
 - 6774: #65481 adds a `notice` line to model rows (web, mobile); the limits line of `0030`/ios `0018` comes before it, `block` on web.
 - 6774: #64534 adds `overageAllowed` to usage windows beside the shared patch's fields; Copilot has monthly windows only, so `0030` shows none.
@@ -82,7 +84,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6158: mock harnesses pruned (#53673); `0002` launch tests use `withGitRepo` + `makeLaunchFixture`, its settlement harness sits in an own allowlisted file.
 - 6158: `ThreadSettlementServiceV2` is no longer exported; the own harness yields `ThreadSettlementService.make` directly.
 - 6158: inline subagent rows (#54172) dropped the "N subagents" card on web and mobile; `0006`/`ios/0007` label each row instead.
-- 6158: `ClientSettingsPatch` is `Partial<ClientSettings>` upstream; `0007`/`0011` drop their own Struct block.
 - 6158: upstream's `quietRows` (41a9da3cef) covers the old quiet-list patch; dropped, own patches after it keep their numbers (gap at `patches-tt/0013`).
 - 6158: mobile thread groups (#54214): `ios/0011` routes Pinned and its folder rows through upstream's `push`.
 - 6106: upstream binds nothing to `chat.citeSelection` (#52017) and cites through its own toolbar keydown; `0015` only adds the `mod+l` default and the tooltip.
