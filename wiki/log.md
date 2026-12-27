@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-27 remove | Per-core CPU, folder drag, pin inside folder, Activity heatmap, tok/s, iOS Claude and Merino themes (Tim) | porting/current-port.md | patches-tt/, patches-ios/, docs/fork-changes.md, ported-prs.json
+- 2026-12-27 add | iOS theme Sable Matte ChatGPT, from the desktops' theme file; unit-tested, not seen on a device | porting/current-port.md | patches-ios/0006
 - 2026-12-27 change | Patches ported to nightly 6885; 4 conflicts; `patches-tt/0032` deleted, upstream has it (#66599) | porting/port-gotchas.md | patches-port/, patches-tt/, patches-ios/
 - 2026-12-27 fix | A group's lead shows framed when only a settled or newer member holds the choice (web, iOS) | - | patches-tt/0028, patches-ios/0015, docs/fork-changes.md
 - 2026-12-27 remove | Conversation card deleted from the window glass patch (Tim); the glass stays | porting/current-port.md | patches-tt/0007, docs/fork-changes.md
