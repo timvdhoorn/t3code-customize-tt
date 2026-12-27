@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-27 verify | Night builds on both servers stopped on the 6859 patch conflict; devbox1 runs plain 6656 | status.md | machines/devbox3.md
 - 2026-12-26 add | Chiefs in T3 Code: no own patch, wait for upstream (Tim) | status.md | pingdotgg/t3code#65060
 - 2026-12-26 change | Patches ported to nightly 6820; ios `0013` reduced to its button, the rest is upstream (#65495) | porting/current-port.md | patches-port/, patches-tt/, patches-ios/, docs/fork-changes.md
 - 2026-12-25 verify | devbox3: two server builds for 6774 killed by systemd-oomd during lint | machines/devbox3.md | status.md

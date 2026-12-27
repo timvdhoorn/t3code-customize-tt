@@ -1,7 +1,7 @@
 # devbox3
 
 > Source: `ssh devbox3 'systemctl --user list-timers --all'`; `machines.json`; its checkout's `git log -1` and `covered-nightly.txt`
-> Updated: 2026-12-25
+> Updated: 2026-12-27
 
 A second headless T3 server (`"kind": "server"` in `machines.json`, SSH alias `devbox3`), added to the fleet like [devbox1](devbox1.md): same checkout path, patches, server build and idle-restart rules.
 
@@ -22,4 +22,6 @@ A second headless T3 server (`"kind": "server"` in `machines.json`, SSH alias `d
   `MessagesTimeline.browser.test.tsx`; the file then passed 5 of 5 runs.
 - The next build was killed on the other systemd-oomd limit, memory pressure above 50% for 20 s, right after the unit tests.
   Swap does not help there: the load of agents and CI does. A daytime build can also get other jobs killed, so leave it to the timer.
+- 27 Dec 04:30 UTC: no memory kill (peak 776 MB); the run stopped after 24 s on the 6859 patch conflict, before any lint or test,
+  so whether a night build fits in memory is still unknown.
 - The daily timer retries. Until a build succeeds the server keeps running the version it runs.
