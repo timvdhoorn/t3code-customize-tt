@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-27 verify | #265 live on both Macs; devbox1 waits for its restart, devbox3 build killed on memory | status.md | #265
 - 2026-12-27 add | One-row composer from 640 px: grey prompt box, square send button, controls below (web) | porting/current-port.md | patches-tt/0038
 - 2026-12-27 change | ttmode pill shows only its text, no icon (Tim) | porting/current-port.md | patches-tt/0027, patches-ios/0016
 - 2026-12-27 add | Pixel usage bars, work marks and status pill, loading pictures in squares (web) | porting/current-port.md | patches-tt/0035, patches-tt/0036, patches-tt/0037
