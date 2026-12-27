@@ -22,7 +22,7 @@ throughput and subscription switch are left out (`skip-shared.json`); the iPhone
 
 **iOS app** (`patches-ios/`, TestFlight under your own Apple team): a stats line under the composer
 (5 hour and weekly limits, context and cache rate, behind Settings > Threads > Stats for nerds), nested
-child threads and direct push, JetBrains Sans and JetBrains Mono as the fonts, and the desktop's Claude theme.
+child threads and direct push, JetBrains Sans and JetBrains Mono as the fonts, and the desktops' Sable Matte ChatGPT theme.
 
 Everything else is stock T3 Code, including T3 Connect.
 
@@ -134,7 +134,7 @@ The look of Rex comes in two parts: the window glass is built in
 (Settings > Appearance > Window glass), and its Merino
 colors are a theme file. Import
 [`themes/merino.t3theme.json`](themes/merino.t3theme.json) in Settings > Appearance and pick
-Merino for light and dark. The iOS app ships the same theme as a built-in card.
+Merino for light and dark.
 
 The label next to the T3 logo shows which customized build you run (the first characters of the recipe in `status`; hover it for the build time). Settings > General > About and the macOS About panel show it too.
 
