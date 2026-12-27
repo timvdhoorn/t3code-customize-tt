@@ -1,0 +1,430 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sun, 27 Dec 2026 22:41:16 +0100
+Subject: [PATCH 27/30] feat(web): fill usage bars with dithered pixels
+
+---
+ .../components/chat/ThreadDetailsUsage.tsx    | 92 +++++++++----------
+ apps/web/src/components/pixels/PixelFill.tsx  | 83 +++++++++++++++++
+ .../src/components/pixels/ditherCells.test.ts | 29 ++++++
+ apps/web/src/components/pixels/ditherCells.ts | 75 +++++++++++++++
+ apps/web/src/components/usage/UsageLimits.tsx | 26 ++----
+ .../components/usage/UsageLimitsPooled.tsx    |  5 +-
+ 6 files changed, 242 insertions(+), 68 deletions(-)
+ create mode 100644 apps/web/src/components/pixels/PixelFill.tsx
+ create mode 100644 apps/web/src/components/pixels/ditherCells.test.ts
+ create mode 100644 apps/web/src/components/pixels/ditherCells.ts
+
+diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+index 5ee52e77605..57ae0996dad 100644
+--- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
+@@ -45,6 +45,7 @@ import { Button } from "../ui/button";
+ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+ import { UsageAccessDialog } from "../usage/UsageAccessDialog";
++import { PixelFill, PixelMeter } from "../pixels/PixelFill";
+ import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
+ import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+ import { formatContextWindowCompactionMessage } from "./compaction.logic";
+@@ -611,16 +612,17 @@ function LimitRow({
+           aria-hidden
+           className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit] bg-foreground/[0.035] dark:bg-foreground/[0.055]"
+         >
+-          <span
++          <PixelFill
++            fill={displayed}
++            mark={tick}
+             className={cn(
+-              "absolute inset-y-0 start-0",
++              "opacity-30",
+               tone === "error"
+-                ? "bg-error/15"
++                ? "text-error"
+                 : tone === "warning"
+-                  ? "bg-warning/15"
+-                  : "bg-foreground/10",
++                  ? "text-warning"
++                  : "text-foreground",
+             )}
+-            style={{ width: `${displayed}%` }}
+           />
+           {tick !== null ? (
+             <span
+@@ -742,47 +744,43 @@ export function UsageRow({
+           {label}
+         </span>
+         {fill !== null ? (
+-          <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20 forced-colors:outline">
+-            {fill > 0 ? (
+-              <span
+-                className={cn(
+-                  "absolute inset-y-0 left-0 flex overflow-hidden rounded-full",
+-                  "forced-colors:bg-[Highlight]",
+-                  !segments?.length &&
+-                    (tone === "error"
+-                      ? "bg-error"
+-                      : tone === "warning"
+-                        ? "bg-warning"
+-                        : muted
+-                          ? "bg-muted-foreground"
+-                          : "bg-foreground/80"),
+-                )}
+-                style={{ width: `max(${fill}%, 6px)` }}
+-              >
+-                {segments?.map((segment) => (
+-                  <span
+-                    key={segment.name}
+-                    data-context-segment=""
+-                    className="h-full min-w-px"
+-                    style={{ flex: `${segment.tokens} 0 0`, backgroundColor: segment.color }}
+-                  />
+-                ))}
+-              </span>
+-            ) : null}
+-            {tick !== null ? (
+-              <span
+-                aria-hidden
+-                className={cn(
+-                  "absolute -top-[3px] h-[9px] w-px -translate-x-1/2",
+-                  tone === "error"
+-                    ? "bg-error"
+-                    : tone === "warning"
+-                      ? "bg-warning"
+-                      : "bg-foreground/60",
+-                )}
+-                style={{ left: `clamp(0.5px, ${tick}%, calc(100% - 0.5px))` }}
+-              />
+-            ) : null}
++          <span className="relative h-1.5 rounded-full forced-colors:outline">
++            <PixelMeter
++              fill={fill}
++              mark={tick}
++              markClassName={
++                tone === "error"
++                  ? "bg-error"
++                  : tone === "warning"
++                    ? "bg-warning"
++                    : "bg-foreground/70"
++              }
++              className={
++                tone === "error"
++                  ? "text-error"
++                  : tone === "warning"
++                    ? "text-warning"
++                    : muted
++                      ? "text-muted-foreground"
++                      : "text-foreground"
++              }
++            >
++              {segments?.length ? (
++                <span
++                  className="absolute inset-y-0 left-0 flex"
++                  style={{ width: `max(${fill}%, 6px)` }}
++                >
++                  {segments.map((segment) => (
++                    <span
++                      key={segment.name}
++                      data-context-segment=""
++                      className="h-full min-w-px"
++                      style={{ flex: `${segment.tokens} 0 0`, backgroundColor: segment.color }}
++                    />
++                  ))}
++                </span>
++              ) : null}
++            </PixelMeter>
+           </span>
+         ) : null}
+         <span
+diff --git a/apps/web/src/components/pixels/PixelFill.tsx b/apps/web/src/components/pixels/PixelFill.tsx
+new file mode 100644
+index 00000000000..dcffbc730f7
+--- /dev/null
++++ b/apps/web/src/components/pixels/PixelFill.tsx
+@@ -0,0 +1,83 @@
++import type { ReactNode } from "react";
++
++import { observeResize } from "~/lib/observeResize";
++import { cn } from "~/lib/utils";
++import { type PixelBar, pixelMask } from "./ditherCells";
++
++function paintPixels(bar: PixelBar) {
++  return (node: HTMLElement | null) => {
++    if (!node) return undefined;
++    const paint = () => {
++      const mask = pixelMask(bar, node.offsetWidth, node.offsetHeight, node.ownerDocument);
++      node.style.maskImage = mask ?? "";
++      node.style.maskSize = "100% 100%";
++    };
++    paint();
++    return observeResize(node, paint);
++  };
++}
++
++export function PixelFill({
++  fill,
++  mark = null,
++  notched = false,
++  className,
++  children,
++}: {
++  readonly fill: number;
++  readonly mark?: number | null;
++  readonly notched?: boolean;
++  readonly className?: string | undefined;
++  readonly children?: ReactNode;
++}) {
++  return (
++    <span
++      ref={paintPixels({ fill, mark, notched })}
++      aria-hidden
++      data-pixel-fill={fill}
++      className={cn(
++        "pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] bg-current mask-no-repeat rtl:-scale-x-100 forced-colors:bg-[Highlight]",
++        className,
++      )}
++    >
++      {children}
++    </span>
++  );
++}
++
++export function PixelMeter({
++  fill,
++  mark,
++  markClassName = "bg-foreground/70",
++  className,
++  children,
++}: {
++  readonly fill: number;
++  readonly mark: number | null;
++  readonly markClassName?: string;
++  readonly className?: string | undefined;
++  readonly children?: ReactNode;
++}) {
++  return (
++    <>
++      <PixelFill fill={fill} mark={mark} notched className={className}>
++        {children}
++      </PixelFill>
++      {mark === null
++        ? null
++        : (["-top-0.5", "-bottom-0.5"] as const).map((edge) => (
++            <span
++              key={edge}
++              aria-hidden
++              data-pixel-mark=""
++              className={cn(
++                "pointer-events-none absolute h-1 w-0.5 -translate-x-1/2 rounded-full rtl:translate-x-1/2",
++                edge,
++                markClassName,
++              )}
++              style={{ insetInlineStart: `clamp(3px, ${mark}%, calc(100% - 3px))` }}
++            />
++          ))}
++    </>
++  );
++}
+diff --git a/apps/web/src/components/pixels/ditherCells.test.ts b/apps/web/src/components/pixels/ditherCells.test.ts
+new file mode 100644
+index 00000000000..5ec111cf82f
+--- /dev/null
++++ b/apps/web/src/components/pixels/ditherCells.test.ts
+@@ -0,0 +1,29 @@
++import { expect, it } from "vite-plus/test";
++
++import { notchBox, pixelAlpha } from "./ditherCells";
++
++const lit = (bar: Parameters<typeof pixelAlpha>[0], from: number, to: number) => {
++  let count = 0;
++  for (let column = from; column < to; column++)
++    for (let row = 0; row < 8; row++) if (pixelAlpha(bar, 100, column, row) > 0.5) count += 1;
++  return count / ((to - from) * 8);
++};
++
++it("fills a bar solid up to its mark, thins out to its value and stays faint after it", () => {
++  const bar = { fill: 60, mark: 30 };
++  expect(lit(bar, 0, 30)).toBe(1);
++  expect(lit(bar, 30, 60)).toBeGreaterThan(0.5);
++  expect(lit(bar, 30, 60)).toBeLessThan(1);
++  expect(lit(bar, 80, 100)).toBe(0);
++});
++
++it("draws an empty and a full bar without strays", () => {
++  expect(lit({ fill: 0, mark: 40 }, 0, 100)).toBe(0);
++  expect(lit({ fill: 100, mark: null }, 0, 100)).toBe(1);
++});
++
++it("keeps the notch of a mark inside the bar", () => {
++  expect(notchBox(50, 100, 6)).toEqual({ left: 47, neck: 2 });
++  expect(notchBox(0, 100, 6).left).toBe(0);
++  expect(notchBox(100, 100, 6).left).toBe(94);
++});
+diff --git a/apps/web/src/components/pixels/ditherCells.ts b/apps/web/src/components/pixels/ditherCells.ts
+new file mode 100644
+index 00000000000..e7b829ff5b4
+--- /dev/null
++++ b/apps/web/src/components/pixels/ditherCells.ts
+@@ -0,0 +1,75 @@
++export const PIXEL_SIZE = 2;
++const DRAW_SCALE = 4;
++const TAIL = 0.15;
++const NOTCH_WIDTH = 6;
++
++const BAYER = (() => {
++  let matrix = [[0]];
++  while (matrix.length < 8) {
++    const size = matrix.length;
++    matrix = Array.from({ length: size * 2 }, (_, y) =>
++      Array.from({ length: size * 2 }, (_, x) => {
++        const offset = y < size ? (x < size ? 0 : 2) : x < size ? 3 : 1;
++        return 4 * matrix[y % size]![x % size]! + offset;
++      }),
++    );
++  }
++  return matrix.map((row) => row.map((value) => (value + 0.5) / 64));
++})();
++
++export interface PixelBar {
++  readonly fill: number;
++  readonly mark: number | null;
++  readonly notched?: boolean;
++}
++
++export function pixelAlpha(bar: PixelBar, columns: number, column: number, row: number): number {
++  const at = (column + 0.5) / columns;
++  const fill = Math.min(1, Math.max(0, bar.fill / 100));
++  const solidEnd = bar.mark === null ? fill : Math.min(fill, Math.max(0, bar.mark / 100));
++  if (at < solidEnd) return 0.72 + 0.28 * (at / solidEnd);
++  const tail = Math.min(TAIL, fill * 0.3);
++  const density =
++    at < fill
++      ? 1 - 0.45 * ((at - solidEnd) / (fill - solidEnd))
++      : tail > 0
++        ? Math.max(0, 0.5 * (1 - (at - fill) / tail))
++        : 0;
++  if (density > BAYER[row & 7]![column & 7]!) return 0.92;
++  return (column + row) & 1 ? 0.24 : 0.1;
++}
++
++export function notchBox(mark: number, width: number, height: number) {
++  const center = Math.min(width - NOTCH_WIDTH / 2, Math.max(NOTCH_WIDTH / 2, (mark / 100) * width));
++  return { left: center - NOTCH_WIDTH / 2, neck: height / 3 };
++}
++
++export function pixelMask(
++  bar: PixelBar,
++  width: number,
++  height: number,
++  ownerDocument: Document,
++): string | null {
++  const columns = Math.round(width / PIXEL_SIZE);
++  const rows = Math.round(height / PIXEL_SIZE);
++  if (columns < 1 || rows < 1) return null;
++  const canvas = ownerDocument.createElement("canvas");
++  canvas.width = columns * DRAW_SCALE;
++  canvas.height = rows * DRAW_SCALE;
++  const context = canvas.getContext("2d");
++  if (!context) return null;
++  for (let column = 0; column < columns; column++)
++    for (let row = 0; row < rows; row++) {
++      context.globalAlpha = pixelAlpha(bar, columns, column, row);
++      context.fillRect(column * DRAW_SCALE, row * DRAW_SCALE, DRAW_SCALE, DRAW_SCALE);
++    }
++  if (bar.notched && bar.mark !== null) {
++    const { left, neck } = notchBox(bar.mark, width, height);
++    const x = (left / width) * canvas.width;
++    const cut = ((height - neck) / 2 / height) * canvas.height;
++    const across = (NOTCH_WIDTH / width) * canvas.width;
++    context.clearRect(x, 0, across, cut);
++    context.clearRect(x, canvas.height - cut, across, cut);
++  }
++  return `url("${canvas.toDataURL()}")`;
++}
+diff --git a/apps/web/src/components/usage/UsageLimits.tsx b/apps/web/src/components/usage/UsageLimits.tsx
+index f96f320cf53..f82ffec471d 100644
+--- a/apps/web/src/components/usage/UsageLimits.tsx
++++ b/apps/web/src/components/usage/UsageLimits.tsx
+@@ -40,6 +40,7 @@ import {
+   AlertDialogTitle,
+ } from "../ui/alert-dialog";
+ import { Button } from "../ui/button";
++import { PixelMeter } from "../pixels/PixelFill";
+ import { UsageLimitsPooled } from "./UsageLimitsPooled";
+ import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+ import { PROVIDER_PRESENTATION } from "./usageProviders";
+@@ -137,9 +138,6 @@ function WindowBar({
+   const remaining = remainingPercent(window);
+   const displayed = usageLimitDisplayPercent(remaining, showUsed);
+   const timeLeft = paceRemainingPercent(window, now);
+-  const [barRef, paceMark] = usePaceMark(
+-    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
+-  );
+   const resetsIn = formatResetsIn(window, now, m);
+   const resetsAt = window.resetsAt
+     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
+@@ -165,7 +163,6 @@ function WindowBar({
+     <SharedTooltipTrigger
+       render={
+         <div
+-          ref={barRef}
+           role="img"
+           aria-label={summary}
+           tabIndex={0}
+@@ -200,23 +197,12 @@ function WindowBar({
+         </>
+       }
+     >
+-      {/* Clip both layers so the gap exposes even a translucent composer surface. */}
+-      <div className="absolute inset-0" style={paceMark?.gap}>
+-        <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
+-        {displayed > 0 ? (
+-          <div
+-            className="absolute inset-y-1.5 left-0 rounded-full"
+-            style={{ width: `${displayed}%`, backgroundColor: color }}
+-          />
+-        ) : null}
+-      </div>
+-      {paceMark ? (
+-        <span
+-          aria-hidden
+-          className="absolute inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+-          style={paceMark.tick}
++      <div className="absolute inset-x-0 inset-y-2 rounded-full" style={{ color }}>
++        <PixelMeter
++          fill={displayed}
++          mark={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+         />
+-      ) : null}
++      </div>
+     </SharedTooltipTrigger>
+   );
+ }
+diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+index 430f5362337..7424d3f8e5c 100644
+--- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
++++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+@@ -44,6 +44,7 @@ import { Button } from "../ui/button";
+ import { OpenAI } from "../Icons";
+ import { Alert, AlertTitle } from "../ui/alert";
+ import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
++import { PixelFill } from "../pixels/PixelFill";
+ import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+ import {
+   collectExternalUsageLinks,
+@@ -465,12 +466,14 @@ function SegmentTriggers({
+         }
+       >
+         <div aria-hidden className="absolute inset-0 overflow-hidden rounded-md">
++          <span className="absolute inset-0 opacity-45" style={{ color }}>
++            <PixelFill fill={displayed} mark={pacePercent} />
++          </span>
+           <div
+             aria-hidden
+             className="absolute inset-y-0 left-0 overflow-hidden rounded-md"
+             style={{ width: `${displayed}%` }}
+           >
+-            <div className="absolute inset-0 opacity-35" style={{ backgroundColor: color }} />
+             {showUsed && showRefillHatch && displayed > 0 ? (
+               <div
+                 aria-hidden

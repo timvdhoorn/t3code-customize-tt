@@ -8,13 +8,15 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 ## Coverage
 - Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20261227.6885 (`8f88ab7b7c`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
-- Own patches: `patches-tt/` (24, gaps at `0011`, `0013`, `0016`-`0019`, `0022`) and `patches-ios/` (17, gaps at `0004`, `0008`, `0011`, `0012`); a port applies 2 shared + 24 + 17 = 43 commits.
+- Own patches: `patches-tt/` (30, gaps at `0011`, `0013`, `0016`-`0019`, `0022`, `0032`) and `patches-ios/` (18, gaps at `0004`, `0008`, `0011`, `0012`); a port applies 2 shared + 30 + 18 = 50 commits.
 - Dropped on 2026-12-27 (Tim): per-core CPU, folder drag (#47233), pin inside folder, Activity heatmap, tok/s, and the iOS Claude and Merino themes. ios `0006` is now the Sable Matte ChatGPT theme.
 - `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on a small line under every model picker row's name; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
 - `patches-tt/0020`/`0021`: clone into a full folder, copyable paths; `0023`: non-repo folders group by home path.
 - `patches-tt/0024`: `+` in a thread group header starts a thread in the group, in place of the pull request count.
 - `patches-tt/0026`-`0028` / ios `0015`-`0017`: a group's lead (launcher, or "Make/Remove group lead", `ThreadGroup.lead`, `null` = none) heads it.
-- `0027`: ttmode pill in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.
+- `patches-tt/0033`, `0034` / ios `0022`: sidebar sections (Needs you, Pinned, Groups, Working, Idle) after better-t3, written as own code; they show only while the Working section setting is on.
+- `patches-tt/0035`-`0038`: pixel bars, work marks, status pill, square pictures, one-row composer, after better-t3 as own code (web). Colored references are CSS in the Sable Matte ChatGPT theme file, not a patch.
+- `0027`: ttmode pill, text only, in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.
 - `patches-tt/0025` ports upstream #56959 (focused Agents view, earlier agents load on scroll), closed unmerged; Tim keeps it (`kept`). Its paging lives in the own `threadSubagentsEarlier.ts`.
 - `patches-tt/0002`'s three `*.childThreads` server tests stay on the mock-soup allowlist upstream emptied for `apps/server`.
 - `patches-tt/0002` is server only (delivered workers settle, `settledBy`, `openedByThreadId`); web and iOS rows use upstream's `subagents` item, with no child nesting.

@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sun, 27 Dec 2026 22:41:17 +0100
+Subject: [PATCH 29/30] feat(web): show loading pictures as squares
+
+---
+ ...ChatMarkdownMedia.squares.browser.test.tsx | 41 +++++++++
+ .../src/components/chat/ChatMarkdownMedia.tsx | 15 +++-
+ .../components/pixels/squarePicture.test.ts   | 24 ++++++
+ .../src/components/pixels/squarePicture.ts    | 84 +++++++++++++++++++
+ 4 files changed, 162 insertions(+), 2 deletions(-)
+ create mode 100644 apps/web/src/components/chat/ChatMarkdownMedia.squares.browser.test.tsx
+ create mode 100644 apps/web/src/components/pixels/squarePicture.test.ts
+ create mode 100644 apps/web/src/components/pixels/squarePicture.ts
+
+diff --git a/apps/web/src/components/chat/ChatMarkdownMedia.squares.browser.test.tsx b/apps/web/src/components/chat/ChatMarkdownMedia.squares.browser.test.tsx
+new file mode 100644
+index 00000000000..3ed97e48178
+--- /dev/null
++++ b/apps/web/src/components/chat/ChatMarkdownMedia.squares.browser.test.tsx
+@@ -0,0 +1,41 @@
++import { expect, it } from "vite-plus/test";
++
++import "~/index.css";
++
++import { render } from "../../../test/render";
++import { ChatMarkdownImage } from "./ChatMarkdownMedia";
++
++const PICTURE = `data:image/svg+xml,${encodeURIComponent(
++  '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="teal"/></svg>',
++)}`;
++
++const image = (src: string | null) => (
++  <ChatMarkdownImage
++    src={src}
++    alt="Chart"
++    copyMarkdown={undefined}
++    standalone
++    actionsSource={{ kind: "image", name: "Chart", src: PICTURE }}
++  />
++);
++
++const painted = (canvas: HTMLCanvasElement | null) =>
++  canvas !== null &&
++  canvas.width > 0 &&
++  canvas
++    .getContext("2d")!
++    .getImageData(0, 0, canvas.width, canvas.height)
++    .data.some((value) => value > 0);
++
++it("waves squares while a picture loads and shows the whole picture after it", async () => {
++  await using screen = await render(image(null));
++  const canvas = () => screen.container.querySelector("canvas");
++  expect(painted(canvas())).toBe(false);
++  await expect.poll(() => painted(canvas())).toBe(true);
++  await screen.rerender(image(PICTURE));
++  await expect.poll(canvas).toBeNull();
++  const picture = () => screen.container.querySelector("img")!;
++  await expect.poll(() => picture().style.maskImage).toMatch(/^url/);
++  await expect.poll(() => picture().style.maskImage).toBe("");
++  expect(picture().getBoundingClientRect().width).toBeGreaterThan(100);
++});
+diff --git a/apps/web/src/components/chat/ChatMarkdownMedia.tsx b/apps/web/src/components/chat/ChatMarkdownMedia.tsx
+index 98b5ece265e..c63deceb43b 100644
+--- a/apps/web/src/components/chat/ChatMarkdownMedia.tsx
++++ b/apps/web/src/components/chat/ChatMarkdownMedia.tsx
+@@ -38,6 +38,7 @@ import { readProject, readThreadShell } from "../../state/entities";
+ import { cancelDetachedImage } from "../media/cancelDetachedImage";
+ import { MediaActions, type MediaActionSource } from "../media/MediaActions";
+ import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
++import { drawWaitingSquares, revealInSquares } from "../pixels/squarePicture";
+ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+ import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
+ 
+@@ -288,7 +289,10 @@ export function ChatMarkdownImage(props: {
+       <MediaActions source={props.actionsSource}>
+         <img
+           {...props.imageProps}
+-          ref={markLoadedIfComplete}
++          ref={(image) => {
++            if (image) revealInSquares(image, src);
++            return markLoadedIfComplete(image);
++          }}
+           src={src}
+           alt={props.alt}
+           data-markdown-copy={props.copyMarkdown}
+@@ -343,7 +347,14 @@ export function ChatMarkdownImage(props: {
+           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
+             <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
+           </span>
+-        ) : src !== null ? (
++        ) : (
++          <canvas
++            ref={(canvas) => drawWaitingSquares(canvas, src)}
++            aria-hidden
++            className="absolute inset-0 size-full text-foreground"
++          />
++        )}
++        {!failed && src !== null ? (
+           <img
+             ref={markLoadedIfComplete}
+             src={src}
+diff --git a/apps/web/src/components/pixels/squarePicture.test.ts b/apps/web/src/components/pixels/squarePicture.test.ts
+new file mode 100644
+index 00000000000..f728e064804
+--- /dev/null
++++ b/apps/web/src/components/pixels/squarePicture.test.ts
+@@ -0,0 +1,24 @@
++import { expect, it } from "vite-plus/test";
++
++import { squareIsCovered, waveAlpha } from "./squarePicture";
++
++it("uncovers a picture square by square", () => {
++  const covered = (progress: number) => {
++    let count = 0;
++    for (let column = 0; column < 20; column++)
++      for (let row = 0; row < 20; row++) if (squareIsCovered(column, row, progress)) count += 1;
++    return count;
++  };
++  expect(covered(0)).toBe(400);
++  expect(covered(0.5)).toBeGreaterThan(120);
++  expect(covered(0.5)).toBeLessThan(280);
++  expect(covered(1)).toBe(0);
++});
++
++it("keeps the waiting squares faint", () => {
++  for (let step = 0; step < 50; step++) {
++    const alpha = waveAlpha(step, step * 3, step / 7);
++    expect(alpha).toBeGreaterThan(0);
++    expect(alpha).toBeLessThan(0.25);
++  }
++});
+diff --git a/apps/web/src/components/pixels/squarePicture.ts b/apps/web/src/components/pixels/squarePicture.ts
+new file mode 100644
+index 00000000000..6d45e5588c1
+--- /dev/null
++++ b/apps/web/src/components/pixels/squarePicture.ts
+@@ -0,0 +1,84 @@
++const SQUARE = 12;
++const WAIT_MS = 300;
++const FRAME_MS = 80;
++const REVEAL_MS = 700;
++
++export function squareNoise(column: number, row: number): number {
++  const value = Math.sin(column * 127.1 + row * 311.7) * 43758.5453;
++  return value - Math.floor(value);
++}
++
++export function waveAlpha(column: number, row: number, seconds: number): number {
++  const wave = Math.sin(column * 0.45 + row * 0.3 - seconds * 2.4);
++  return 0.03 + 0.09 * (wave + 1) * (0.4 + 0.6 * squareNoise(column, row));
++}
++
++export const squareIsCovered = (column: number, row: number, progress: number) =>
++  squareNoise(column, row) >= progress;
++
++const reducedMotion = (node: HTMLElement) =>
++  node.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches !== false;
++
++const waited = new Set<string>();
++const waitingSince = new WeakMap<HTMLCanvasElement, number>();
++
++export function drawWaitingSquares(canvas: HTMLCanvasElement | null, src: string | null) {
++  if (!canvas) return undefined;
++  const context = canvas.getContext("2d");
++  if (!context) return undefined;
++  const started = waitingSince.get(canvas) ?? performance.now();
++  waitingSince.set(canvas, started);
++  const paint = () => {
++    const width = canvas.offsetWidth;
++    const height = canvas.offsetHeight;
++    if (canvas.width !== width) canvas.width = width;
++    if (canvas.height !== height) canvas.height = height;
++    context.clearRect(0, 0, width, height);
++    context.fillStyle = getComputedStyle(canvas).color;
++    const seconds = (performance.now() - started) / 1000;
++    for (let column = 0; column * SQUARE < width; column++)
++      for (let row = 0; row * SQUARE < height; row++) {
++        context.globalAlpha = waveAlpha(column, row, seconds);
++        context.fillRect(column * SQUARE, row * SQUARE, SQUARE - 1, SQUARE - 1);
++      }
++  };
++  let interval: number | undefined;
++  const show = () => {
++    if (src !== null) waited.add(src);
++    paint();
++    if (!reducedMotion(canvas)) interval = window.setInterval(paint, FRAME_MS);
++  };
++  const left = WAIT_MS - (performance.now() - started);
++  const timer = left > 0 ? window.setTimeout(show, left) : undefined;
++  if (left <= 0) show();
++  return () => {
++    window.clearTimeout(timer);
++    window.clearInterval(interval);
++  };
++}
++
++export function revealInSquares(image: HTMLImageElement, src: string | null) {
++  if (src === null || !waited.delete(src) || reducedMotion(image)) return;
++  const canvas = image.ownerDocument.createElement("canvas");
++  const context = canvas.getContext("2d");
++  const { offsetWidth: width, offsetHeight: height } = image;
++  if (!context || width === 0 || height === 0) return;
++  canvas.width = width;
++  canvas.height = height;
++  const started = performance.now();
++  const paint = (now: number) => {
++    const progress = Math.max(0, now - started) / REVEAL_MS;
++    if (progress >= 1 || !image.isConnected) {
++      image.style.maskImage = "";
++      return;
++    }
++    context.clearRect(0, 0, width, height);
++    for (let column = 0; column * SQUARE < width; column++)
++      for (let row = 0; row * SQUARE < height; row++)
++        if (!squareIsCovered(column, row, progress))
++          context.fillRect(column * SQUARE, row * SQUARE, SQUARE, SQUARE);
++    image.style.maskImage = `url("${canvas.toDataURL()}")`;
++    requestAnimationFrame(paint);
++  };
++  paint(started);
++}

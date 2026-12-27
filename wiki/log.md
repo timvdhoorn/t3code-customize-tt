@@ -2,6 +2,10 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-27 add | One-row composer from 640 px: grey prompt box, square send button, controls below (web) | porting/current-port.md | patches-tt/0038
+- 2026-12-27 change | ttmode pill shows only its text, no icon (Tim) | porting/current-port.md | patches-tt/0027, patches-ios/0016
+- 2026-12-27 add | Pixel usage bars, work marks and status pill, loading pictures in squares (web) | porting/current-port.md | patches-tt/0035, patches-tt/0036, patches-tt/0037
+- 2026-12-27 add | Sidebar sections and needs-you badge (web), same sections in the iOS list | porting/current-port.md | patches-tt/0033, patches-tt/0034, patches-ios/0022
 - 2026-12-27 remove | Per-core CPU, folder drag, pin inside folder, Activity heatmap, tok/s, iOS Claude and Merino themes (Tim) | porting/current-port.md | patches-tt/, patches-ios/, docs/fork-changes.md, ported-prs.json
 - 2026-12-27 add | iOS theme Sable Matte ChatGPT, from the desktops' theme file; unit-tested, not seen on a device | porting/current-port.md | patches-ios/0006
 - 2026-12-27 change | Patches ported to nightly 6885; 4 conflicts; `patches-tt/0032` deleted, upstream has it (#66599) | porting/port-gotchas.md | patches-port/, patches-tt/, patches-ios/
