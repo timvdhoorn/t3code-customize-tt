@@ -2,6 +2,9 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-27 change | Patches ported to nightly 6885; 4 conflicts; `patches-tt/0032` deleted, upstream has it (#66599) | porting/port-gotchas.md | patches-port/, patches-tt/, patches-ios/
+- 2026-12-27 fix | A group's lead shows framed when only a settled or newer member holds the choice (web, iOS) | - | patches-tt/0028, patches-ios/0015, docs/fork-changes.md
+- 2026-12-27 remove | Conversation card deleted from the window glass patch (Tim); the glass stays | porting/current-port.md | patches-tt/0007, docs/fork-changes.md
 - 2026-12-27 verify | Night builds on both servers stopped on the 6859 patch conflict; devbox1 runs plain 6656 | status.md | machines/devbox3.md
 - 2026-12-26 add | Chiefs in T3 Code: no own patch, wait for upstream (Tim) | status.md | pingdotgg/t3code#65060
 - 2026-12-26 change | Patches ported to nightly 6820; ios `0013` reduced to its button, the rest is upstream (#65495) | porting/current-port.md | patches-port/, patches-tt/, patches-ios/, docs/fork-changes.md

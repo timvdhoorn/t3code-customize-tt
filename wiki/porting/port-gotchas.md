@@ -1,10 +1,16 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-26
+> Updated: 2026-12-27
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6885: #66599 adds `ES2024.Collection` to `apps/web`'s `lib`, so `patches-tt/0032` came out empty and is deleted; `git am` skips an
+  empty patch silently and `continue` then stops on "Expected one commit per patch": remove that patch file and continue.
+- 6885: #66110 polls Machine load on `isPageInView`/`useOwnerWindow`; `0011` keeps only its `useClientSettings` import there.
+- 6885: #66297 gives mobile `AgentElapsed` an `environmentId`; ios `0007` passes it beside its kind label.
+- 6885: `0002`'s `childThreads` tests provide every service upstream adds: `SqlClient` (6885), `LaunchNotices` (#67080), `ServerConfig` (6683).
+- 6885: mobile lost `useSelectedThreadProjection`; ios stats read `useQuietThreadStructure` (needs `nodes`), the ttmode button `useSelectedThreadOutline`.
 - 6820: #65495 moves `ThreadGroupDestination` to `@t3tools/client-runtime/state/thread-groups`; ios `0013` keeps only its button.
 - 6820: T3 Code Wrapped (#56858) adds `wrappedHistory` to the environment capabilities, beside `0019`'s `threadActivity`.
 - 6774: #64466 moved the Cite buttons to `AssistantSelectionMenu`; `0015`'s tooltip and `citeShortcut` prop sit there.
@@ -23,7 +29,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 6683: #63573 removed `includeEarlier`/`earlierLimit` and `primaryRows` from `deriveThreadSubagentsOverview`; `0025` splits `rows` itself in `threadSubagentsEarlier.ts`.
 - 6683: #63822 merged settle and archive into `closeThread`/`closeThreadIfUnchanged` (`action`); `0002` sends `settledBy` only for `settle`.
 - 6683: #64005 adds `skillNamesByCwd` to the Codex driver and adapter, beside the usage-limits reader (shared patch, `0009`).
-- 6683: `OrchestratorMcpService` needs `ServerConfig`; `0002`'s `childThreads` test provides `ServerConfig.layerTest`.
 - 6683: #61866 shows running subagents on grouped mobile rows; ios `0014` stays, it follows the whole row setting.
 - 6640: #62970 deleted mobile's copy of the list builder; ios `0011` and `0015` hook into client-runtime's `threadListLayout.ts`, their tests import `@t3tools/client-runtime/state/thread-list`.
 - 6640: #62884 measures Machine load's CPU since the last snapshot (`lastSnapshotCpu`, `ids`); `0011` carries `perCpu` in both readings and looks up siblings after it.
@@ -38,7 +43,6 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - MessagesTimeline browser tests are flaky under load: "stays at the end when a shorter question...", "keeps following a streaming turn..." (6683): rerun.
 - 6587: #62151 moved the host storage helpers to `@t3tools/client-runtime/host-storage`; `0011` keeps only its `ThreadDetailsCoreLoad` import.
 - 6587: upstream rewrote `apps/mobile/src/lib/storage.test.ts` to `it.effect` with a store per test; ios `0003`/`0008` preference tests follow, save-then-load and drop-invalid as two tests.
-- 6559: #61424 moved `SCRATCH_PROJECT_TITLE` to `scratchProjectTitle.ts`; #61472 adds `threadGroupPinnable` and pin targets.
 - 6559: #61292 reactors use `streamReactorEvents` (`0002` harness mocks it).
 - 6559: `useSideThreadTrigger` reads `useOwnerWindow`: SSR tests wrap in `OwnerWindowContext`.
 - 6533: #58684 uses `iosBundleIdentifier` for the keychain group in `app.config.ts`; ios `0001` keeps it.
@@ -97,12 +101,9 @@ What upstream changed per nightly that a port had to resolve, newest first, and 
 - 5927: the sidebar drag sensor uses `commitReleasePosition`; `patches-tt/0017` keeps `planDrop` and adds a folder-aware `dndCollisionDetection`.
 - 5927: `checks` needs about 14 GB free on devbox1; under memory pressure systemd-oomd kills it (exit 137) and the worktree stays at `HEAD~<ios count>`: check it out at the tip before rerunning.
 - 5825: the compact shell wire (#48467) needs a `THREAD_SHELL_WIRE_POLICY` entry and an `OrchestrationV2ThreadShellPatch` field for every shell field; `patches-tt/0002` adds its two as `keep`.
-- 5825: the opening socket subscription also sends `compactShell`, `compactIds` and `acceptShellDeltas` (`SHELL_WIRE_FLAGS` in `shell-sync.test.ts`), beside `SUBSCRIBE_FLAGS`.
 - 5825: usage access (`needsUsageAccess`, #48546) wins in `applyUsageLimits` and `resolveUsageLimitsAfterProbe`; the shared usage-limits patch checks it before its merge.
 - 5825: Machine load reads `summarizeHostStorage` and per-disk `disks` (#49104) and pauses when hidden; `patches-tt/0011` keeps `cpuCoreUtilization` and its core rows beside them.
-- 5812: the iOS stack must typecheck without a skipped own patch: `checks` stops on it, so fix leftovers in the patch that adds them (0004 kept `savedConnectionsById` and a double import until 2026-12-06).
 - 5812: iOS rows read labels from `useSavedEnvironmentLabels()` (a Map), not `savedConnectionsById`; searching reads `searchThreadShellsAtom`, otherwise `steadyRosterThreadShellsAtom`.
-- 5748: a formatter fixup on a line several patches sit beside conflicts once in its own commit and once in each later patch; resolve both to the wrapped line.
 - 5597: upstream moved to General Translation v12 (#46460). `gt` and `msg` take tagged templates: ``gt`Open ${{ title }}` ``, ``gt({ context: "…" })`Cite` ``.
 - 5597: `gt("…", vars)` no longer typechecks, and an ICU string in `msg("{count, plural, …}")` renders literally; plurals are ``msg`${plural({ count }, { one: part`…`, other: part`…` })}` ``.
 - `checks` reads the patch commits by position (`HEAD~<ios count>`): squash fixups (`rebase -i --autosquash`) before running it, or it tests the wrong commit.
