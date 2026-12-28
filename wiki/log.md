@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-28 fix | iPhone composer: the model control's chevron no longer sits over the microphone beside the ttmode pill (Tim) | - | patches-ios/0016
 - 2026-12-28 verify | #266 live on the MacBook Pro (10:12) and TestFlight build 202612281019; a power loss mid-build had blocked its updates | status.md | #266, #267
 - 2026-12-28 verify | #266 live on the MacBook Air; both devboxes wait for their restart, MacBook Pro offline | status.md | #266
 - 2026-12-28 change | The attach button sits bottom left beside the model controls; long prompts get no extra button row (Tim) | - | patches-tt/0038
