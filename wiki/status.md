@@ -10,8 +10,8 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 
 ## Open
 - devbox1 still runs plain 6656 (process from 23 Dec). The customized 6911 with #266 is installed since 28 Dec 09:15; the
-  restart gave up at 13:15 because threads kept working. A new `server` run started at 13:31 and gives up after 240
-  minutes of waiting too.
+  restart gave up at 13:15 and again at 17:31 because threads kept working. The timer tries again on 29 Dec at 05:30;
+  a restart that interrupts working threads waits for Tim's yes.
 - PR #267 (a build killed by a power loss no longer blocks later updates) is ready but changes the recipe hash: merge it
   with the next nightly port, so the machines rebuild once.
 - iOS sections and the text-only ttmode control (#265) are not yet seen on a device or simulator.
