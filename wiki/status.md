@@ -1,7 +1,7 @@
 # Status
 
 > Source: `./t3code-customize status` on each machine; GitHub PRs of `timvdhoorn/t3code-customize-tt`
-> Updated: 2026-12-27
+> Updated: 2026-12-28
 
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
@@ -9,10 +9,10 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - Patches on `main` cover the newest ported nightly: see [Current port](porting/current-port.md).
 
 ## Open
-- devbox1 still runs plain 6656 (no own patches, since 23 Dec). The 6885 build with the sidebar sections and one-row
-  composer (#265) is installed since 27 Dec 23:34; its restart waits until no thread works.
-- devbox3 runs customized 6885 without #265: systemd-oomd killed that build on memory pressure during lint (27 Dec 23:36),
-  while CI and agents ran. The 04:30 UTC timer retries.
+- devbox1 still runs plain 6656 (no own patches, since 23 Dec). The 6885 build is installed since 27 Dec 22:34, but its
+  restart gave up after 240 minutes of busy threads (28 Dec); it needs a new `server` run at a quiet moment.
+- devbox3 runs plain 6911: the build with #265 was killed on memory (27 Dec 23:36) and the 04:30 run hit a patch conflict.
+  The port to 6911 brings the own patches back.
 - iOS sections and the text-only ttmode control (#265) are not yet seen on a device or simulator.
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.
