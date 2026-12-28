@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-28 verify | #266 live on the MacBook Air; both devboxes wait for their restart, MacBook Pro offline | status.md | #266
 - 2026-12-28 change | The attach button sits bottom left beside the model controls; long prompts get no extra button row (Tim) | - | patches-tt/0038
 - 2026-12-28 fix | The composer's prompt box keeps its own tone while window glass is on | - | patches-tt/0038
 - 2026-12-28 change | Patches ported to nightly 6911; 3 conflicts (menu imports, context window export, Agents panel mock) | porting/port-gotchas.md | patches-port/, patches-tt/, patches-ios/
