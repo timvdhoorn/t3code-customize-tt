@@ -5,6 +5,9 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 6911: #67140 imports `navigationHistory` and the shortcut dispatcher in `appInit.tsx`, on the line where the window glass patch adds `isMacPlatform`; keep all three.
+- 6911: `resumeCompactionAvailableAtMs` moved to `@t3tools/shared/claudeCompaction`; `contextWindow.ts` re-exports it, `0012` keeps only its own `export *`.
+- 6898: `ThreadRelationshipsPanel` reads `useThreadOutline` instead of `useQuietThreadProjection`; `0006`'s own test mocks that hook.
 - 6885: #66599 adds `ES2024.Collection` to `apps/web`'s `lib`, so `patches-tt/0032` came out empty and is deleted; `git am` skips an
   empty patch silently and `continue` then stops on "Expected one commit per patch": remove that patch file and continue.
 - 6885: #66297 gives mobile `AgentElapsed` an `environmentId`; ios `0007` passes it beside its kind label.

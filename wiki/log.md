@@ -2,6 +2,9 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-28 change | Patches ported to nightly 6911; 3 conflicts (menu imports, context window export, Agents panel mock) | porting/port-gotchas.md | patches-port/, patches-tt/, patches-ios/
+- 2026-12-28 add | Rows in a thread group read like every other row: project icon and name under the title (Tim) | porting/current-port.md | patches-tt/0039, patches-ios/0014
+- 2026-12-28 fix | A failed signed or iOS build removes its work folder at once | machines/macs.md | t3code-customize, tests/test_cache_cleanup.py
 - 2026-12-27 verify | #265 live on both Macs; devbox1 waits for its restart, devbox3 build killed on memory | status.md | #265
 - 2026-12-27 add | One-row composer from 640 px: grey prompt box, square send button, controls below (web) | porting/current-port.md | patches-tt/0038
 - 2026-12-27 change | ttmode pill shows only its text, no icon (Tim) | porting/current-port.md | patches-tt/0027, patches-ios/0016
