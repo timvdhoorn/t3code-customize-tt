@@ -9,10 +9,9 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - Patches on `main` cover the newest ported nightly: see [Current port](porting/current-port.md).
 
 ## Open
-- devbox1 still runs plain 6656 (process from 23 Dec). The customized 6911 with #266 is installed since 28 Dec 09:15; its
-  restart waits for a moment without working threads and gives up after 240 minutes, then it needs a new `server` run.
-- devbox3 still runs a process from 27 Dec 22:18 without the own patches; the customized 6911 is installed since 28 Dec
-  and waits for the same quiet moment.
+- devbox1 still runs plain 6656 (process from 23 Dec). The customized 6911 with #266 is installed since 28 Dec 09:15; the
+  restart gave up at 13:15 because threads kept working. A new `server` run started at 13:31 and gives up after 240
+  minutes of waiting too.
 - PR #267 (a build killed by a power loss no longer blocks later updates) is ready but changes the recipe hash: merge it
   with the next nightly port, so the machines rebuild once.
 - iOS sections and the text-only ttmode control (#265) are not yet seen on a device or simulator.
