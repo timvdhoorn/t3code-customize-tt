@@ -45,6 +45,13 @@ class CacheCleanupTest(unittest.TestCase):
         customize.clear_cache_leftovers()
         self.assertTrue(job.is_dir())
 
+    def test_a_build_that_stops_leaves_no_work_folder(self):
+        with self.assertRaises(customize.Stop):
+            with customize.work_folder('ios-') as job:
+                (job / 'app.bin').write_text('x')
+                raise customize.Stop('The checks failed')
+        self.assertEqual(list((self.cache / 'work').iterdir()), [])
+
     def test_nothing_to_clean_is_quiet(self):
         customize.clear_cache_leftovers()
         self.assertEqual(list(self.cache.iterdir()), [])
