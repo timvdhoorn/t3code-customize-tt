@@ -13,8 +13,8 @@ What is live, what is in progress and what is open. Finished work leaves this pa
   restart waits for a moment without working threads and gives up after 240 minutes, then it needs a new `server` run.
 - devbox3 still runs a process from 27 Dec 22:18 without the own patches; the customized 6911 is installed since 28 Dec
   and waits for the same quiet moment.
-- MacBook Pro was offline on 28 Dec: it still needs 6911 with #266, the iOS build that runs there, and the theme from
-  `build/sable-theme/` on devbox1.
+- PR #267 (a build killed by a power loss no longer blocks later updates) is ready but changes the recipe hash: merge it
+  with the next nightly port, so the machines rebuild once.
 - iOS sections and the text-only ttmode control (#265) are not yet seen on a device or simulator.
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.
