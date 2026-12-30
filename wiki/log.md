@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 change | #269 merged, rollout to all machines started (Tim) | status.md | #269, #267
 - 2026-12-30 add | better-t3's sidebar list replaces the fork's own sections (Tim) | porting/current-port.md | patches-tt/0040, patches-tt/0033
 - 2026-12-30 remove | Claude context window patch: upstream has it (#67905) | porting/port-gotchas.md | patches-tt/0001
 - 2026-12-30 change | Patches ported to nightly 7019 | porting/current-port.md | patches-port/, patches-tt/, patches-ios/

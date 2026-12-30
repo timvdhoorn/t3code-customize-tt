@@ -12,7 +12,8 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - devbox1 still runs plain 6656 (process from 23 Dec), devbox3 the customized 6911 (process from 28 Dec). Both have the
   plain 7005 installed, so a restart now loses the patches: the night builds of 29 and 30 Dec stopped on the Claude
   context window patch, which the port to 7019 removes. A restart that interrupts working threads waits for Tim's yes.
-- The port to 7019 with better-t3's sidebar and #267 is in review; both Macs run the customized 6924.
+- The port to 7019 with better-t3's sidebar (#269, includes #267) is merged; its rollout with `fleet` started on 30 Dec.
+  Both Macs ran the customized 6924 before it.
 - iOS sections and the text-only ttmode control (#265) are not yet seen on a device or simulator.
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.
