@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 remove | Usage and load bars, step icons, status pill and loading pictures back to stock (Tim); the context bar is one color again | porting/current-port.md | patches-tt/0035, 0036, 0037, 0043, 0012
 - 2026-12-30 verify | #272 merged as `a9ffcc1`; sidebar mockups wait for a choice | status.md | #272
 - 2026-12-30 dream | devbox3 builds fit since the extra swap, its oomd item left status; Air rollback folder empty; quiet iOS build failures | index.md | lint
 - 2026-12-30 verify | #270 and #271 live on both Macs, devbox1 and devbox3; iOS build 202612301525 uploaded | status.md | #270, #271
