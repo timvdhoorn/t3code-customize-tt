@@ -1,0 +1,1308 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 30 Dec 2026 21:13:39 +0100
+Subject: [PATCH] feat(mobile): lay out the chat list after up.computer
+
+The iOS chat list gets a Projects, a Captains and a Threads section that
+fold, instead of the filter bar. A thread takes one line by default and
+a captain two: its title and what it is doing.
+
+Look after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov)
+---
+ apps/mobile/src/features/home/HomeScreen.tsx  |  72 +++--
+ .../src/features/home/ThreadListFilters.tsx   | 123 --------
+ .../src/features/home/ThreadListSections.tsx  | 265 ++++++++++++++++++
+ .../features/home/threadListSections.test.ts  | 126 +++++++++
+ .../src/features/home/threadListSections.ts   |  92 ++++++
+ .../features/home/threadListSectionsOpen.ts   |  41 +++
+ .../keyboard/threadKeyboardShortcuts.ts       |   4 +-
+ .../SettingsThreadRowsRouteScreen.tsx         |  10 +-
+ .../features/threads/phoneRowLayout.test.ts   |  30 ++
+ .../src/features/threads/phoneRowLayout.ts    |  40 +++
+ .../features/threads/thread-list-items.tsx    | 105 +++++--
+ .../threads/thread-list-scroll-anchor.ts      |   3 +
+ .../src/features/threads/thread-row-layout.ts |   4 +-
+ 13 files changed, 742 insertions(+), 173 deletions(-)
+ delete mode 100644 apps/mobile/src/features/home/ThreadListFilters.tsx
+ create mode 100644 apps/mobile/src/features/home/ThreadListSections.tsx
+ create mode 100644 apps/mobile/src/features/home/threadListSections.test.ts
+ create mode 100644 apps/mobile/src/features/home/threadListSections.ts
+ create mode 100644 apps/mobile/src/features/home/threadListSectionsOpen.ts
+ create mode 100644 apps/mobile/src/features/threads/phoneRowLayout.test.ts
+ create mode 100644 apps/mobile/src/features/threads/phoneRowLayout.ts
+
+diff --git a/apps/mobile/src/features/home/HomeScreen.tsx b/apps/mobile/src/features/home/HomeScreen.tsx
+index a84eafffe1d..999c55bf184 100644
+--- a/apps/mobile/src/features/home/HomeScreen.tsx
++++ b/apps/mobile/src/features/home/HomeScreen.tsx
+@@ -8,6 +8,7 @@ import {
+   threadGroupHeadingPermissions,
+   threadListRowsAreEqual,
+ } from "@t3tools/client-runtime/state/thread-list";
++import { useNavigation } from "@react-navigation/native";
+ import { useGT, useMessages } from "gt-react-native";
+ 
+ import { useContentTopInset } from "../../components/ui/useBarInset";
+@@ -138,7 +139,9 @@ import {
+   useWorkspaceTabControls,
+   useWorkspaceTabsSelector,
+ } from "../layout/workspace/WorkspaceTabsContext";
+-import { ThreadListFilters } from "./ThreadListFilters";
++import { ThreadListPickSections, ThreadListSectionHeader } from "./ThreadListSections";
++import { withThreadListSections, type ThreadListSectionItem } from "./threadListSections";
++import { toggleThreadListSection, useThreadListSectionsOpen } from "./threadListSectionsOpen";
+ import { deriveHomeEmptyState } from "./home-empty-state";
+ import type { OpenThread } from "./HostPressurePill";
+ import { ThreadUndoNotice } from "./ThreadUndoNotice";
+@@ -207,7 +210,7 @@ interface HomeScreenProps {
+ 
+ const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
+ 
+-type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
++type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem | ThreadListSectionItem;
+ // Rows away from the viewport skip their swipe actions (see
+ // swipe-row-activation), so render further ahead: a fast fling then reaches
+ // rows that are already built instead of rows still being rebuilt.
+@@ -270,6 +273,7 @@ function renderHomeScrollView(props: ScrollViewProps) {
+ 
+ export function HomeScreen(props: HomeScreenProps) {
+   const gt = useGT();
++  const navigation = useNavigation();
+   const rowLayout = useThreadRowLayout();
+   const threadSwipes = useThreadSwipes();
+   const m = useMessages();
+@@ -584,6 +588,11 @@ export function HomeScreen(props: HomeScreenProps) {
+     selectedThreadKey,
+     toggledGroupKeys,
+   });
++  const sectionsOpen = useThreadListSectionsOpen();
++  const sectionedItems =
++    Platform.OS === "ios" && !hasSearchQuery
++      ? withThreadListSections(threadListItems, sectionsOpen)
++      : threadListItems;
+   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
+   // props object, which is new on every render of Home's parent.
+   const { onSelectThread, onNewThreadInProject } = props;
+@@ -599,7 +608,7 @@ export function HomeScreen(props: HomeScreenProps) {
+     }
+     onSelectThread(thread);
+   };
+-  const visibleThreads = threadListItems.flatMap((item) =>
++  const visibleThreads = sectionedItems.flatMap((item) =>
+     item.type === "list-thread" ? [item.item.thread] : [],
+   );
+   const hasVisibleThreads = visibleThreads.length > 0;
+@@ -628,7 +637,7 @@ export function HomeScreen(props: HomeScreenProps) {
+     actions: props.bulkActions,
+     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
+   });
+-  const homeListItems = insertThreadListShelfSpacer(threadListItems);
++  const homeListItems = insertThreadListShelfSpacer(sectionedItems);
+   const hasAnyThreads =
+     props.threads.some((thread) => thread.archivedAt === null) ||
+     props.pendingTasks.length > 0 ||
+@@ -664,7 +673,7 @@ export function HomeScreen(props: HomeScreenProps) {
+     estimatedItemSize: ESTIMATED_THREAD_LIST_ROW_HEIGHT,
+     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
+     paddingBottom: listPaddingBottom,
+-    hasShelves: homeListItems !== threadListItems,
++    hasShelves: homeListItems !== sectionedItems,
+   });
+   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
+     homeListItems,
+@@ -679,7 +688,7 @@ export function HomeScreen(props: HomeScreenProps) {
+     () => listRef.current?.getState(),
+   );
+   const jumpHintByKey = useThreadJumpShortcuts(
+-    threadListItems,
++    sectionedItems,
+     props.visible && tabActive,
+     selectThread,
+     props.onSelectPendingTask,
+@@ -693,6 +702,9 @@ export function HomeScreen(props: HomeScreenProps) {
+     if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
+       return true;
+     }
++    if (previous.type === "list-section" && item.type === "list-section") {
++      return previous.key === item.key && previous.expanded === item.expanded;
++    }
+     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
+       return threadListRowsAreEqual(previous, item);
+     }
+@@ -714,6 +726,38 @@ export function HomeScreen(props: HomeScreenProps) {
+     if (item.type === "list-shelf-spacer") {
+       return <ThreadListShelfSpacer store={shelfAnchor.store} />;
+     }
++    if (item.type === "list-section") {
++      return (
++        <ThreadListSectionHeader
++          title={
++            item.section === "captains"
++              ? gt`Captains`
++              : item.section === "pinned"
++                ? gt`Pinned`
++                : gt`Threads`
++          }
++          open={item.expanded}
++          sidebar={sidebarSurface}
++          onToggle={() => toggleThreadListSection(item.section)}
++          actions={
++            item.section === "threads"
++              ? [
++                  {
++                    icon: selectionMode ? "xmark.circle" : "checkmark.circle",
++                    label: selectionMode ? gt`Cancel selection` : gt`Select threads`,
++                    onPress: () => (selectionMode ? cancelSelection() : startSelection()),
++                  },
++                  {
++                    icon: "square.and.pencil",
++                    label: gt`New thread`,
++                    onPress: props.onStartNewTask,
++                  },
++                ]
++              : undefined
++          }
++        />
++      );
++    }
+     if (item.type === "list-pending") {
+       const pendingScopeKey = scopedProjectKey(
+         item.pendingTask.environmentId,
+@@ -1060,8 +1104,8 @@ export function HomeScreen(props: HomeScreenProps) {
+     <>
+       {topSpacer}
+       {Platform.OS === "ios" && workspace ? (
+-        <ThreadListFilters
+-          gutter={sidebarSurface ? 8 : 0}
++        <ThreadListPickSections
++          sidebar={sidebarSurface}
+           environments={props.environments}
+           projects={pickableProjectGroups(
+             sortHomeProjectScopes({
+@@ -1070,20 +1114,12 @@ export function HomeScreen(props: HomeScreenProps) {
+               pendingTasks: [],
+               projectSortOrder: "updated_at",
+             }),
+-          ).map((scope) => ({
+-            key: scope.key,
+-            label: scope.title,
+-          }))}
++          )}
+           selectedEnvironmentId={props.selectedEnvironmentId}
+           selectedProjectKey={props.selectedProjectKey}
+           onEnvironmentChange={props.onEnvironmentChange}
+           onProjectChange={props.onProjectChange}
+-          selectionActive={selectionMode}
+-          onToggleSelectionMode={
+-            visibleThreads.length > 0 || selectionMode
+-              ? () => (selectionMode ? cancelSelection() : startSelection())
+-              : undefined
+-          }
++          onAddProject={() => navigation.navigate("AddProject")}
+         />
+       ) : null}
+     </>
+diff --git a/apps/mobile/src/features/home/ThreadListFilters.tsx b/apps/mobile/src/features/home/ThreadListFilters.tsx
+deleted file mode 100644
+index 0dccd9f269b..00000000000
+--- a/apps/mobile/src/features/home/ThreadListFilters.tsx
++++ /dev/null
+@@ -1,123 +0,0 @@
+-import { useGT } from "gt-react-native";
+-import { Pressable, ScrollView } from "react-native";
+-import { SymbolView } from "../../components/ui/AppSymbol";
+-import { Chip } from "../../components/ui/Chip";
+-import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
+-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+-import type {
+-  HomeListFilterMenuEnvironment,
+-  HomeListFilterMenuProject,
+-} from "./home-list-filter-menu";
+-
+-export function ThreadListFilters(props: {
+-  readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
+-  readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
+-  readonly selectedEnvironmentId: EnvironmentId | null;
+-  readonly selectedProjectKey: string | null;
+-  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
+-  readonly onProjectChange: (projectKey: string | null) => void;
+-  readonly selectionActive?: boolean;
+-  readonly onToggleSelectionMode?: () => void;
+-  /** List padding the scroller bleeds through so pills start where row content does. */
+-  readonly gutter: number;
+-}) {
+-  const gt = useGT();
+-  const { themeAppearance } = useAppearancePreferences();
+-  const selectedEnvironment = props.environments.find(
+-    (environment) => environment.environmentId === props.selectedEnvironmentId,
+-  );
+-  const selectedProject = props.projects.find(
+-    (project) => project.key === props.selectedProjectKey,
+-  );
+-  return (
+-    <ScrollView
+-      horizontal
+-      showsHorizontalScrollIndicator={false}
+-      style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
+-      contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
+-    >
+-      <ListFilterMenu
+-        label={selectedEnvironment?.label ?? gt`All environments`}
+-        selectionIcon={selectedEnvironment?.icon}
+-        accessibilityLabel={gt`Filter threads by environment`}
+-        active={selectedEnvironment !== undefined}
+-        actions={[
+-          {
+-            id: "all",
+-            title: gt`All environments`,
+-            state: props.selectedEnvironmentId === null ? "on" : "off",
+-          },
+-          ...props.environments.map((environment) => ({
+-            id: JSON.stringify(environment.environmentId),
+-            title: environment.label,
+-            image: environment.icon,
+-            state:
+-              environment.environmentId === props.selectedEnvironmentId
+-                ? ("on" as const)
+-                : ("off" as const),
+-          })),
+-        ]}
+-        onSelect={(id) => {
+-          if (id === "all") props.onEnvironmentChange(null);
+-          else {
+-            const environment = props.environments.find(
+-              (candidate) => JSON.stringify(candidate.environmentId) === id,
+-            );
+-            if (environment) props.onEnvironmentChange(environment.environmentId);
+-          }
+-        }}
+-      />
+-      <ListFilterMenu
+-        label={selectedProject?.label ?? gt`All projects`}
+-        accessibilityLabel={gt`Filter threads by project`}
+-        active={selectedProject !== undefined}
+-        actions={[
+-          {
+-            id: "all",
+-            title: gt`All projects`,
+-            state: props.selectedProjectKey === null ? "on" : "off",
+-          },
+-          ...props.projects.map((project) => ({
+-            id: JSON.stringify(project.key),
+-            title: project.label,
+-            state: project.key === props.selectedProjectKey ? ("on" as const) : ("off" as const),
+-          })),
+-        ]}
+-        onSelect={(id) => {
+-          if (id === "all") props.onProjectChange(null);
+-          else {
+-            const project = props.projects.find(
+-              (candidate) => JSON.stringify(candidate.key) === id,
+-            );
+-            if (project) props.onProjectChange(project.key);
+-          }
+-        }}
+-      />
+-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+-        <Pressable
+-          accessibilityRole="button"
+-          accessibilityLabel={gt`Reset thread filters`}
+-          className="h-8 w-8 items-center justify-center"
+-          onPress={() => {
+-            props.onEnvironmentChange(null);
+-            props.onProjectChange(null);
+-          }}
+-        >
+-          <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
+-        </Pressable>
+-      ) : null}
+-      {props.onToggleSelectionMode ? (
+-        <Chip
+-          label={gt({ context: "verb, enters multi-select mode for threads" })`Select`}
+-          accessibilityLabel={props.selectionActive ? gt`Cancel selection` : gt`Select threads`}
+-          icon="checkmark.circle"
+-          selected={props.selectionActive}
+-          glass
+-          colorScheme={themeAppearance}
+-          onPress={props.onToggleSelectionMode}
+-        />
+-      ) : null}
+-    </ScrollView>
+-  );
+-}
+diff --git a/apps/mobile/src/features/home/ThreadListSections.tsx b/apps/mobile/src/features/home/ThreadListSections.tsx
+new file mode 100644
+index 00000000000..20ae2431c49
+--- /dev/null
++++ b/apps/mobile/src/features/home/ThreadListSections.tsx
+@@ -0,0 +1,265 @@
++import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
++import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
++import { useGT } from "gt-react-native";
++import type { ComponentProps, ReactNode } from "react";
++import { Pressable, View } from "react-native";
++
++import { ProjectFavicon } from "../../components/ProjectFavicon";
++import { SymbolView } from "../../components/ui/AppSymbol";
++import { AppText as Text } from "../../components/ui/AppText";
++import { Menu } from "../../components/ui/Menu";
++import { cn } from "../../lib/cn";
++import type { WorkspaceEnvironment } from "../../state/workspaceModel";
++import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
++import type { HomeProjectScope } from "./homeThreadList";
++import { previewProjects } from "./threadListSections";
++import { toggleThreadListSection, useThreadListSectionsOpen } from "./threadListSectionsOpen";
++
++type SymbolName = ComponentProps<typeof SymbolView>["name"];
++
++export interface ThreadListSectionAction {
++  readonly icon: SymbolName;
++  readonly label: string;
++  readonly onPress: () => void;
++}
++
++export function ThreadListSectionHeader(props: {
++  readonly title: string;
++  readonly open: boolean;
++  readonly pick?: string | null;
++  readonly actions?: ReadonlyArray<ThreadListSectionAction>;
++  readonly sidebar: boolean;
++  readonly onToggle: () => void;
++}) {
++  const gt = useGT();
++  const title = !props.open && props.pick ? `${props.title} · ${props.pick}` : props.title;
++  const tint = props.sidebar ? "accent-drawer-foreground-muted" : "accent-icon-muted";
++  return (
++    <View
++      className={cn(
++        "min-h-[52px] flex-row items-center pt-2",
++        props.sidebar ? "pl-3 pr-1" : "pl-5 pr-3",
++      )}
++    >
++      <Pressable
++        accessibilityRole="button"
++        accessibilityState={{ expanded: props.open }}
++        accessibilityLabel={title}
++        accessibilityHint={props.open ? gt`Hides the group` : gt`Shows the group`}
++        onPress={props.onToggle}
++        hitSlop={8}
++        className="min-w-0 flex-1 flex-row items-center gap-1.5 py-2 active:opacity-60"
++      >
++        <Text
++          className={cn(
++            "shrink text-base font-t3-medium",
++            props.sidebar ? "text-drawer-foreground-muted" : "text-foreground-tertiary",
++          )}
++          numberOfLines={1}
++        >
++          {title}
++        </Text>
++        <SymbolView
++          name={props.open ? "chevron.down" : "chevron.right"}
++          size={12}
++          tintColorClassName={tint}
++          type="monochrome"
++        />
++      </Pressable>
++      {props.actions?.map((action) => (
++        <Pressable
++          key={action.label}
++          accessibilityRole="button"
++          accessibilityLabel={action.label}
++          onPress={action.onPress}
++          className="size-11 items-center justify-center active:opacity-60"
++        >
++          <SymbolView
++            name={action.icon}
++            size={19}
++            tintColorClassName="accent-icon"
++            type="monochrome"
++          />
++        </Pressable>
++      ))}
++    </View>
++  );
++}
++
++function PickRow(props: {
++  readonly leading: ReactNode;
++  readonly label: string;
++  readonly selected: boolean;
++  readonly sidebar: boolean;
++  readonly onPress?: () => void;
++  readonly trailing?: ReactNode;
++}) {
++  return (
++    <Pressable
++      accessibilityRole="button"
++      accessibilityState={{ selected: props.selected }}
++      accessibilityLabel={props.label}
++      onPress={props.onPress}
++      className={cn(
++        "min-h-[48px] flex-row items-center gap-3 rounded-xl px-3 py-2.5",
++        !props.sidebar && "mx-2",
++        props.selected
++          ? "bg-thread-selected"
++          : props.sidebar
++            ? "active:bg-thread-hover"
++            : "active:bg-row-hover",
++      )}
++    >
++      <View className="w-[22px] items-center">{props.leading}</View>
++      <Text
++        className={cn(
++          "min-w-0 flex-1 text-base",
++          props.selected
++            ? "text-thread-selected-foreground"
++            : props.sidebar
++              ? "text-drawer-foreground"
++              : "text-foreground",
++        )}
++        numberOfLines={1}
++      >
++        {props.label}
++      </Text>
++      {props.trailing}
++    </Pressable>
++  );
++}
++
++function PickIcon(props: { readonly name: SymbolName }) {
++  return (
++    <SymbolView
++      name={props.name}
++      size={19}
++      tintColorClassName="accent-icon-muted"
++      type="monochrome"
++    />
++  );
++}
++
++export function ThreadListPickSections(props: {
++  readonly environments: ReadonlyArray<
++    HomeListFilterMenuEnvironment & Pick<WorkspaceEnvironment, "connectionState">
++  >;
++  readonly projects: ReadonlyArray<HomeProjectScope>;
++  readonly selectedEnvironmentId: EnvironmentId | null;
++  readonly selectedProjectKey: string | null;
++  readonly sidebar: boolean;
++  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
++  readonly onProjectChange: (projectKey: string | null) => void;
++  readonly onAddProject: () => void;
++}) {
++  const gt = useGT();
++  const open = useThreadListSectionsOpen();
++  const { sidebar } = props;
++  const environment = props.environments.find(
++    (candidate) => candidate.environmentId === props.selectedEnvironmentId,
++  );
++  const project = props.projects.find((candidate) => candidate.key === props.selectedProjectKey);
++  const shown = previewProjects(props.projects, props.selectedProjectKey);
++  const more = props.projects.filter((candidate) => !shown.includes(candidate));
++  return (
++    <View>
++      {props.environments.length > 1 ? (
++        <>
++          <ThreadListSectionHeader
++            title={gt`Computers`}
++            open={open.computers}
++            pick={environment?.label}
++            sidebar={sidebar}
++            onToggle={() => toggleThreadListSection("computers")}
++          />
++          {open.computers ? (
++            <>
++              <PickRow
++                leading={<PickIcon name="square.grid.2x2" />}
++                label={gt`All computers`}
++                selected={props.selectedEnvironmentId === null}
++                sidebar={sidebar}
++                onPress={() => props.onEnvironmentChange(null)}
++              />
++              {props.environments.map((candidate) => {
++                const online = candidate.connectionState === "connected";
++                return (
++                  <PickRow
++                    key={candidate.environmentId}
++                    leading={<PickIcon name={candidate.icon} />}
++                    label={candidate.label}
++                    selected={candidate.environmentId === props.selectedEnvironmentId}
++                    sidebar={sidebar}
++                    onPress={() => props.onEnvironmentChange(candidate.environmentId)}
++                    trailing={
++                      <View
++                        accessibilityLabel={online ? gt`Online` : gt`Offline`}
++                        className={cn(
++                          "size-2 rounded-full",
++                          online ? "bg-emerald-500" : "border border-foreground-muted",
++                        )}
++                      />
++                    }
++                  />
++                );
++              })}
++            </>
++          ) : null}
++        </>
++      ) : null}
++      <ThreadListSectionHeader
++        title={gt`Projects`}
++        open={open.projects}
++        pick={project?.title}
++        sidebar={sidebar}
++        onToggle={() => toggleThreadListSection("projects")}
++        actions={[{ icon: "plus", label: gt`Add project`, onPress: props.onAddProject }]}
++      />
++      {open.projects ? (
++        <>
++          <PickRow
++            leading={<PickIcon name="square.grid.2x2" />}
++            label={gt`All projects`}
++            selected={props.selectedProjectKey === null}
++            sidebar={sidebar}
++            onPress={() => props.onProjectChange(null)}
++          />
++          {shown.map((scope) => (
++            <PickRow
++              key={scope.key}
++              leading={
++                <ProjectFavicon
++                  environmentId={scope.representative.environmentId}
++                  faviconPath={scope.representative.faviconPath}
++                  projectIcon={scope.representative.projectIcon}
++                  size={22}
++                  projectTitle={scope.representative.title}
++                  workspaceRoot={scope.representative.workspaceRoot}
++                  fallbackProjects={groupIconFallbacks(scope.projects, scope.representative)}
++                />
++              }
++              label={scope.title}
++              selected={scope.key === props.selectedProjectKey}
++              sidebar={sidebar}
++              onPress={() => props.onProjectChange(scope.key)}
++            />
++          ))}
++          {more.length > 0 ? (
++            <Menu
++              title={gt`Projects`}
++              actions={more.map((scope) => ({ id: scope.key, title: scope.title }))}
++              onPressAction={({ nativeEvent }) => props.onProjectChange(nativeEvent.event)}
++            >
++              <PickRow
++                leading={<PickIcon name="ellipsis" />}
++                label={gt({ context: "row that lists the other projects" })`More`}
++                selected={false}
++                sidebar={sidebar}
++              />
++            </Menu>
++          ) : null}
++        </>
++      ) : null}
++    </View>
++  );
++}
+diff --git a/apps/mobile/src/features/home/threadListSections.test.ts b/apps/mobile/src/features/home/threadListSections.test.ts
+new file mode 100644
+index 00000000000..98197e98c7d
+--- /dev/null
++++ b/apps/mobile/src/features/home/threadListSections.test.ts
+@@ -0,0 +1,126 @@
++import { resolveSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
++import { describe, expect, it } from "vite-plus/test";
++
++import type { ThreadListRowItem } from "../threads/threadList";
++import { PHONE_DEFAULT_STORED_LAYOUT } from "../threads/phoneRowLayout";
++import {
++  decodeThreadListSectionsOpen,
++  DEFAULT_THREAD_LIST_SECTIONS_OPEN,
++  previewProjects,
++  withThreadListSections,
++} from "./threadListSections";
++
++const thread = (
++  key: string,
++  options: { pinned?: boolean; captain?: boolean; outline?: boolean } = {},
++) =>
++  ({
++    type: "list-thread",
++    key,
++    item: {
++      pinned: options.pinned === true,
++      thread: { captain: options.captain ? {} : null },
++      outline: options.outline ? {} : undefined,
++    },
++  }) as unknown as ThreadListRowItem;
++const group = (key: string, section: string) =>
++  ({ type: "list-group", key, heading: { section } }) as unknown as ThreadListRowItem;
++const settled = {
++  type: "list-settled-shelf",
++  key: "list-settled-shelf",
++} as unknown as ThreadListRowItem;
++
++const keys = (rows: ReadonlyArray<ThreadListRowItem>, open = DEFAULT_THREAD_LIST_SECTIONS_OPEN) =>
++  withThreadListSections(rows, open).map((item) => item.key);
++
++describe("withThreadListSections", () => {
++  const rows = [
++    thread("pinned", { pinned: true }),
++    thread("boss", { captain: true }),
++    thread("plain"),
++    settled,
++    thread("done", { captain: true }),
++  ];
++
++  it("lists captains, pinned and threads under their own headings and leaves the shelves", () => {
++    expect(keys(rows)).toEqual([
++      "list-section:captains",
++      "boss",
++      "list-section:pinned",
++      "pinned",
++      "list-section:threads",
++      "plain",
++      "list-settled-shelf",
++      "done",
++    ]);
++  });
++
++  it("closes a section to its heading and keeps the others", () => {
++    expect(keys(rows, { ...DEFAULT_THREAD_LIST_SECTIONS_OPEN, threads: false })).toEqual([
++      "list-section:captains",
++      "boss",
++      "list-section:pinned",
++      "pinned",
++      "list-section:threads",
++      "list-settled-shelf",
++      "done",
++    ]);
++  });
++
++  it("keeps grouped rows below their group's heading", () => {
++    expect(
++      keys([
++        group("group:pinned:a", "pinned"),
++        thread("a1", { pinned: true, outline: true }),
++        group("group:active:b", "active"),
++        thread("b1", { captain: true, outline: true }),
++        thread("b2", { outline: true }),
++      ]),
++    ).toEqual([
++      "list-section:pinned",
++      "group:pinned:a",
++      "a1",
++      "list-section:threads",
++      "group:active:b",
++      "b1",
++      "b2",
++    ]);
++  });
++
++  it("leaves an empty list empty, so its message shows", () => {
++    expect(keys([])).toEqual([]);
++  });
++});
++
++describe("decodeThreadListSectionsOpen", () => {
++  it("keeps stored choices and falls back to the defaults", () => {
++    expect(decodeThreadListSectionsOpen('{"projects":true,"threads":"no"}')).toEqual({
++      ...DEFAULT_THREAD_LIST_SECTIONS_OPEN,
++      projects: true,
++    });
++    expect(decodeThreadListSectionsOpen("{")).toEqual(DEFAULT_THREAD_LIST_SECTIONS_OPEN);
++    expect(decodeThreadListSectionsOpen(null)).toEqual(DEFAULT_THREAD_LIST_SECTIONS_OPEN);
++  });
++});
++
++describe("previewProjects", () => {
++  const projects = ["a", "b", "c", "d"].map((key) => ({ key }));
++  it("shows three projects and always the picked one", () => {
++    expect(previewProjects(projects, null).map((project) => project.key)).toEqual(["a", "b", "c"]);
++    expect(previewProjects(projects, "d").map((project) => project.key)).toEqual(["a", "b", "d"]);
++  });
++});
++
++describe("the phone's default row", () => {
++  it("is one line: project icon, truncated title, time", () => {
++    const layout = resolveSidebarRowLayout({}, PHONE_DEFAULT_STORED_LAYOUT);
++    expect(layout.top.map((token) => [token.id, token.form])).toEqual([
++      ["projectIcon", null],
++      ["title", "truncate"],
++      ["time", null],
++    ]);
++    expect(layout.middle).toEqual([]);
++    expect(layout.bottom).toEqual([]);
++    expect(layout.keepLines).toEqual([]);
++  });
++});
+diff --git a/apps/mobile/src/features/home/threadListSections.ts b/apps/mobile/src/features/home/threadListSections.ts
+new file mode 100644
+index 00000000000..4d7d08207f6
+--- /dev/null
++++ b/apps/mobile/src/features/home/threadListSections.ts
+@@ -0,0 +1,92 @@
++import type { ThreadListRowItem } from "../threads/threadList";
++
++export type ThreadListSectionId = "captains" | "pinned" | "threads";
++export type ThreadListPickId = "computers" | "projects";
++export type ThreadListSectionsOpen = Readonly<
++  Record<ThreadListSectionId | ThreadListPickId, boolean>
++>;
++
++export interface ThreadListSectionItem {
++  readonly type: "list-section";
++  readonly key: `list-section:${ThreadListSectionId}`;
++  readonly section: ThreadListSectionId;
++  readonly expanded: boolean;
++}
++
++export const DEFAULT_THREAD_LIST_SECTIONS_OPEN: ThreadListSectionsOpen = {
++  computers: false,
++  projects: false,
++  captains: true,
++  pinned: true,
++  threads: true,
++};
++
++export function decodeThreadListSectionsOpen(raw: string | null): ThreadListSectionsOpen {
++  let stored: unknown = null;
++  try {
++    stored = raw === null ? null : JSON.parse(raw);
++  } catch {
++    stored = null;
++  }
++  const record = (typeof stored === "object" && stored !== null ? stored : {}) as Record<
++    string,
++    unknown
++  >;
++  const read = (id: keyof ThreadListSectionsOpen) => {
++    const value = record[id];
++    return typeof value === "boolean" ? value : DEFAULT_THREAD_LIST_SECTIONS_OPEN[id];
++  };
++  return {
++    computers: read("computers"),
++    projects: read("projects"),
++    captains: read("captains"),
++    pinned: read("pinned"),
++    threads: read("threads"),
++  };
++}
++
++const isShelf = (item: ThreadListRowItem) =>
++  item.type === "list-working-shelf" ||
++  item.type === "list-snoozed-shelf" ||
++  item.type === "list-settled-shelf";
++
++function sectionOf(item: ThreadListRowItem): ThreadListSectionId {
++  if (item.type === "list-group") return item.heading.section === "pinned" ? "pinned" : "threads";
++  if (item.type !== "list-thread") return "threads";
++  if (item.item.thread.captain && !item.item.outline) return "captains";
++  return item.item.pinned ? "pinned" : "threads";
++}
++
++export function withThreadListSections(
++  rows: ReadonlyArray<ThreadListRowItem>,
++  open: ThreadListSectionsOpen,
++): ReadonlyArray<ThreadListRowItem | ThreadListSectionItem> {
++  if (rows.length === 0) return rows;
++  const shelvesAt = rows.findIndex(isShelf);
++  const active = shelvesAt < 0 ? rows : rows.slice(0, shelvesAt);
++  const shelves = shelvesAt < 0 ? [] : rows.slice(shelvesAt);
++  const section = (id: ThreadListSectionId) => {
++    const listed = active.filter((item) => sectionOf(item) === id);
++    if (listed.length === 0 && id !== "threads") return [];
++    const header: ThreadListSectionItem = {
++      type: "list-section",
++      key: `list-section:${id}`,
++      section: id,
++      expanded: open[id],
++    };
++    return open[id] ? [header, ...listed] : [header];
++  };
++  return [...section("captains"), ...section("pinned"), ...section("threads"), ...shelves];
++}
++
++const PROJECT_PREVIEW_COUNT = 3;
++
++export function previewProjects<T extends { readonly key: string }>(
++  projects: ReadonlyArray<T>,
++  selectedKey: string | null,
++): ReadonlyArray<T> {
++  const first = projects.slice(0, PROJECT_PREVIEW_COUNT);
++  const picked = projects.find((project) => project.key === selectedKey);
++  if (!picked || first.includes(picked)) return first;
++  return [...first.slice(0, PROJECT_PREVIEW_COUNT - 1), picked];
++}
+diff --git a/apps/mobile/src/features/home/threadListSectionsOpen.ts b/apps/mobile/src/features/home/threadListSectionsOpen.ts
+new file mode 100644
+index 00000000000..b04aab3ce4c
+--- /dev/null
++++ b/apps/mobile/src/features/home/threadListSectionsOpen.ts
+@@ -0,0 +1,41 @@
++import * as SecureStore from "expo-secure-store";
++import { useSyncExternalStore } from "react";
++
++import {
++  decodeThreadListSectionsOpen,
++  DEFAULT_THREAD_LIST_SECTIONS_OPEN,
++  type ThreadListSectionsOpen,
++} from "./threadListSections";
++
++const STORAGE_KEY = "t3code.thread-list-sections.v1";
++const listeners = new Set<() => void>();
++let current: ThreadListSectionsOpen | null = null;
++
++function read(): ThreadListSectionsOpen {
++  if (current === null) {
++    try {
++      current = decodeThreadListSectionsOpen(SecureStore.getItem(STORAGE_KEY));
++    } catch {
++      current = DEFAULT_THREAD_LIST_SECTIONS_OPEN;
++    }
++  }
++  return current;
++}
++
++function subscribe(listener: () => void) {
++  listeners.add(listener);
++  return () => {
++    listeners.delete(listener);
++  };
++}
++
++export function toggleThreadListSection(id: keyof ThreadListSectionsOpen) {
++  const open = read();
++  current = { ...open, [id]: !open[id] };
++  for (const listener of listeners) listener();
++  void SecureStore.setItemAsync(STORAGE_KEY, JSON.stringify(current)).catch(() => undefined);
++}
++
++export function useThreadListSectionsOpen(): ThreadListSectionsOpen {
++  return useSyncExternalStore(subscribe, read, read);
++}
+diff --git a/apps/mobile/src/features/keyboard/threadKeyboardShortcuts.ts b/apps/mobile/src/features/keyboard/threadKeyboardShortcuts.ts
+index 5323d972f40..b6feaf9657f 100644
+--- a/apps/mobile/src/features/keyboard/threadKeyboardShortcuts.ts
++++ b/apps/mobile/src/features/keyboard/threadKeyboardShortcuts.ts
+@@ -13,7 +13,9 @@ import {
+   type HardwareKeyboardCommand,
+ } from "./hardwareKeyboardCommands";
+ 
+-type ThreadShortcutListItem = ThreadListRowItem | { readonly type: "list-show-more" };
++type ThreadShortcutListItem =
++  | ThreadListRowItem
++  | { readonly type: "list-show-more" | "list-section" };
+ type ThreadJumpListItem = Extract<ThreadShortcutListItem, { type: "list-thread" | "list-pending" }>;
+ 
+ export const threadJumpHints = createThreadJumpHints();
+diff --git a/apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx
+index ca46781fd3a..8576d79fb6b 100644
+--- a/apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx
++++ b/apps/mobile/src/features/settings/SettingsThreadRowsRouteScreen.tsx
+@@ -9,7 +9,6 @@ import { SettingsRow } from "./components/SettingsRow";
+ import { useAtomValue } from "@effect/atom-react";
+ import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+ import {
+-  MOBILE_DEFAULT_STORED_LAYOUT,
+   SIDEBAR_ROW_ITEMS,
+   findSidebarRowToken,
+   insertSidebarRowSpacer,
+@@ -58,6 +57,7 @@ import {
+   type ThreadRowItemContent,
+ } from "../threads/thread-list-items";
+ import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
++import { PHONE_DEFAULT_STORED_LAYOUT } from "../threads/phoneRowLayout";
+ import { SettingsScreen } from "./components/SettingsScreen";
+ import { SettingsSection } from "./components/SettingsSection";
+ import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
+@@ -278,7 +278,7 @@ export function SettingsThreadRowsRouteScreen() {
+   ] as const;
+   const layout = resolveSidebarRowLayout(
+     AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
+-    MOBILE_DEFAULT_STORED_LAYOUT,
++    PHONE_DEFAULT_STORED_LAYOUT,
+   );
+   // The thread list does not track terminals, so the preview leaves them out as the list does.
+   const rowLayout = withoutSidebarRowItem(layout, "terminals");
+@@ -288,9 +288,9 @@ export function SettingsThreadRowsRouteScreen() {
+       transform: (current) => ({
+         threadRowLayout: storedSidebarRowLayout(
+           change(
+-            resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
++            resolveSidebarRowLayout(current.threadRowLayout ?? {}, PHONE_DEFAULT_STORED_LAYOUT),
+           ),
+-          MOBILE_DEFAULT_STORED_LAYOUT,
++          PHONE_DEFAULT_STORED_LAYOUT,
+         ),
+         threadRowLayoutSetAt: editedAt(current),
+       }),
+@@ -497,7 +497,7 @@ export function SettingsThreadRowsRouteScreen() {
+             label={gt`Reset to default`}
+             tone="text"
+             fullWidth
+-            disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
++            disabled={!ready || isDefaultSidebarRowLayout(layout, PHONE_DEFAULT_STORED_LAYOUT)}
+             onPress={() => {
+               void save({
+                 transform: (current) => ({
+diff --git a/apps/mobile/src/features/threads/phoneRowLayout.test.ts b/apps/mobile/src/features/threads/phoneRowLayout.test.ts
+new file mode 100644
+index 00000000000..8a33ed023a9
+--- /dev/null
++++ b/apps/mobile/src/features/threads/phoneRowLayout.test.ts
+@@ -0,0 +1,30 @@
++import { resolveSidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
++import { describe, expect, it } from "vite-plus/test";
++
++import { captainRowLayout, PHONE_DEFAULT_STORED_LAYOUT } from "./phoneRowLayout";
++
++const ids = (line: ReadonlyArray<{ readonly id: string }>) => line.map((token) => token.id);
++
++describe("phone thread rows", () => {
++  it("fit on one line by default", () => {
++    const layout = resolveSidebarRowLayout({}, PHONE_DEFAULT_STORED_LAYOUT);
++    expect(ids(layout.top)).toEqual(["projectIcon", "title", "time"]);
++    expect([...layout.middle, ...layout.bottom]).toEqual([]);
++  });
++
++  it("leave a captain its title line only, whatever layout is saved", () => {
++    const layout = captainRowLayout(
++      resolveSidebarRowLayout(
++        {
++          top: ["projectIcon", "projectName", "time"],
++          middle: ["title"],
++          bottom: ["environment:wide", "agents"],
++        },
++        PHONE_DEFAULT_STORED_LAYOUT,
++      ),
++    );
++    expect(ids(layout.top)).toEqual(["title", "time"]);
++    expect([...layout.middle, ...layout.bottom]).toEqual([]);
++    expect(ids(layout.hidden)).toEqual(expect.arrayContaining(["projectName", "agents"]));
++  });
++});
+diff --git a/apps/mobile/src/features/threads/phoneRowLayout.ts b/apps/mobile/src/features/threads/phoneRowLayout.ts
+new file mode 100644
+index 00000000000..6a3a2716a78
+--- /dev/null
++++ b/apps/mobile/src/features/threads/phoneRowLayout.ts
+@@ -0,0 +1,40 @@
++import type { SidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
++import type { DefaultStoredSidebarRowLayout } from "@t3tools/shared/sidebarRowLayout";
++
++export const PHONE_DEFAULT_STORED_LAYOUT: DefaultStoredSidebarRowLayout = {
++  top: ["projectIcon", "title:truncate", "time"],
++  middle: [],
++  bottom: [],
++  hidden: [
++    "projectName",
++    "environment:wide",
++    "branch:wide",
++    "terminals",
++    "subagents",
++    "pullRequest",
++    "issues",
++    "agents",
++  ],
++};
++
++const captainLayouts = new WeakMap<SidebarRowLayout, SidebarRowLayout>();
++
++export function captainRowLayout(layout: SidebarRowLayout): SidebarRowLayout {
++  const cached = captainLayouts.get(layout);
++  if (cached) return cached;
++  const lines = [layout.top, layout.middle, layout.bottom];
++  const titleLine = lines.find((line) => line.some((token) => token.id === "title")) ?? layout.top;
++  const time = titleLine.some((token) => token.id === "time")
++    ? undefined
++    : lines.flat().find((token) => token.id === "time");
++  const top = time ? [...titleLine, time] : titleLine;
++  const captain: SidebarRowLayout = {
++    ...layout,
++    top,
++    middle: [],
++    bottom: [],
++    hidden: [...layout.hidden, ...lines.flat().filter((token) => !top.includes(token))],
++  };
++  captainLayouts.set(layout, captain);
++  return captain;
++}
+diff --git a/apps/mobile/src/features/threads/thread-list-items.tsx b/apps/mobile/src/features/threads/thread-list-items.tsx
+index 5e13f7383c2..71577fe4eb5 100644
+--- a/apps/mobile/src/features/threads/thread-list-items.tsx
++++ b/apps/mobile/src/features/threads/thread-list-items.tsx
+@@ -195,6 +195,7 @@ import {
+ } from "./ThreadHostPressureIcon";
+ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
++import { captainRowLayout } from "./phoneRowLayout";
+ import { threadGroupOutlineLayout } from "./threadGroupOutlineLayout";
+ import { useThreadListGlass } from "./useThreadListGlass";
+ import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+@@ -296,6 +297,7 @@ const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
+ /** A row whose environment is checking in, so its content can be out of date. */
+ const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+ const FADED_CARD_STYLE = { opacity: 0.55 } as const;
++const ONE_LINE_TITLE_HEIGHT = 28;
+ const DONE_STATUS_LABEL: StatusLabel = {
+   label: msg({ context: "thread status, turn finished" })`Done`,
+   icon: "checkmark.circle.fill",
+@@ -1480,7 +1482,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
+                 ) : (
+                   <View>
+                     <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
+-                    {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
++                    {THREAD_LIST_ROW_DIVIDERS &&
++                    !hasOneLineTitle(rowLayout) &&
++                    props.showTrailingDivider !== false ? (
+                       <View className="ml-5 h-px bg-border-subtle" />
+                     ) : null}
+                   </View>
+@@ -2529,6 +2533,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+   const showsError =
+     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
+   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
++  const oneLineTitle = hasOneLineTitle(rowLayout);
++  const timerStartedAt =
++    workingSince ??
++    (status === "preparing" || status === "working"
++      ? resolveThreadWorkingStartedAt(thread)
++      : status === "waiting"
++        ? (thread.latestRun?.completedAt ?? null)
++        : null);
++  const statusWord =
++    oneLineTitle && variant === "card" && !pendingSync && !showsWoke && statusLabel?.label
++      ? {
++          label: statusLabel.label,
++          className: selected ? selectedThreadRowColors.foregroundClassName : statusLabel.className,
++        }
++      : null;
+   const statusNode = pendingSync ? (
+     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
+   ) : showsWoke ? (
+@@ -2537,21 +2556,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+       selected={selected}
+       value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
+     />
++  ) : statusEntry && statusWord ? (
++    timerStartedAt === null ? undefined : (
++      <Text className={cn("text-xs", rowItemContent.tone.time)}>
++        <ThreadListDuration
++          environmentId={thread.environmentId}
++          startedAt={timerStartedAt}
++          leadingSpace={false}
++        />
++      </Text>
++    )
+   ) : statusEntry ? (
+     <ThreadRowStatus
+       environmentId={thread.environmentId}
+       selected={selected}
+-      value={{
+-        kind: "run",
+-        label: statusEntry,
+-        timerStartedAt:
+-          workingSince ??
+-          (status === "preparing" || status === "working"
+-            ? resolveThreadWorkingStartedAt(thread)
+-            : status === "waiting"
+-              ? (thread.latestRun?.completedAt ?? null)
+-              : null),
+-      }}
++      value={{ kind: "run", label: statusEntry, timerStartedAt }}
+     />
+   ) : undefined;
+   const replacesProjectIcon =
+@@ -2601,7 +2620,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+   const cardContent = (
+     <ThreadRowLines
+       content={rowItemContent}
+-      layout={props.outline ? threadGroupOutlineLayout(rowLayout) : rowLayout}
++      layout={
++        thread.captain
++          ? captainRowLayout(rowLayout)
++          : props.outline
++            ? threadGroupOutlineLayout(rowLayout)
++            : rowLayout
++      }
+       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
+       error={
+         showsError
+@@ -2643,6 +2668,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+         ) : undefined
+       }
+       status={statusNode}
++      statusWord={statusWord}
+       belowTitle={
+         props.searchMatch ? (
+           <ThreadSearchMatchExcerpt
+@@ -2813,6 +2839,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+           <View>
+             <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
+             {THREAD_LIST_ROW_DIVIDERS &&
++            !oneLineTitle &&
+             props.showTrailingDivider !== false &&
+             (!grouped || props.groupEnd) ? (
+               <View className="ml-5 h-px bg-border-subtle" />
+@@ -2840,7 +2867,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+           collapsable={false}
+           style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
+           className={cn(
+-            "flex-row items-center gap-2",
++            "flex-row items-center",
++            oneLineTitle && !inFolder ? "gap-3" : "gap-2",
+             inFolder
+               ? cn(
+                   "min-h-[38px] py-1.5",
+@@ -2884,7 +2912,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+             >
+               {thread.title}
+             </Text>
+-            {!inFolder && providerNameLabel ? (
++            {!inFolder &&
++            providerNameLabel &&
++            !rowLayout.hidden.some((token) => token.id === "agents") ? (
+               <Text
+                 className={cn(
+                   "text-xs",
+@@ -3351,6 +3381,24 @@ const isTextItem = (token: SidebarRowToken) =>
+ 
+ const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
+ 
++function hasOneLineTitle(layout: SidebarRowLayout) {
++  return VISIBLE_ROW_LINES.some((line) =>
++    layout[line].some((token) => token.id === "title" && token.form === "truncate"),
++  );
++}
++
++function titleWithStatusWord(
++  content: ThreadRowItemContent,
++  statusWord: { readonly label: string; readonly className: string },
++) {
++  return (
++    <Text className="text-base" numberOfLines={1}>
++      <Text className={cn("text-base", statusWord.className)}>{`${statusWord.label}  `}</Text>
++      <Text className={content.titleClassName}>{content.title}</Text>
++    </Text>
++  );
++}
++
+ /** The lines of a thread card, laid out as `layout` says. */
+ export function ThreadRowLines(props: {
+   readonly content: ThreadRowItemContent;
+@@ -3359,6 +3407,7 @@ export function ThreadRowLines(props: {
+   readonly projectIconReplacement?: ReactNode;
+   /** A failed run's error, shown on the line under the title. */
+   readonly error?: { readonly text: string; readonly className: string } | null;
++  readonly statusWord?: { readonly label: string; readonly className: string } | null;
+   /** The run status. It takes the Time item's place, or ends the top line when Time is hidden. */
+   readonly status?: ReactNode;
+   readonly topTrailing?: ReactNode;
+@@ -3372,16 +3421,19 @@ export function ThreadRowLines(props: {
+     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
+   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
+   const nodes = new Map<SidebarRowToken, ReactNode>();
++  const oneLineTitle = hasOneLineTitle(layout);
+   const itemNode = (token: SidebarRowToken) => {
+     if (nodes.has(token)) return nodes.get(token);
+     const node =
+       token.id === "time" && status !== null
+         ? status
+-        : token.id === "projectIcon" &&
+-            props.projectIconReplacement !== undefined &&
+-            content.project
+-          ? props.projectIconReplacement
+-          : threadRowItemNode(token, content, m);
++        : token.id === "title" && props.statusWord
++          ? titleWithStatusWord(content, props.statusWord)
++          : token.id === "projectIcon" &&
++              props.projectIconReplacement !== undefined &&
++              content.project
++            ? props.projectIconReplacement
++            : threadRowItemNode(token, content, m);
+     nodes.set(token, node);
+     return node;
+   };
+@@ -3415,7 +3467,7 @@ export function ThreadRowLines(props: {
+       layout[titleLine].findIndex((token) => token.id === "title"),
+     )
+     .some((token) => token.id === "projectIcon" && content.project)
+-    ? metrics.projectIconSize + 8
++    ? metrics.projectIconSize + (oneLineTitle ? 12 : 8)
+     : 0;
+   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
+     tokens.map((token) => {
+@@ -3453,13 +3505,18 @@ export function ThreadRowLines(props: {
+           <View key={line}>
+             <View
+               className={cn(
+-                "flex-row gap-2",
++                "flex-row",
++                isTitleLine && oneLineTitle ? "gap-3" : "gap-2",
+                 visibleIndex > 0 && "mt-1",
+-                isTitleLine ? "items-start" : "items-center",
++                isTitleLine && !oneLineTitle ? "items-start" : "items-center",
+               )}
+               style={{
+                 // A kept line holds its height even when it has nothing to show.
+-                minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
++                minHeight: isTitleLine
++                  ? oneLineTitle
++                    ? Math.max(ONE_LINE_TITLE_HEIGHT, metrics.titleLineHeight)
++                    : metrics.titleLineHeight
++                  : metrics.metadataLineHeight,
+                 paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
+               }}
+             >
+diff --git a/apps/mobile/src/features/threads/thread-list-scroll-anchor.ts b/apps/mobile/src/features/threads/thread-list-scroll-anchor.ts
+index 9c3141a13e0..3d0341f943e 100644
+--- a/apps/mobile/src/features/threads/thread-list-scroll-anchor.ts
++++ b/apps/mobile/src/features/threads/thread-list-scroll-anchor.ts
+@@ -1,10 +1,12 @@
+ import { useRef } from "react";
++import type { ThreadListSectionItem } from "../home/threadListSections";
+ import type { ThreadListRowItem } from "./threadList";
+ import type { ThreadListShelfSpacerItem } from "./thread-list-shelf-anchor";
+ 
+ type ScrollAnchorItem =
+   | ThreadListRowItem
+   | ThreadListShelfSpacerItem
++  | ThreadListSectionItem
+   | { readonly type: "list-show-more"; readonly key: string };
+ 
+ interface AnchorSnapshot<ItemT extends ScrollAnchorItem> {
+@@ -61,6 +63,7 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
+         item.type !== "list-thread" &&
+         item.type !== "list-group" &&
+         item.type !== "list-pending" &&
++        item.type !== "list-section" &&
+         item.type !== "list-project-folder" &&
+         item.type !== "list-project-folder-more"
+       ) {
+diff --git a/apps/mobile/src/features/threads/thread-row-layout.ts b/apps/mobile/src/features/threads/thread-row-layout.ts
+index 0e00f41f355..29325bf2ec2 100644
+--- a/apps/mobile/src/features/threads/thread-row-layout.ts
++++ b/apps/mobile/src/features/threads/thread-row-layout.ts
+@@ -1,6 +1,5 @@
+ import { useAtomValue } from "@effect/atom-react";
+ import {
+-  MOBILE_DEFAULT_STORED_LAYOUT,
+   resolveSidebarRowLayout,
+   withoutSidebarRowItem,
+ } from "@t3tools/client-runtime/thread-row-layout";
+@@ -9,6 +8,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
+ import { useMemo } from "react";
+ 
+ import { mobilePreferencesAtom } from "../../state/preferences";
++import { PHONE_DEFAULT_STORED_LAYOUT } from "./phoneRowLayout";
+ 
+ const EMPTY_LAYOUT = {};
+ 
+@@ -23,7 +23,7 @@ export function useThreadRowLayout() {
+   return useMemo(
+     () =>
+       withoutSidebarRowItem(
+-        resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT),
++        resolveSidebarRowLayout(stored, PHONE_DEFAULT_STORED_LAYOUT),
+         "terminals",
+       ),
+     [stored],
