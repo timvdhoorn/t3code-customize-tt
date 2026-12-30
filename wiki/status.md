@@ -1,7 +1,7 @@
 # Status
 
 > Source: `./t3code-customize status` on each machine; GitHub PRs of `timvdhoorn/t3code-customize-tt`
-> Updated: 2026-12-28
+> Updated: 2026-12-30
 
 What is live, what is in progress and what is open. Finished work leaves this page; its facts live on the owning page.
 
@@ -9,11 +9,10 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - Patches on `main` cover the newest ported nightly: see [Current port](porting/current-port.md).
 
 ## Open
-- devbox1 still runs plain 6656 (process from 23 Dec). The customized 6911 with #266 is installed since 28 Dec 09:15; the
-  restart gave up at 13:15 and again at 17:31 because threads kept working. The timer tries again on 29 Dec at 05:30;
-  a restart that interrupts working threads waits for Tim's yes.
-- PR #267 (a build killed by a power loss no longer blocks later updates) is ready but changes the recipe hash: merge it
-  with the next nightly port, so the machines rebuild once.
+- devbox1 still runs plain 6656 (process from 23 Dec), devbox3 the customized 6911 (process from 28 Dec). Both have the
+  plain 7005 installed, so a restart now loses the patches: the night builds of 29 and 30 Dec stopped on the Claude
+  context window patch, which the port to 7019 removes. A restart that interrupts working threads waits for Tim's yes.
+- The port to 7019 with better-t3's sidebar and #267 is in review; both Macs run the customized 6924.
 - iOS sections and the text-only ttmode control (#265) are not yet seen on a device or simulator.
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.

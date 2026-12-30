@@ -1,0 +1,209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 30 Dec 2026 12:11:12 +0100
+Subject: [PATCH 24/30] feat(client-runtime): sort threads by what needs you
+ and tell when a grouped row names its project
+
+---
+ packages/client-runtime/package.json          |  2 +
+ .../src/state/threadListSections.test.ts      | 52 +++++++++++++++++++
+ .../src/state/threadListSections.ts           | 46 ++++++++++++++++
+ .../src/threadGroupRowProject.test.ts         | 32 ++++++++++++
+ .../src/threadGroupRowProject.ts              | 17 ++++++
+ 5 files changed, 149 insertions(+)
+ create mode 100644 packages/client-runtime/src/state/threadListSections.test.ts
+ create mode 100644 packages/client-runtime/src/state/threadListSections.ts
+ create mode 100644 packages/client-runtime/src/threadGroupRowProject.test.ts
+ create mode 100644 packages/client-runtime/src/threadGroupRowProject.ts
+
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index b60185ef2cc..ba54d65ba8e 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -40,6 +40,7 @@
+     "./workspace-basename-lookup": "./src/workspaceBasenameLookup.ts",
+     "./relative-time": "./src/relativeTime.ts",
+     "./weekday-label": "./src/weekdayLabel.ts",
++    "./thread-group-row-project": "./src/threadGroupRowProject.ts",
+     "./thread-row-layout": "./src/threadRowLayout.ts",
+     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
+     "./saved-views": "./src/savedViews.ts",
+@@ -247,6 +248,7 @@
+     "./state/thread-list": "./src/state/threadList.ts",
+     "./state/thread-selection": "./src/state/threadSelection.ts",
+     "./state/thread-status": "./src/state/threadStatus.ts",
++    "./state/thread-list-sections": "./src/state/threadListSections.ts",
+     "./state/thread-list-environments": "./src/state/threadListEnvironments.ts",
+     "./state/saved-drafts": "./src/state/savedDrafts.ts",
+     "./state/thread-outbox": "./src/state/threadOutbox.ts",
+diff --git a/packages/client-runtime/src/state/threadListSections.test.ts b/packages/client-runtime/src/state/threadListSections.test.ts
+new file mode 100644
+index 00000000000..faa5aeecac5
+--- /dev/null
++++ b/packages/client-runtime/src/state/threadListSections.test.ts
+@@ -0,0 +1,52 @@
++import { describe, expect, it } from "vite-plus/test";
++import { splitActiveThreads, threadNeedsUser } from "./threadListSections.ts";
++
++const idle = {
++  hasPendingApprovals: false,
++  hasPendingUserInput: false,
++  runtime: null,
++  latestRun: null,
++  lastVisitedAt: "2026-01-02T00:00:00.000Z",
++} as unknown as Parameters<typeof threadNeedsUser>[0];
++
++const finished = (completedAt: string) =>
++  ({ ...idle, latestRun: { status: "completed", completedAt } }) as typeof idle;
++
++const runtime = (status: string, lastErrorClass?: string) =>
++  ({ ...idle, runtime: { status, lastErrorClass } }) as typeof idle;
++
++describe("threadNeedsUser", () => {
++  it.each([
++    ["an approval", { ...idle, hasPendingApprovals: true }, true],
++    ["a question", { ...idle, hasPendingUserInput: true }, true],
++    ["a guest request", { ...idle, pendingGuestMessageCount: 1 }, true],
++    ["a usage limit", runtime("failed", "usage_limit"), true],
++    ["a failure", runtime("failed"), true],
++    ["an unread result", finished("2026-01-03T00:00:00.000Z"), true],
++    ["a read result", finished("2026-01-01T00:00:00.000Z"), false],
++    ["a running agent", runtime("running"), false],
++    ["nothing new", idle, false],
++  ])("%s", (_name, thread, expected) => {
++    expect(threadNeedsUser(thread)).toBe(expected);
++  });
++});
++
++it("splits active threads in order and keeps groups together", () => {
++  const thread = (id: string, group?: string) => ({
++    id,
++    ...(group ? { group: { id: group, name: group } } : {}),
++  });
++  const threads = [
++    thread("a", "one"),
++    thread("ask-b", "one"),
++    thread("c"),
++    thread("ask-d"),
++    thread("e", "two"),
++    thread("f"),
++  ];
++  const sections = splitActiveThreads(threads, ({ id }) => id.startsWith("ask"));
++  expect(sections.needs.map(({ id }) => id)).toEqual(["ask-d"]);
++  expect(sections.groups.map(({ id }) => id)).toEqual(["a", "ask-b", "e"]);
++  expect(sections.groupCount).toBe(2);
++  expect(sections.idle.map(({ id }) => id)).toEqual(["c", "f"]);
++});
+diff --git a/packages/client-runtime/src/state/threadListSections.ts b/packages/client-runtime/src/state/threadListSections.ts
+new file mode 100644
+index 00000000000..7204b61d4a7
+--- /dev/null
++++ b/packages/client-runtime/src/state/threadListSections.ts
+@@ -0,0 +1,46 @@
++import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
++import {
++  hasUnseenCompletion,
++  resolveThreadListRowStatus,
++  type ThreadListRowStatusInput,
++} from "./threadStatus.ts";
++
++export interface ActiveThreadSections<T> {
++  readonly needs: readonly T[];
++  readonly groups: readonly T[];
++  readonly groupCount: number;
++  readonly idle: readonly T[];
++}
++
++export function threadNeedsUser(thread: ThreadListRowStatusInput): boolean {
++  switch (resolveThreadListRowStatus(thread)) {
++    case "approval":
++    case "input":
++    case "action":
++    case "request":
++    case "limited":
++    case "failed":
++      return true;
++    case "ready":
++      return hasUnseenCompletion(thread);
++    default:
++      return false;
++  }
++}
++
++export function splitActiveThreads<T extends { readonly group?: ThreadGroup | null | undefined }>(
++  threads: readonly T[],
++  needsUser: (thread: T) => boolean,
++): ActiveThreadSections<T> {
++  const needs: T[] = [];
++  const groups: T[] = [];
++  const idle: T[] = [];
++  const groupIds = new Set<string>();
++  for (const thread of threads) {
++    if (thread.group) {
++      groupIds.add(thread.group.id);
++      groups.push(thread);
++    } else (needsUser(thread) ? needs : idle).push(thread);
++  }
++  return { needs, groups, groupCount: groupIds.size, idle };
++}
+diff --git a/packages/client-runtime/src/threadGroupRowProject.test.ts b/packages/client-runtime/src/threadGroupRowProject.test.ts
+new file mode 100644
+index 00000000000..86d0e7e8935
+--- /dev/null
++++ b/packages/client-runtime/src/threadGroupRowProject.test.ts
+@@ -0,0 +1,32 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { namesProjectUnderTitle } from "./threadGroupRowProject.ts";
++import { MOBILE_DEFAULT_STORED_LAYOUT, resolveSidebarRowLayout } from "./threadRowLayout.ts";
++
++const titleFirst = resolveSidebarRowLayout({
++  top: ["title:truncate", "spacer", "time"],
++  middle: [],
++  bottom: ["projectIcon", "projectName", "environment:wide", "spacer", "subagents", "agents"],
++  hidden: ["branch:wide", "pullRequest", "issues", "terminals"],
++});
++
++describe("threadGroupRowProject", () => {
++  it("keeps the project of a title-first layout", () => {
++    expect(namesProjectUnderTitle(titleFirst)).toBe(true);
++  });
++
++  it("leaves the project of both defaults to the group's heading", () => {
++    expect(namesProjectUnderTitle(resolveSidebarRowLayout({}))).toBe(false);
++    expect(namesProjectUnderTitle(resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT))).toBe(
++      false,
++    );
++  });
++
++  it("does not split a project shown on both sides of the title", () => {
++    expect(
++      namesProjectUnderTitle(
++        resolveSidebarRowLayout({ top: ["projectIcon", "title"], bottom: ["projectName"] }),
++      ),
++    ).toBe(false);
++  });
++});
+diff --git a/packages/client-runtime/src/threadGroupRowProject.ts b/packages/client-runtime/src/threadGroupRowProject.ts
+new file mode 100644
+index 00000000000..2df282b72b4
+--- /dev/null
++++ b/packages/client-runtime/src/threadGroupRowProject.ts
+@@ -0,0 +1,17 @@
++import type {
++  SidebarRowLayout,
++  SidebarRowToken,
++  SidebarRowVisibleLine,
++} from "./threadRowLayout.ts";
++
++const LINES: ReadonlyArray<SidebarRowVisibleLine> = ["top", "middle", "bottom"];
++
++const isProjectItem = (token: SidebarRowToken) =>
++  token.id === "projectIcon" || token.id === "projectName";
++
++export function namesProjectUnderTitle(layout: SidebarRowLayout): boolean {
++  const titleLine = LINES.findIndex((line) => layout[line].some((token) => token.id === "title"));
++  const above = LINES.slice(0, titleLine + 1).some((line) => layout[line].some(isProjectItem));
++  const below = LINES.slice(titleLine + 1).some((line) => layout[line].some(isProjectItem));
++  return below && !above;
++}

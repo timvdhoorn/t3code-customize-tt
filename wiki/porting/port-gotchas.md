@@ -1,10 +1,14 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-27
+> Updated: 2026-12-30
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 7019: #67905 shows Claude's context window itself; `patches-tt/0001` is deleted.
+- 7019: upstream removed `packages/provider-grok`; `checks` skips its typecheck and says so.
+- 7019: upstream names the model picker's trigger after the chosen model and wraps names over two lines; the limits test sets `triggerLabel` and reads options by role.
+- 7019: a commit exported after a deleted last patch gets that patch's number; rename it to the next free one, a port keeps the names it finds.
 - 6911: #67140 imports `navigationHistory` and the shortcut dispatcher in `appInit.tsx`, on the line where the window glass patch adds `isMacPlatform`; keep all three.
 - 6911: `resumeCompactionAvailableAtMs` moved to `@t3tools/shared/claudeCompaction`; `contextWindow.ts` re-exports it, `0012` keeps only its own `export *`.
 - 6898: `ThreadRelationshipsPanel` reads `useThreadOutline` instead of `useQuietThreadProjection`; `0006`'s own test mocks that hook.
