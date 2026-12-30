@@ -12,15 +12,15 @@ model. The layout is CSS on the data-chat-composer-* attributes.
 Look after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov).
 ---
  apps/web/src/components/chat/ChatComposer.tsx |   1 +
- .../chat/ComposerCard.browser.test.tsx        |  67 ++++++++++
+ .../chat/ComposerCard.browser.test.tsx        | 113 +++++++++++++++++
  apps/web/src/components/chat/ComposerCard.css | 117 ++++++++++++++++++
  .../components/chat/ComposerControlsBar.tsx   |  18 ++-
  .../components/chat/ComposerTtmodeToggle.tsx  |   1 +
- .../components/chat/ProviderModelPicker.tsx   |   7 +-
+ .../components/chat/ProviderModelPicker.tsx   |   9 +-
  .../chat/composerModelLabel.test.ts           |  35 ++++++
  .../src/components/chat/composerModelLabel.ts |  26 ++++
  .../legacy-mock-soup-allowlist.json           |   1 +
- 9 files changed, 269 insertions(+), 4 deletions(-)
+ 9 files changed, 316 insertions(+), 5 deletions(-)
  create mode 100644 apps/web/src/components/chat/ComposerCard.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ComposerCard.css
  create mode 100644 apps/web/src/components/chat/composerModelLabel.test.ts
@@ -40,15 +40,16 @@ index 35a358964a1..b35ba3474d1 100644
  import { useFreshSessionArmed } from "./freshSessionArms";
 diff --git a/apps/web/src/components/chat/ComposerCard.browser.test.tsx b/apps/web/src/components/chat/ComposerCard.browser.test.tsx
 new file mode 100644
-index 00000000000..c8bda5b8a17
+index 00000000000..b9e0cfdc2ef
 --- /dev/null
 +++ b/apps/web/src/components/chat/ComposerCard.browser.test.tsx
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,113 @@
 +import type * as Context from "effect/Context";
 +import { expect, it, vi } from "vite-plus/test";
 +import { page } from "vite-plus/test/browser";
 +
 +import "~/index.css";
++import "~/windowGlass.css";
 +import "~/components/ChatView";
 +import {
 +  ENVIRONMENT_ID,
@@ -76,6 +77,14 @@ index 00000000000..c8bda5b8a17
 +  );
 +  if (!element) throw new Error(`Not on screen: ${selector}`);
 +  return element.getBoundingClientRect();
++};
++
++const luminance = (color: string) => {
++  const context = document.createElement("canvas").getContext("2d")!;
++  context.fillStyle = color;
++  context.fillRect(0, 0, 1, 1);
++  const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
++  return { value: (red! + green! + blue!) / 765, alpha: alpha! / 255 };
 +};
 +
 +it.each([
@@ -111,9 +120,46 @@ index 00000000000..c8bda5b8a17
 +    });
 +  });
 +});
++
++it.each([
++  ["light", false],
++  ["light", true],
++  ["dark", false],
++  ["dark", true],
++] as const)("draws the send arrow and the provider icon in %s, glass %s", async (mode, glass) => {
++  await page.viewport(1280, 800);
++  const thread = threadWithHistory(`composer-icons-${mode}-${glass}`, 1);
++  using _environment = installFakeEnvironment([thread]);
++  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
++  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeInTheDocument();
++  const root = document.documentElement;
++  const wasDark = root.classList.contains("dark");
++  root.classList.toggle("dark", mode === "dark");
++  if (glass) root.setAttribute("data-window-glass", "");
++  try {
++    await page.getByRole("textbox").first().fill("hello");
++    const send = await vi.waitFor(() => {
++      const button = document.querySelector<HTMLButtonElement>(
++        '[data-chat-composer-footer="true"] button[type="submit"]:enabled',
++      );
++      if (!button) throw new Error("The send button is not enabled");
++      return button;
++    });
++    await vi.waitFor(() => {
++      const arrow = luminance(getComputedStyle(send.querySelector("svg")!).color);
++      const fill = luminance(getComputedStyle(send).backgroundColor);
++      expect(arrow.alpha).toBe(1);
++      expect(Math.abs(arrow.value - fill.value)).toBeGreaterThan(0.5);
++    });
++    expect(box("[data-chat-provider-model-picker-icon] svg").width).toBeGreaterThan(10);
++  } finally {
++    root.removeAttribute("data-window-glass");
++    root.classList.toggle("dark", wasDark);
++  }
++});
 diff --git a/apps/web/src/components/chat/ComposerCard.css b/apps/web/src/components/chat/ComposerCard.css
 new file mode 100644
-index 00000000000..b139123ff3b
+index 00000000000..232f882a33f
 --- /dev/null
 +++ b/apps/web/src/components/chat/ComposerCard.css
 @@ -0,0 +1,117 @@
@@ -221,7 +267,7 @@ index 00000000000..b139123ff3b
 +    [data-chat-composer-actions="right"] button[type="submit"].rounded-full,
 +    button[data-chat-composer-transition-actions="true"]
 +  ) {
-+  color: var(--background);
++  color: var(--window-glass-card-color, var(--background));
 +  background: var(--foreground);
 +  box-shadow: none;
 +
@@ -304,7 +350,7 @@ index 84611a4b997..a16cdbd2f47 100644
      >
        <span data-composer-control-label>ttmode</span>
 diff --git a/apps/web/src/components/chat/ProviderModelPicker.tsx b/apps/web/src/components/chat/ProviderModelPicker.tsx
-index dddcfc16889..89f6e306845 100644
+index dddcfc16889..5de7d987edd 100644
 --- a/apps/web/src/components/chat/ProviderModelPicker.tsx
 +++ b/apps/web/src/components/chat/ProviderModelPicker.tsx
 @@ -388,7 +388,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
@@ -328,6 +374,15 @@ index dddcfc16889..89f6e306845 100644
                props.triggerDetail,
              ]
                .filter(Boolean)
+@@ -572,7 +575,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
+                 </span>
+               ) : null}
+             </span>
+-          ) : activeEntry && props.triggerLabel === undefined ? (
++          ) : activeEntry && (props.triggerLabel === undefined || props.isComposerOwned) ? (
+             // Narrow compacted composers hide the provider icon before truncating the name.
+             <span data-chat-provider-model-picker-icon className="contents">
+               <ProviderInstanceIcon
 diff --git a/apps/web/src/components/chat/composerModelLabel.test.ts b/apps/web/src/components/chat/composerModelLabel.test.ts
 new file mode 100644
 index 00000000000..b6bd4f83bee
