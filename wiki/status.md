@@ -16,4 +16,4 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.
 - Captains (`patches-tt/0044`, upstream #67294, still open there with open review reports): off by default; no real captain run or iOS screen checked yet.
-- Captains section in the sidebar (own heading, two lines, figure per captain; Tim chose C + E on 2026-12-30): built as `patches-tt/0046`, #275 waits for Tim's approval. iOS list unchanged.
+- Captains section in the sidebar (own heading, two lines, figure per captain; Tim chose C + E on 2026-12-30): `patches-tt/0046`, #275 merged, rolls out together with the group lead removal. iOS list unchanged.
