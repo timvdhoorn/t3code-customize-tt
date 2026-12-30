@@ -7,7 +7,9 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 
 ## Live
 - Patches on `main` cover the newest ported nightly: see [Current port](porting/current-port.md).
-- MacBook Pro runs `0f6e390` (#274, nightly 7032); devbox1 and devbox3 have it built and restart into it once no thread works. MacBook Air has #272, offline at 17:45 on 2026-12-30. TestFlight has iOS build 202612301648 (#272, nightly 7019), the 7032 build was uploading.
+- MacBook Pro runs `0f6e390` (#274, nightly 7032); devbox1 and devbox3 have it built and restart into it once no thread works.
+- MacBook Air has #272, offline at 17:45 on 2026-12-30.
+- TestFlight has iOS build 202612301648 (#272, nightly 7019), the 7032 build was uploading.
 
 ## Open
 - The text-only ttmode control on iOS (#265) is not yet seen on a device or simulator.
