@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 add | Theme "Up" (look of up.computer) set on devbox1 and the MacBook Pro; the Air was asleep | status.md | t3 theme show
+- 2026-12-30 verify | #275 and #276 live on all four machines (nightly 7032); iOS build 202612301831 on TestFlight | status.md | #275, #276
 - 2026-12-30 remove | Group lead and own `+` in group headers (Tim): captains and upstream cover both | porting/current-port.md | patches-tt/0024, 0026, 0028, patches-ios/0013, 0015, 0017
 - 2026-12-30 add | Captains section in the sidebar with a figure per captain (Tim: options C + E, PR waits for approval) | porting/current-port.md | patches-tt/0046
 - 2026-12-30 remove | Usage and load bars, step icons, status pill and loading pictures back to stock (Tim); the context bar is one color again | porting/current-port.md | patches-tt/0035, 0036, 0037, 0043, 0012
