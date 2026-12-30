@@ -22,7 +22,8 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - `patches-tt/0045` keeps the details panel on a captain's thread, with its thread list on top (Tim, 2026-12-30), on better-t3's row edges.
 - `patches-tt/0046` lists captains under their own sidebar heading, two lines each, with a figure the user picks (Tim, 2026-12-30: options C + E); refit it on every #67294 update.
 - Not taken from better-t3 (Tim, 2026-12-30): draw tools, icon picker, Usage page, transcription table, settings redesign, comment on a region.
-- `patches-tt/0047`: the composer after up.computer (Tim, 2026-12-30), instead of the better-t3 one (`0038`, dropped); CSS on `data-chat-composer-*`. Colored references are CSS in the Sable Matte ChatGPT theme file, not a patch.
+- `patches-tt/0047`: the composer after up.computer (Tim, 2026-12-30), instead of the better-t3 one (`0038`, dropped); CSS on `data-chat-composer-*`.
+- Colored references are CSS in the Sable Matte ChatGPT theme file, not a patch.
 - `patches-tt/0048`: foldable Automations in the details panel; `0049`: account tag on a captain's threads.
 - `0027`: ttmode pill, text only, in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.
 - `patches-tt/0025` ports upstream #56959 (focused Agents view, earlier agents load on scroll), closed unmerged; Tim keeps it (`kept`). Its paging lives in the own `threadSubagentsEarlier.ts`.
