@@ -16,7 +16,6 @@ throughput and subscription switch are left out (`skip-shared.json`); the iPhone
 
 **Own changes** (`patches-tt/`, on top of the shared patches):
 
-- **Claude context window** measured against the smaller of the model window and Claude's `autoCompactWindow` setting.
 - **Child threads** nest under the thread that opened them in the sidebar, with their status, as in Claude.app.
 - **Direct push**: your own servers send notifications and Live Activity updates to your iPhone over APNs.
 
