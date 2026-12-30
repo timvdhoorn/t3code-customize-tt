@@ -2,6 +2,9 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 add | better-t3's sidebar list replaces the fork's own sections (Tim) | porting/current-port.md | patches-tt/0040, patches-tt/0033
+- 2026-12-30 remove | Claude context window patch: upstream has it (#67905) | porting/port-gotchas.md | patches-tt/0001
+- 2026-12-30 change | Patches ported to nightly 7019 | porting/current-port.md | patches-port/, patches-tt/, patches-ios/
 - 2026-12-28 verify | devbox3 runs the customized 6911 since 10:03; both Macs and TestFlight (202612281224) on 6924; devbox1 restart gave up, new run started | status.md | #266, #268
 - 2026-12-28 fix | iPhone composer: the model control's chevron no longer sits over the microphone beside the ttmode pill (Tim) | - | patches-ios/0016
 - 2026-12-28 verify | #266 live on the MacBook Pro (10:12) and TestFlight build 202612281019; a power loss mid-build had blocked its updates | status.md | #266, #267

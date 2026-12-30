@@ -16,8 +16,9 @@ throughput and subscription switch are left out (`skip-shared.json`); the iPhone
 
 **Own changes** (`patches-tt/`, on top of the shared patches):
 
-- **Claude context window** measured against the smaller of the model window and Claude's `autoCompactWindow` setting.
 - **Child threads** nest under the thread that opened them in the sidebar, with their status, as in Claude.app.
+- **better-t3's sidebar list**: sections with counts, groups that fold to a stack of cards, dragging several threads at once
+  and an optional group color, from [better-t3](https://github.com/paolo-auletta/better-t3) (MIT).
 - **Direct push**: your own servers send notifications and Live Activity updates to your iPhone over APNs.
 
 **iOS app** (`patches-ios/`, TestFlight under your own Apple team): a stats line under the composer
