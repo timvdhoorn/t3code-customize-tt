@@ -14,6 +14,7 @@ loader.exec_module(customize)
 
 ROUTE_TREE = 'apps/web/src/routeTree.gen.ts'
 UNIWIND = 'apps/mobile/uniwind-types.d.ts'
+WEB_PACKAGE = 'apps/web/package.json'
 
 
 class RestoreGeneratedTest(unittest.TestCase):
@@ -26,6 +27,7 @@ class RestoreGeneratedTest(unittest.TestCase):
         (self.source / ROUTE_TREE).write_text('routes\n')
         (self.source / 'apps/mobile').mkdir(parents=True)
         (self.source / UNIWIND).write_text('types\n')
+        (self.source / WEB_PACKAGE).write_text('{"name": "web", "version": "0.1.18"}\n')
         (self.source / 'other.ts').write_text('code\n')
         run('add', '.')
         run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base')
@@ -52,6 +54,20 @@ class RestoreGeneratedTest(unittest.TestCase):
         customize.restore_generated()
         self.assertEqual((self.source / UNIWIND).read_text(), 'types\n')
         self.assertEqual((self.source / ROUTE_TREE).read_text(), 'routes\n')
+
+    def test_a_version_stamp_of_a_killed_build_is_undone(self):
+        committed = (self.source / WEB_PACKAGE).read_text()
+        (self.source / WEB_PACKAGE).write_text('{\n  "name": "web",\n  "version": "0.1.19-nightly.1"\n}\n')
+        (self.source / ROUTE_TREE).write_text('// generated header\nroutes\n')
+        customize.restore_generated()
+        self.assertEqual((self.source / WEB_PACKAGE).read_text(), committed)
+        self.assertFalse(customize.uncommitted_changes())
+
+    def test_another_package_edit_is_kept(self):
+        edit = '{"name": "web", "version": "0.1.19-nightly.1", "scripts": {}}\n'
+        (self.source / WEB_PACKAGE).write_text(edit)
+        customize.restore_generated()
+        self.assertEqual((self.source / WEB_PACKAGE).read_text(), edit)
 
     def test_a_build_undoes_every_tracked_file_it_rewrote(self):
         (self.source / 'untracked.log').write_text('output\n')
