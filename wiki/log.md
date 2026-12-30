@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 remove | iOS chat list: Projects section gone (Tim); project filter is a button in the Threads heading | porting/current-port.md | patches-ios/0023
 - 2026-12-30 fix | iOS build failed on macOS only: two files differed by letter case; renamed, guarded by tests/test_patch_file_names.py | porting/current-port.md | patches-ios/0023
 - 2026-12-30 change | Captain prompt: review rounds and other working rules removed (Tim: they belong in his own rules, not in T3) | porting/current-port.md | patches-tt/0050
 - 2026-12-30 change | Captains: Tim's rules win over upstream's prompt (its two-round cap caused the repeat questions); advice with every question | porting/current-port.md | patches-tt/0050
