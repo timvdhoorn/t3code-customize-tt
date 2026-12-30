@@ -1,0 +1,415 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 30 Dec 2026 20:16:44 +0100
+Subject: [PATCH] feat(web): the composer card and its controls after
+ up.computer
+
+The prompt sits above one row of plain text controls: attach, provider and
+model, ttmode, access, with thin dividers and a round send button. Access is
+always listed and folds to its icon when the row is short; phones name only the
+model. The layout is CSS on the data-chat-composer-* attributes.
+
+Look after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov).
+---
+ apps/web/src/components/chat/ChatComposer.tsx |   1 +
+ .../chat/ComposerCard.browser.test.tsx        |  67 ++++++++++
+ apps/web/src/components/chat/ComposerCard.css | 117 ++++++++++++++++++
+ .../components/chat/ComposerControlsBar.tsx   |  18 ++-
+ .../components/chat/ComposerTtmodeToggle.tsx  |   1 +
+ .../components/chat/ProviderModelPicker.tsx   |   7 +-
+ .../chat/composerModelLabel.test.ts           |  35 ++++++
+ .../src/components/chat/composerModelLabel.ts |  26 ++++
+ .../legacy-mock-soup-allowlist.json           |   1 +
+ 9 files changed, 269 insertions(+), 4 deletions(-)
+ create mode 100644 apps/web/src/components/chat/ComposerCard.browser.test.tsx
+ create mode 100644 apps/web/src/components/chat/ComposerCard.css
+ create mode 100644 apps/web/src/components/chat/composerModelLabel.test.ts
+ create mode 100644 apps/web/src/components/chat/composerModelLabel.ts
+
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 35a358964a1..b35ba3474d1 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -424,6 +424,7 @@ import {
+ } from "./preparingComposerImages";
+ import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+ import { ComposerControlsBar } from "./ComposerControlsBar";
++import "./ComposerCard.css";
+ import { composerCommandKeyHandler } from "./composerCommandKey";
+ import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
+ import { useFreshSessionArmed } from "./freshSessionArms";
+diff --git a/apps/web/src/components/chat/ComposerCard.browser.test.tsx b/apps/web/src/components/chat/ComposerCard.browser.test.tsx
+new file mode 100644
+index 00000000000..c8bda5b8a17
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerCard.browser.test.tsx
+@@ -0,0 +1,67 @@
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++import "~/components/ChatView";
++import {
++  ENVIRONMENT_ID,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../../test/fakeEnvironment";
++import { openApp } from "../../../test/openApp";
++
++vi.mock(
++  "../../../../../packages/client-runtime/src/connection/driver.ts",
++  async (importOriginal) => {
++    const [actual, { fakeDriver }, Layer] = await Promise.all([
++      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++      import("../../../test/fakeEnvironment"),
++      import("effect/Layer"),
++    ]);
++    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++  },
++);
++
++const box = (selector: string) => {
++  const element = [...document.querySelectorAll(selector)].find(
++    (candidate) => candidate.getBoundingClientRect().width > 0,
++  );
++  if (!element) throw new Error(`Not on screen: ${selector}`);
++  return element.getBoundingClientRect();
++};
++
++it.each([
++  [1280, 800],
++  [390, 844],
++] as const)("keeps the controls on one row under the prompt at %ipx", async (width, height) => {
++  await page.viewport(width, height);
++  const thread = threadWithHistory(`composer-${width}`, 1);
++  using _environment = installFakeEnvironment([thread]);
++  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
++  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeInTheDocument();
++  if (width < 640) {
++    document.querySelector<HTMLElement>("[data-chat-composer-transition-prompt]")?.click();
++  }
++  await vi.waitFor(() => box('[data-chat-composer-footer="true"] button[type="submit"]'));
++  await vi.waitFor(() => {
++    const prompt = box(".composer-tiptap");
++    const controls = [
++      '[data-chat-composer-footer="true"] > :first-child > button',
++      "[data-chat-provider-model-picker]",
++      "[data-composer-ttmode]",
++      '[data-chat-composer-footer="true"] button[type="submit"]',
++    ].map(box);
++    for (const control of controls) {
++      expect(control.top).toBeGreaterThanOrEqual(prompt.bottom - 1);
++      const [first] = controls;
++      expect(
++        Math.abs(control.top + control.height / 2 - (first!.top + first!.height / 2)),
++      ).toBeLessThanOrEqual(2);
++    }
++    controls.slice(1).forEach((control, index) => {
++      expect(control.left).toBeGreaterThanOrEqual(controls[index]!.right - 1);
++    });
++  });
++});
+diff --git a/apps/web/src/components/chat/ComposerCard.css b/apps/web/src/components/chat/ComposerCard.css
+new file mode 100644
+index 00000000000..b139123ff3b
+--- /dev/null
++++ b/apps/web/src/components/chat/ComposerCard.css
+@@ -0,0 +1,117 @@
++[data-slot="composer-shell"] {
++  --composer-card-radius: calc(1.5rem + 1px);
++  --composer-ink: color-mix(in srgb, var(--foreground) 86%, transparent);
++  --composer-divider: color-mix(in srgb, var(--foreground) 22%, transparent);
++
++  &::before,
++  > [data-slot="composer-host"],
++  > [data-slot="composer-host"]::before,
++  [data-chat-composer-main-surface],
++  [data-chat-composer-surface] {
++    border-radius: var(--composer-card-radius);
++  }
++
++  > [data-slot="composer-host"] {
++    box-shadow: 0 4px 14.4px rgb(9 9 9 / 3.5%);
++  }
++
++  [data-chat-composer-surface] > [data-chat-composer-body="true"] {
++    padding: calc(var(--spacing) * 4) calc(var(--spacing) * 4) calc(var(--spacing) * 2);
++  }
++
++  [data-chat-composer-body="true"] .composer-tiptap {
++    min-height: calc(var(--spacing) * 8);
++  }
++
++  [data-chat-composer-body="true"] .text-placeholder:not(:has(button)) {
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++  }
++}
++
++[data-chat-composer-surface] > [data-chat-composer-footer="true"] {
++  color: var(--muted-foreground);
++
++  > :first-child:has(> button svg) {
++    margin-inline-end: 0;
++
++    > button {
++      color: var(--muted-foreground);
++      background: transparent;
++      border-radius: 999px;
++
++      &:is(:hover, [aria-expanded="true"]) {
++        color: var(--composer-ink);
++      }
++    }
++  }
++
++  [data-chat-composer-controls="footer"] {
++    justify-content: flex-start;
++    gap: 0;
++
++    > :not([aria-hidden="true"]) {
++      position: relative;
++      margin-inline-start: calc(var(--spacing) * 2);
++
++      &::before {
++        content: "";
++        position: absolute;
++        inset-block: 0;
++        inset-inline-start: calc(var(--spacing) * -1);
++        width: 1px;
++        height: calc(var(--spacing) * 3);
++        margin-block: auto;
++        background: var(--composer-divider);
++      }
++
++      @media (width < 40rem) {
++        margin-inline-start: 0;
++
++        &::before {
++          inset-inline-start: 0;
++        }
++      }
++    }
++
++    button {
++      font-size: var(--text-sm);
++      font-weight: 400;
++
++      &:not([aria-pressed="true"]) {
++        color: var(--muted-foreground);
++        background: transparent;
++      }
++
++      &:is(:hover, [aria-expanded="true"]):not([aria-pressed="true"]) {
++        color: var(--composer-ink);
++      }
++    }
++  }
++
++  &:not(:has(> :first-child:not([data-chat-composer-actions])))
++    [data-chat-composer-controls="footer"]
++    > :first-child::before {
++    display: none;
++  }
++}
++
++[data-chat-composer-surface]
++  :is(
++    [data-chat-composer-actions="right"] button[type="submit"].rounded-full,
++    button[data-chat-composer-transition-actions="true"]
++  ) {
++  color: var(--background);
++  background: var(--foreground);
++  box-shadow: none;
++
++  &:disabled {
++    background: color-mix(in srgb, var(--foreground) 27%, transparent);
++    opacity: 1;
++  }
++
++  > span[aria-hidden="true"] {
++    display: none;
++  }
++}
+diff --git a/apps/web/src/components/chat/ComposerControlsBar.tsx b/apps/web/src/components/chat/ComposerControlsBar.tsx
+index 524b9686811..bfe4026a538 100644
+--- a/apps/web/src/components/chat/ComposerControlsBar.tsx
++++ b/apps/web/src/components/chat/ComposerControlsBar.tsx
+@@ -31,6 +31,8 @@ import {
+ } from "./ComposerModelEffort";
+ import type { useComposerProviderModel } from "./useComposerProviderModel";
+ import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
++import { useMediaQuery } from "../../hooks/useMediaQuery";
++import { composerModelLabel } from "./composerModelLabel";
+ 
+ /**
+  * The composer footer controls: the model picker (which also holds effort, speed and
+@@ -148,7 +150,7 @@ export function ComposerControlsBar(props: {
+     overflowShowsPermissions,
+     pickerOwnsModeShortcut,
+   } = resolveComposerControlsOwnership({
+-    matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
++    matchesDefault: props.permissionsShownInStrip,
+     collapsed: composerControlsCollapsed,
+     measuredHiddenBlockCount,
+   });
+@@ -190,6 +192,17 @@ export function ComposerControlsBar(props: {
+         },
+       ]
+     : [];
++  const onPhone = useMediaQuery("max-sm");
++  const modelLabel =
++    multipleModelSelections === null
++      ? composerModelLabel({
++          activeInstanceId: selectedInstanceId,
++          model: selectedModelForPickerWithCustomFallback,
++          modelOnly: onPhone,
++          instanceEntries: providerInstanceEntries,
++          modelOptionsByInstance,
++        })
++      : undefined;
+   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
+   const composerModelPicker = (
+     <ComposerModelPicker
+@@ -198,7 +211,7 @@ export function ComposerControlsBar(props: {
+       compact={false}
+       isComposerOwned
+       // The trigger grows away from this edge when its model or effort label changes.
+-      popupAlign={composerControlsCollapsed ? "start" : "end"}
++      popupAlign="start"
+       disabled={providerCatalogPending || isSendBusy}
+       multipleModelsEnabled={multipleModelsEnabled}
+       multipleModelSelections={multipleModelSelections}
+@@ -226,6 +239,7 @@ export function ComposerControlsBar(props: {
+         MODEL_TRIGGER_STATES,
+         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
+       )}
++      {...(modelLabel === undefined ? {} : { triggerLabel: modelLabel })}
+       triggerSuffix={effort.suffix}
+       triggerDetail={effort.detail}
+       triggerShortcuts={
+diff --git a/apps/web/src/components/chat/ComposerTtmodeToggle.tsx b/apps/web/src/components/chat/ComposerTtmodeToggle.tsx
+index 84611a4b997..a16cdbd2f47 100644
+--- a/apps/web/src/components/chat/ComposerTtmodeToggle.tsx
++++ b/apps/web/src/components/chat/ComposerTtmodeToggle.tsx
+@@ -18,6 +18,7 @@ export function ComposerTtmodeToggle(props: {
+       aria-pressed={props.active}
+       aria-label="ttmode"
+       data-composer-ttmode
++      data-resting-controls-separator
+       onClick={() => props.onPromptEdit((prompt) => toggleTtmodePrompt(prompt, props.threadActive))}
+     >
+       <span data-composer-control-label>ttmode</span>
+diff --git a/apps/web/src/components/chat/ProviderModelPicker.tsx b/apps/web/src/components/chat/ProviderModelPicker.tsx
+index dddcfc16889..89f6e306845 100644
+--- a/apps/web/src/components/chat/ProviderModelPicker.tsx
++++ b/apps/web/src/components/chat/ProviderModelPicker.tsx
+@@ -388,7 +388,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
+   const allModelNames = selectedEntries
+     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt`Choose models`
+     : undefined;
+-  const chosenLabel = props.triggerLabel ?? allModelNames ?? triggerLabel;
++  const modelNames = allModelNames ?? triggerLabel;
++  const chosenLabel = props.triggerLabel ?? modelNames;
+   const triggerTooltipContent = [chosenLabel, props.triggerDetail, shortcutLabel]
+     .filter(Boolean)
+     .join(" · ");
+@@ -522,7 +523,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
+             aria-label={[
+               props.settingLabel
+                 ? gt`${{ label: props.settingLabel }}: ${{ value: chosenLabel }}`
+-                : chosenLabel,
++                : props.isComposerOwned
++                  ? modelNames
++                  : chosenLabel,
+               props.triggerDetail,
+             ]
+               .filter(Boolean)
+diff --git a/apps/web/src/components/chat/composerModelLabel.test.ts b/apps/web/src/components/chat/composerModelLabel.test.ts
+new file mode 100644
+index 00000000000..b6bd4f83bee
+--- /dev/null
++++ b/apps/web/src/components/chat/composerModelLabel.test.ts
+@@ -0,0 +1,35 @@
++import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import { expect, it } from "vite-plus/test";
++
++import type { ProviderInstanceEntry } from "../../providerInstances";
++import { composerModelLabel } from "./composerModelLabel";
++
++const claude = ProviderInstanceId.make("claudeAgent");
++const entry = {
++  instanceId: claude,
++  driverKind: ProviderDriverKind.make("claudeAgent"),
++  displayName: "Claude",
++} as ProviderInstanceEntry;
++const label = (model: string, isUnavailable = false, modelOnly = false) =>
++  composerModelLabel({
++    activeInstanceId: claude,
++    model,
++    modelOnly,
++    instanceEntries: [entry],
++    modelOptionsByInstance: new Map([
++      [claude, [{ slug: "opus", name: "Opus 5.6", ...(isUnavailable ? { isUnavailable } : {}) }]],
++    ]),
++  });
++
++it("names the provider and the model", () => {
++  expect(label("opus")).toBe("Claude · Opus 5.6");
++});
++
++it("names only the model where the provider does not fit", () => {
++  expect(label("opus", false, true)).toBe("Opus 5.6");
++});
++
++it("leaves an unknown or unavailable model to the stock label", () => {
++  expect(label("gone")).toBeUndefined();
++  expect(label("opus", true)).toBeUndefined();
++});
+diff --git a/apps/web/src/components/chat/composerModelLabel.ts b/apps/web/src/components/chat/composerModelLabel.ts
+new file mode 100644
+index 00000000000..35512bab0c1
+--- /dev/null
++++ b/apps/web/src/components/chat/composerModelLabel.ts
+@@ -0,0 +1,26 @@
++import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++
++import type { ProviderInstanceEntry } from "../../providerInstances";
++import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
++import { getTriggerDisplayModelName, type ModelEsque } from "./providerIconUtils";
++
++export function composerModelLabel(input: {
++  activeInstanceId: ProviderInstanceId;
++  model: string;
++  modelOnly?: boolean;
++  instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
++  modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
++}): string | undefined {
++  const entry = input.instanceEntries.find(
++    (candidate) => candidate.instanceId === input.activeInstanceId,
++  );
++  if (!entry) return undefined;
++  const selected = resolveModelPickerSelectedModel({
++    driverKind: entry.driverKind,
++    model: input.model,
++    options: input.modelOptionsByInstance.get(input.activeInstanceId) ?? [],
++  });
++  if (!selected || selected.isUnavailable) return undefined;
++  const name = getTriggerDisplayModelName(selected, entry.driverKind);
++  return input.modelOnly ? name : `${entry.displayName} · ${name}`;
++}
+diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+index 44ed57ab623..09092ed7af2 100644
+--- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
++++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+@@ -230,6 +230,7 @@
+   "apps/web/src/components/chat/BackgroundWorkDetails.browser.test.tsx",
+   "apps/web/src/components/chat/ChatHeader.browser.test.tsx",
+   "apps/web/src/components/chat/ChildThreadApprovals.browser.test.tsx",
++  "apps/web/src/components/chat/ComposerCard.browser.test.tsx",
+   "apps/web/src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx",
+   "apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx",
+   "apps/web/src/components/chat/ComposerTtmodeToggle.browser.test.tsx",

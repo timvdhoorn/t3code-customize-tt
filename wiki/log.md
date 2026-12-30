@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 change | Composer after up.computer; foldable Automations; account tag on captain threads; compact captain rows, eyes inside figures | porting/current-port.md | patches-tt/0046-0049, 0038 removed
 - 2026-12-30 verify | iOS Up theme and the text-only ttmode control (#265) seen on the iPhone 17 Pro simulator, light and dark | status.md | #278
 - 2026-12-30 add | Theme "Up" on iOS as a palette with glass behind the thread list; the desktop theme now also on the Air | porting/current-port.md | patches-ios/0022
 - 2026-12-30 add | Theme "Up" (look of up.computer) set on devbox1 and the MacBook Pro; the Air was asleep | status.md | t3 theme show
