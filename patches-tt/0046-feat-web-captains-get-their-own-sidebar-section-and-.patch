@@ -1,0 +1,1389 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: x <a@b.c>
+Date: Wed, 30 Dec 2026 17:07:01 +0100
+Subject: [PATCH 30/30] feat(web): captains get their own sidebar section and a
+ figure
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Captains leave the thread list for a collapsible "Captains" heading above it,
+with a count and a New captain button. Each captain takes two lines: title and
+status, its state on the right and a figure on the left. "Edit captain…" in the
+thread menu picks the figure's shape and color and the captain's name; the
+choice is stored on the captain, so every client shows the same one.
+
+The figure shapes and colors come from krl-gr/upcomputer (MIT).
+---
+ .../src/orchestration-v2/Orchestrator.ts      |   6 +-
+ apps/server/stories/Captain.look.story.ts     |  61 +++++++
+ apps/web/src/components/CaptainFigure.tsx     |  26 +++
+ apps/web/src/components/CaptainLookDialog.tsx | 161 ++++++++++++++++++
+ .../Sidebar.captains.browser.test.tsx         | 127 ++++++++++++++
+ apps/web/src/components/Sidebar.drag.ts       |  10 +-
+ apps/web/src/components/Sidebar.logic.ts      |  30 +++-
+ apps/web/src/components/Sidebar.tsx           |  93 +++++++++-
+ .../components/sidebar/SidebarListMarkers.tsx |  54 ++++++
+ .../components/sidebar/SidebarThreadRow.tsx   |  58 +++----
+ .../src/components/threadActionMenu.logic.ts  |  10 ++
+ .../web/src/hooks/useThreadActionMenu.test.ts |   1 +
+ apps/web/src/hooks/useThreadActionMenu.ts     |   4 +
+ apps/web/src/routes/__root.tsx                |   2 +
+ apps/web/test/fakeEnvironment.ts              |   2 +
+ .../legacy-mock-soup-allowlist.json           |   1 +
+ packages/client-runtime/package.json          |   1 +
+ .../client-runtime/src/operations/commands.ts |   4 +
+ .../src/state/captainLook.test.ts             |  18 ++
+ .../client-runtime/src/state/captainLook.ts   | 117 +++++++++++++
+ .../src/state/threadCommands.ts               |   8 +-
+ .../src/state/threadShellUpdates.ts           |  11 +-
+ packages/contracts/src/orchestrationV2.ts     |  40 +++++
+ 23 files changed, 797 insertions(+), 48 deletions(-)
+ create mode 100644 apps/server/stories/Captain.look.story.ts
+ create mode 100644 apps/web/src/components/CaptainFigure.tsx
+ create mode 100644 apps/web/src/components/CaptainLookDialog.tsx
+ create mode 100644 apps/web/src/components/Sidebar.captains.browser.test.tsx
+ create mode 100644 packages/client-runtime/src/state/captainLook.test.ts
+ create mode 100644 packages/client-runtime/src/state/captainLook.ts
+
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index 501c8c35259..af3a11e4233 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -7054,6 +7054,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+           return {
+             ...thread,
+             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
++            ...(command.captainLook === undefined || !thread.captain
++              ? {}
++              : { captain: { ...thread.captain, look: command.captainLook } }),
+             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
+             ...(command.limitRecovery !== undefined &&
+             limitRecovery?.snooze === true &&
+@@ -17672,7 +17675,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     const { runs, subagents } = input.projection;
+     let { thread } = input.projection;
+     if (thread.captain?.status !== undefined) {
+-      thread = { ...thread, captain: { promotedAt: thread.captain.promotedAt } };
++      const { status: _status, ...captain } = thread.captain;
++      thread = { ...thread, captain };
+       yield* emitEvent({
+         type: "thread.tags-updated",
+         threadId: thread.id,
+diff --git a/apps/server/stories/Captain.look.story.ts b/apps/server/stories/Captain.look.story.ts
+new file mode 100644
+index 00000000000..c05a78cfd55
+--- /dev/null
++++ b/apps/server/stories/Captain.look.story.ts
+@@ -0,0 +1,61 @@
++import { assert, describe, it } from "@effect/vitest";
++import type { ThreadCaptain } from "@t3tools/contracts/orchestrationV2";
++import * as Effect from "effect/Effect";
++
++import { Provider, Story, Thread } from "../testkit/story/Story.ts";
++import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
++
++describe("Spec: Captain look", () => {
++  const story = Story.make({
++    name: "captain-look",
++    settings: { captainModeEnabled: true },
++    providers: { codex: { driver: "codex" } },
++  });
++  const captain = Thread.ref("captain");
++  const look = { shape: "cloud", color: "orange" } as const;
++  const setLook: CommandBuilder = {
++    _tag: "CommandBuilder",
++    label: "captain look",
++    threadId: captain,
++    build: (ctx, threadId) =>
++      Effect.succeed({
++        type: "thread.metadata.update",
++        commandId: ctx.nextCommandId("captain-look"),
++        threadId,
++        captainLook: look,
++      }),
++  };
++  const shows = (expected: Pick<ThreadCaptain, "look" | "status">) =>
++    Story.shell(captain, (shell) => {
++      assert.deepStrictEqual(shell?.captain?.look, expected.look);
++      assert.strictEqual(shell?.captain?.status, expected.status);
++    });
++
++  it.effect("keeps the chosen look while the status comes and goes", () =>
++    story(
++      Story.when(Thread.create(captain, { captain: true })),
++      Story.when(Thread.send(captain, "ship the release")),
++      Story.turnStarts(captain),
++      Story.when(setLook),
++      shows({ look }),
++      Story.when(Thread.setStatus(captain, "Building both apps")),
++      shows({ look, status: "Building both apps" }),
++      Story.when(Thread.stop(captain)),
++      Story.call(Provider.interruptTurn),
++      shows({ look }),
++      Story.succeed(Provider.interruptTurn),
++      Story.emit(Provider.turnCompleted(captain)),
++      shows({ look }),
++    ),
++  );
++
++  it.effect("gives an ordinary thread no look", () =>
++    story(
++      Story.when(Thread.create(captain, {})),
++      Story.when(setLook),
++      Story.shell(captain, (shell) => {
++        assert.isNull(shell?.captain ?? null);
++      }),
++    ),
++  );
++});
+diff --git a/apps/web/src/components/CaptainFigure.tsx b/apps/web/src/components/CaptainFigure.tsx
+new file mode 100644
+index 00000000000..98b2c5c3bcb
+--- /dev/null
++++ b/apps/web/src/components/CaptainFigure.tsx
+@@ -0,0 +1,26 @@
++import { captainFigure } from "@t3tools/client-runtime/state/captain-look";
++import type { ThreadCaptainLook } from "@t3tools/contracts/orchestrationV2";
++import { useId } from "react";
++
++export function CaptainFigure(props: { look: ThreadCaptainLook; className?: string }) {
++  const gradient = useId();
++  const { shape, color } = captainFigure(props.look);
++  return (
++    <svg
++      aria-hidden
++      data-captain-figure={`${shape.id}-${color.id}`}
++      viewBox={`6 ${shape.centerY - 58} 116 116`}
++      className={props.className}
++    >
++      <defs>
++        <linearGradient id={gradient} x2=".85" y2="1">
++          <stop stopColor={color.fill} />
++          <stop offset="1" stopColor={color.shade} />
++        </linearGradient>
++      </defs>
++      <path d={shape.path} fill={`url(#${gradient})`} />
++      <rect x="47" y="60" width="12" height="26" rx="6" className="fill-white" />
++      <rect x="70" y="60" width="12" height="26" rx="6" className="fill-white" />
++    </svg>
++  );
++}
+diff --git a/apps/web/src/components/CaptainLookDialog.tsx b/apps/web/src/components/CaptainLookDialog.tsx
+new file mode 100644
+index 00000000000..0f46ab53b74
+--- /dev/null
++++ b/apps/web/src/components/CaptainLookDialog.tsx
+@@ -0,0 +1,161 @@
++import {
++  CAPTAIN_COLORS,
++  CAPTAIN_SHAPES,
++  captainLook,
++} from "@t3tools/client-runtime/state/captain-look";
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
++import type { ThreadCaptainLook } from "@t3tools/contracts/orchestrationV2";
++import { T, useGT, useMessages } from "gt-react";
++import { useState } from "react";
++import { create } from "zustand";
++
++import { threadEnvironment } from "../state/threads";
++import { useOrchestrationCommand } from "../state/use-orchestration-command";
++import { CaptainFigure } from "./CaptainFigure";
++import { DialogWindow } from "./DialogWindow";
++import { Button } from "./ui/button";
++import {
++  Dialog,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "./ui/dialog";
++import { Input } from "./ui/input";
++import { Toggle, ToggleGroup } from "./ui/toggle-group";
++
++type Captain = Pick<EnvironmentThreadShell, "environmentId" | "id" | "title" | "captain">;
++
++const useRequest = create<{ captain: Captain | null }>(() => ({ captain: null }));
++
++export function openCaptainLookDialog(captain: Captain) {
++  useRequest.setState({ captain });
++}
++
++export function CaptainLookDialogHost() {
++  const captain = useRequest((state) => state.captain);
++  if (!captain) return null;
++  const close = () => {
++    if (useRequest.getState().captain === captain) useRequest.setState({ captain: null });
++  };
++  return (
++    <DialogWindow key={`${captain.environmentId}:${captain.id}`} onWindowClosed={close}>
++      <CaptainLookDialog captain={captain} close={close} />
++    </DialogWindow>
++  );
++}
++
++export function CaptainLookDialog({ captain, close }: { captain: Captain; close: () => void }) {
++  const gt = useGT();
++  const m = useMessages();
++  const updateMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata);
++  const [name, setName] = useState(captain.title);
++  const [look, setLook] = useState<ThreadCaptainLook>(() => captainLook(captain));
++  const title = name.trim();
++  const save = () => {
++    if (title === "") return;
++    void updateMetadata({
++      environmentId: captain.environmentId,
++      input: {
++        threadId: captain.id,
++        captainLook: look,
++        ...(title === captain.title ? {} : { title }),
++      },
++    });
++    close();
++  };
++  return (
++    <Dialog
++      open
++      onOpenChange={(open) => {
++        if (!open) close();
++      }}
++    >
++      <DialogPopup className="sm:max-w-md">
++        <form
++          className="flex min-h-0 flex-col"
++          onSubmit={(event) => {
++            event.preventDefault();
++            save();
++          }}
++        >
++          <DialogHeader>
++            <DialogTitle>
++              <T>Edit captain</T>
++            </DialogTitle>
++          </DialogHeader>
++          <DialogPanel>
++            <div className="flex flex-col gap-5">
++              <div className="flex items-center gap-4">
++                <CaptainFigure look={look} className="size-16 shrink-0" />
++                <Input
++                  aria-label={gt`Name`}
++                  value={name}
++                  onChange={(event) => setName(event.target.value)}
++                />
++              </div>
++              <div className="flex flex-col gap-2">
++                <span className="font-medium text-sm">
++                  <T>Shape</T>
++                </span>
++                <ToggleGroup
++                  aria-label={gt`Shape`}
++                  variant="default"
++                  className="grid w-full grid-cols-6"
++                  value={[look.shape]}
++                  onValueChange={([shape]) => {
++                    const next = CAPTAIN_SHAPES.find(({ id }) => id === shape);
++                    if (next) setLook({ ...look, shape: next.id });
++                  }}
++                >
++                  {CAPTAIN_SHAPES.map(({ id, label }) => (
++                    <Toggle key={id} value={id} aria-label={m(label)} className="h-12 w-full">
++                      <CaptainFigure
++                        look={{ shape: id, color: look.color }}
++                        className="size-8 opacity-100!"
++                      />
++                    </Toggle>
++                  ))}
++                </ToggleGroup>
++              </div>
++              <div className="flex flex-col gap-2">
++                <span className="font-medium text-sm">
++                  <T>Color</T>
++                </span>
++                <ToggleGroup
++                  aria-label={gt`Color`}
++                  variant="default"
++                  className="grid w-full grid-cols-6"
++                  value={[look.color]}
++                  onValueChange={([color]) => {
++                    const next = CAPTAIN_COLORS.find(({ id }) => id === color);
++                    if (next) setLook({ ...look, color: next.id });
++                  }}
++                >
++                  {CAPTAIN_COLORS.map(({ id, label, fill }) => (
++                    <Toggle key={id} value={id} aria-label={m(label)} className="h-10 w-full">
++                      <span
++                        aria-hidden
++                        className="size-5 rounded-full ring-1 ring-foreground/15"
++                        style={{ backgroundColor: fill }}
++                      />
++                    </Toggle>
++                  ))}
++                </ToggleGroup>
++              </div>
++            </div>
++          </DialogPanel>
++          <DialogFooter>
++            <Button type="button" variant="outline" onClick={close}>
++              <T>Cancel</T>
++            </Button>
++            <Button type="submit" disabled={title === ""}>
++              <T>Save</T>
++            </Button>
++          </DialogFooter>
++        </form>
++      </DialogPopup>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/Sidebar.captains.browser.test.tsx b/apps/web/src/components/Sidebar.captains.browser.test.tsx
+new file mode 100644
+index 00000000000..25d663a43b2
+--- /dev/null
++++ b/apps/web/src/components/Sidebar.captains.browser.test.tsx
+@@ -0,0 +1,127 @@
++import { createMemoryHistory } from "@tanstack/react-router";
++import type { ThreadCaptain } from "@t3tools/contracts/orchestrationV2";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++
++import { AppRoot } from "~/AppRoot";
++import "~/components/ChatView";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { getRouter } from "~/router";
++import {
++  dispatchedCommands,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../test/fakeEnvironment";
++import { render } from "../../test/render";
++
++vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
++  const [actual, { fakeDriver }, Layer] = await Promise.all([
++    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++    import("../../test/fakeEnvironment"),
++    import("effect/Layer"),
++  ]);
++  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++});
++
++const promotedAt = "2026-01-01T00:00:00.000Z";
++const captain = (name: string, fields: Omit<ThreadCaptain, "promotedAt">) => ({
++  ...threadWithHistory(name, 1),
++  captain: { promotedAt, ...fields },
++});
++const fixtures = () => [
++  captain("webshop", {
++    status: "Three threads on the checkout",
++    look: { shape: "cloud", color: "orange" },
++  }),
++  captain("private", { look: { shape: "star", color: "yellow" } }),
++  threadWithHistory("solo", 1),
++];
++
++async function openApp(width: number, height: number) {
++  localStorage.clear();
++  await page.viewport(width, height);
++  const environment = installFakeEnvironment(fixtures(), {
++    acceptCommands: true,
++    settings: { captainModeEnabled: true },
++  });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
++  await router.load();
++  const app = await render(<AppRoot router={router} />, { router: false });
++  if (width < 768) {
++    await userEvent.click(page.getByRole("button", { name: "Toggle main sidebar" }));
++  }
++  await expect.element(page.getByText("Thread solo")).toBeVisible();
++  return {
++    router,
++    [Symbol.asyncDispose]: async () => {
++      await app[Symbol.asyncDispose]();
++      environment[Symbol.dispose]();
++    },
++  };
++}
++
++const row = (name: string) =>
++  page.getByText(`Thread ${name}`, { exact: true }).element().closest("li")!;
++
++it.each([
++  [390, 844],
++  [1280, 800],
++] as const)("lists captains under their own heading at %ipx", async (width, height) => {
++  await using _app = await openApp(width, height);
++  const heading = page.getByRole("button", { name: "Captains 2" });
++  await expect.element(heading).toHaveAttribute("aria-expanded", "true");
++  await expect.element(page.getByText("Three threads on the checkout")).toBeVisible();
++  expect(row("webshop").querySelector("[data-captain-figure='cloud-orange']")).not.toBeNull();
++  expect(row("private").querySelector("[data-captain-figure='star-yellow']")).not.toBeNull();
++
++  const top = (element: Element) => element.getBoundingClientRect().top;
++  const threads = document.querySelector("[data-testid=sidebar-threads-header]")!;
++  expect(top(heading.element())).toBeLessThan(top(row("webshop")));
++  expect(top(row("private"))).toBeLessThan(top(threads));
++  expect(top(threads)).toBeLessThan(top(row("solo")));
++  expect(row("webshop").getBoundingClientRect().height).toBeLessThan(
++    row("solo").getBoundingClientRect().height,
++  );
++  expect(row("webshop").getBoundingClientRect().height).toBe(
++    row("private").getBoundingClientRect().height,
++  );
++
++  await userEvent.click(heading);
++  await expect.element(page.getByText("Thread webshop")).not.toBeInTheDocument();
++  await expect.element(page.getByText("Thread solo")).toBeVisible();
++});
++
++it("starts a new captain from the heading", async () => {
++  await using app = await openApp(1280, 800);
++  await userEvent.click(page.getByRole("button", { name: "New captain" }));
++  await expect.poll(() => app.router.state.location.pathname).toContain("/draft/");
++  await expect.element(page.getByText(/captain/i).first()).toBeVisible();
++});
++
++it.each([
++  [390, 844],
++  [1280, 800],
++] as const)("saves a captain's name and figure at %ipx", async (width, height) => {
++  await using _app = await openApp(width, height);
++  await userEvent.click(page.getByText("Thread private", { exact: true }), { button: "right" });
++  await userEvent.click(page.getByRole("menuitem", { name: "Edit captain…" }));
++  await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Home");
++  await userEvent.click(page.getByRole("button", { name: "Dome" }));
++  await userEvent.click(page.getByRole("button", { name: "Teal" }));
++  await userEvent.click(page.getByRole("button", { name: "Save" }));
++
++  await expect
++    .poll(() => dispatchedCommands().find((command) => command.type === "thread.metadata.update"))
++    .toMatchObject({ title: "Home", captainLook: { shape: "dome", color: "teal" } });
++  await expect.element(page.getByText("Home", { exact: true })).toBeVisible();
++  expect(document.querySelector("[data-captain-figure='dome-teal']")).not.toBeNull();
++});
+diff --git a/apps/web/src/components/Sidebar.drag.ts b/apps/web/src/components/Sidebar.drag.ts
+index 89b2eac9269..aba3a271edc 100644
+--- a/apps/web/src/components/Sidebar.drag.ts
++++ b/apps/web/src/components/Sidebar.drag.ts
+@@ -254,7 +254,7 @@ export function createSidebarSortingStrategy(input: {
+       }
+       if (item.kind === "thread" && item.hidden) continue;
+       // Rows under a group heading have their own height.
+-      if (item.kind === "thread" && item.group === undefined) {
++      if (item.kind === "thread" && item.group === undefined && !item.captains) {
+         if (item.section === "pinned" || item.section === "active" || item.section === "working")
+           cardHeight ??= rects[index]?.height;
+         else slimHeight ??= rects[index]?.height;
+@@ -321,6 +321,14 @@ export function createSidebarSortingStrategy(input: {
+     marker("pinned-header");
+     projected.push(...groups.pinned);
+     marker("pinned-divider");
++    const activeRows = groups.active;
++    for (const name of ["captains-header", "threads-header"] as const) {
++      if (!items.some((item) => item.kind === "marker" && item.marker === name)) continue;
++      marker(name);
++      if (name === "threads-header") continue;
++      projected.push(...activeRows.filter((item) => item.captains));
++      groups.active = activeRows.filter((item) => !item.captains);
++    }
+     section("active");
+     if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
+       marker("working-header");
+diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
+index 2ad1a4367f2..32847cbd4c8 100644
+--- a/apps/web/src/components/Sidebar.logic.ts
++++ b/apps/web/src/components/Sidebar.logic.ts
+@@ -210,6 +210,8 @@ const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
+ 
+ export type SidebarListMarker =
+   | "pinned-header"
++  | "captains-header"
++  | "threads-header"
+   | "active-placeholder"
+   | "settled-placeholder"
+   | "pinned-divider"
+@@ -217,6 +219,28 @@ export type SidebarListMarker =
+   | "snoozed-header"
+   | "settled-header";
+ 
++const isSidebarInnerMarker = (marker: SidebarListMarker) =>
++  marker === "captains-header" || marker === "threads-header" || marker.endsWith("-placeholder");
++
++/** Captains and, where groups show, the threads grouped with them. */
++export function splitCaptains<T extends Pick<SidebarThreadSummary, "captain" | "group">>(
++  threads: readonly T[],
++  withGroups: boolean,
++): { captains: T[]; others: T[] } {
++  const groups = new Set(
++    withGroups
++      ? threads.flatMap((thread) => (thread.captain && thread.group ? [thread.group.id] : []))
++      : [],
++  );
++  const captains: T[] = [];
++  const others: T[] = [];
++  for (const thread of threads) {
++    const listed = thread.captain || (thread.group && groups.has(thread.group.id));
++    (listed ? captains : others).push(thread);
++  }
++  return { captains, others };
++}
++
+ export function sidebarMarkerId(marker: SidebarListMarker): string {
+   return `${SIDEBAR_MARKER_PREFIX}${marker}`;
+ }
+@@ -230,6 +254,7 @@ export type SidebarListItem =
+       readonly group?: string;
+       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
+       readonly hidden?: true;
++      readonly captains?: true;
+     }
+   | {
+       /** A thread group's heading. Its members follow it. */
+@@ -238,6 +263,7 @@ export type SidebarListItem =
+       readonly section: SidebarSection;
+       readonly group: string;
+       readonly collapsed?: true;
++      readonly captains?: true;
+     }
+   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
+ 
+@@ -369,7 +395,7 @@ export function resolveSidebarDropTarget(
+     .slice(at + block.length)
+     .find((item, index, rest) =>
+       item.kind === "marker"
+-        ? !item.marker.endsWith("-placeholder")
++        ? !isSidebarInnerMarker(item.marker)
+         : item.kind === "thread" || inGroup(rest[index + 1], item.group),
+     );
+   // Active lists groups before ungrouped threads, so a row cannot land on the other side of that line.
+@@ -385,7 +411,7 @@ export function resolveSidebarDropTarget(
+     if (item.kind === "marker") {
+       // The Pinned label and the placeholders sit inside a section, before its rows. A drop on
+       // one still has the section's first row as its bound; without it the keys sort last.
+-      return item.marker === "pinned-header" || item.marker.endsWith("-placeholder")
++      return item.marker === "pinned-header" || isSidebarInnerMarker(item.marker)
+         ? lead(index + step, step)
+         : null;
+     }
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index 7c9366934b7..4da4a2cd62e 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -218,6 +218,7 @@ import { popOutThread } from "../threadPopoutActions";
+ import {
+   applySidebarThreadDrop,
+   groupSidebarThreadsByProject,
++  splitCaptains,
+   sidebarFolderExpansionKeys,
+   buildBulkTitleRegenerationContextMenuItem,
+   buildBulkUnpinContextMenuItem,
+@@ -277,6 +278,7 @@ import {
+   ungrouped,
+   useSetThreadGroups,
+ } from "./ThreadGroupDialog";
++import { openCaptainLookDialog } from "./CaptainLookDialog";
+ import {
+   outlineGroupId,
+   outlineSection,
+@@ -323,7 +325,9 @@ import { SidebarScheduledRow } from "./sidebar/SidebarScheduledRow";
+ import { useScheduledTaskSummary } from "../state/scheduledTasks";
+ import {
+   SidebarDragBoundary,
++  SidebarCaptainsHeader,
+   SidebarSectionHeader,
++  SidebarThreadsHeader,
+   SidebarSectionPlaceholder,
+ } from "./sidebar/SidebarListMarkers";
+ 
+@@ -435,6 +439,7 @@ const REVEAL_ROW_CLASS_NAME =
+ const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
+ const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
+ const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
++const CAPTAINS_EXPANDED_KEY = "t3code:sidebar:captains-expanded";
+ 
+ const inboxReturns = createInboxReturnTracker();
+ const sortSettled = createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
+@@ -607,6 +612,11 @@ function useSidebarThreads(input: {
+     false,
+     Schema.Boolean,
+   );
++  const [captainsExpanded, setCaptainsExpanded] = useLocalStorage(
++    CAPTAINS_EXPANDED_KEY,
++    true,
++    Schema.Boolean,
++  );
+   // Shared with the old per-project sidebar, so folders keep their open state.
+   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
+   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
+@@ -671,10 +681,17 @@ function useSidebarThreads(input: {
+     visibleSnoozedThreads,
+     visibleWorkingThreads,
+   } = shelves;
++  const { captains: captainThreads, others: otherActiveThreads } = splitCaptains(
++    activeThreads,
++    folderGroups === null,
++  );
++  const visibleCaptainThreads = captainsExpanded
++    ? captainThreads
++    : routeThreadOnly(captainThreads, routeRowThreadKey);
+   const projectFolders =
+     folderGroups === null
+       ? null
+-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
++      : groupSidebarThreadsByProject(folderGroups, otherActiveThreads, keepEmpty).map((folder) => {
+           const collapsed = !resolveProjectExpanded(
+             projectExpandedById,
+             sidebarFolderExpansionKeys(folder.group),
+@@ -700,8 +717,9 @@ function useSidebarThreads(input: {
+         });
+   const orderedThreads = [
+     ...pinnedThreads,
++    ...visibleCaptainThreads,
+     ...(projectFolders === null
+-      ? activeThreads
++      ? otherActiveThreads
+       : projectFolders.flatMap((folder) => folder.threads)),
+     ...visibleWorkingThreads,
+     ...visibleSnoozedThreads,
+@@ -747,6 +765,11 @@ function useSidebarThreads(input: {
+     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
+     workingShelfExpanded,
+     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
++    captainsExpanded,
++    toggleCaptains: () => setCaptainsExpanded((value) => !value),
++    captainThreads,
++    otherActiveThreads,
++    visibleCaptainThreads,
+     projectFolders,
+     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
+       const keys = sidebarFolderExpansionKeys(group);
+@@ -1528,6 +1551,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     toggleSnoozedShelf,
+     workingShelfExpanded,
+     toggleWorkingShelf,
++    captainsExpanded,
++    toggleCaptains,
++    captainThreads,
++    otherActiveThreads,
++    visibleCaptainThreads,
+     projectFolders,
+     toggleProjectFolder,
+     toggleProjectFolderShowAll,
+@@ -1570,7 +1598,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     useSidebarOutlines({
+       sections: [
+         ["pinned", pinnedThreads],
+-        ["active", projectFolders === null ? activeThreads : []],
++        [
++          "active",
++          projectFolders === null ? [...visibleCaptainThreads, ...otherActiveThreads] : [],
++        ],
+         ["working", workingShelfExpanded ? visibleWorkingThreads : []],
+         ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
+         ["settled", settledShelfExpanded ? renderedSettledThreads : []],
+@@ -2688,7 +2719,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     const pinnedRows = rowsOf(pinnedThreads, "pinned");
+     items.push(...pinnedRows);
+     items.push({ kind: "marker", marker: "pinned-divider" });
+-    const activeRows = rowsOf(activeThreads, "active");
++    if (captainThreads.length > 0) {
++      const visible = new Set(visibleCaptainThreads.map(threadShellKey));
++      items.push({ kind: "marker", marker: "captains-header" });
++      for (const row of rowsOf(captainThreads, "active")) {
++        if (row.kind === "marker") continue;
++        items.push({
++          ...row,
++          captains: true,
++          ...(row.kind === "thread" && !visible.has(row.key) ? { hidden: true } : {}),
++        });
++      }
++      if (projectFolders === null && otherActiveThreads.length > 0)
++        items.push({ kind: "marker", marker: "threads-header" });
++    }
++    const activeRows = rowsOf(otherActiveThreads, "active");
+     items.push({ kind: "marker", marker: "active-placeholder" });
+     items.push(...activeRows);
+     if (workingThreads.length > 0) {
+@@ -2713,8 +2758,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+         : item.section +
+           ":" +
+           item.key +
+-          (item.kind === "thread" && item.group
+-            ? ":" + item.group + (item.hidden ? ":hidden" : "")
++          (item.kind === "thread" && (item.group || item.hidden)
++            ? ":" + (item.group ?? "") + (item.hidden ? ":hidden" : "")
+             : item.kind === "group" && item.collapsed
+               ? ":collapsed"
+               : ""),
+@@ -3668,6 +3713,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           case "end-captain":
+             void setThreadCaptain(threadRef, clicked.value === "make-captain");
+             return;
++          case "edit-captain":
++            openCaptainLookDialog(thread);
++            return;
+           case "popout":
+             if (wasPoppedOut) closeThreadPopout(threadRef);
+             else popOutThread(threadRef, messages);
+@@ -3942,6 +3990,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     if (isMobile) setOpenMobile(false);
+     openCommandPalette({ open: "new-thread-in" });
+   };
++  const startNewCaptain = () => {
++    if (isMobile) setOpenMobile(false);
++    void startNewThreadFromContext({
++      activeDraftThread: newThreadContext.activeDraftThread,
++      activeThread: newThreadContext.activeThread ?? undefined,
++      defaultProjectRef: newThreadContext.defaultProjectRef,
++      handleNewThread: (ref) => handleNewThread(readNewThreadProjectRef(ref), { captain: true }),
++    }).then((started) => {
++      if (!started) openCommandPalette({ open: "new-thread-in" });
++    });
++  };
+ 
+   const newThreadShortcutLabel =
+     shortcutLabelForCommand(keybindings, "chat.new") ??
+@@ -4470,7 +4529,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                       }
+                       if (item.kind === "thread") {
+                         // Folders draw active rows in their own place below.
+-                        if (projectFolders !== null && item.section === "active") continue;
++                        if (projectFolders !== null && item.section === "active" && !item.captains)
++                          continue;
+                         if (!item.hidden)
+                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                         continue;
+@@ -4554,6 +4614,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                             />,
+                           );
+                           break;
++                        case "captains-header":
++                          items.push(
++                            <SidebarCaptainsHeader
++                              key="captains-header"
++                              count={captainThreads.filter((thread) => thread.captain).length}
++                              expanded={captainsExpanded}
++                              onToggle={toggleCaptains}
++                              onNewCaptain={startNewCaptain}
++                            />,
++                          );
++                          break;
++                        case "threads-header":
++                          items.push(
++                            <SidebarThreadsHeader
++                              key="threads-header"
++                              count={otherActiveThreads.length}
++                            />,
++                          );
++                          break;
+                         case "active-placeholder":
+                           items.push(
+                             <SidebarSectionPlaceholder
+diff --git a/apps/web/src/components/sidebar/SidebarListMarkers.tsx b/apps/web/src/components/sidebar/SidebarListMarkers.tsx
+index 8d1c448a724..4f3d44efc67 100644
+--- a/apps/web/src/components/sidebar/SidebarListMarkers.tsx
++++ b/apps/web/src/components/sidebar/SidebarListMarkers.tsx
+@@ -1,3 +1,6 @@
++import { T, useGT } from "gt-react";
++import { PlusIcon } from "lucide-react";
++import { Button } from "../ui/button";
+ import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+ import { useSortable } from "@dnd-kit/sortable";
+ import { CSS } from "@dnd-kit/utilities";
+@@ -112,6 +115,57 @@ export function SidebarDragBoundary(props: {
+   );
+ }
+ 
++export function SidebarCaptainsHeader(props: {
++  count: number;
++  expanded: boolean;
++  onToggle: () => void;
++  onNewCaptain: () => void;
++}) {
++  const gt = useGT();
++  return (
++    <SortableSidebarMarker
++      marker="captains-header"
++      data-testid="sidebar-captains-header"
++      className="mx-0.5 flex h-8 items-center"
++    >
++      <div className="min-w-0 flex-1">
++        <CollapsibleSectionHeader
++          data-sidebar-row="shelf:captains"
++          onClick={props.onToggle}
++          expanded={props.expanded}
++          accessory={<span className="font-normal tabular-nums">{props.count}</span>}
++        >
++          <T context="sidebar section">Captains</T>
++        </CollapsibleSectionHeader>
++      </div>
++      <Button
++        size="icon-xs"
++        variant="ghost"
++        aria-label={gt`New captain`}
++        onClick={props.onNewCaptain}
++      >
++        <PlusIcon />
++      </Button>
++    </SortableSidebarMarker>
++  );
++}
++
++export function SidebarThreadsHeader(props: { count: number }) {
++  return (
++    <SortableSidebarMarker
++      marker="threads-header"
++      data-testid="sidebar-threads-header"
++      className="mx-0.5 h-8"
++    >
++      <CollapsibleSectionHeader
++        accessory={<span className="font-normal tabular-nums">{props.count}</span>}
++      >
++        <T context="sidebar section">Threads</T>
++      </CollapsibleSectionHeader>
++    </SortableSidebarMarker>
++  );
++}
++
+ export function SidebarSectionHeader(props: {
+   marker: "working-header" | "snoozed-header" | "settled-header";
+   label: string;
+diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+index ca531ba0c3d..4d2db3adc54 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+@@ -1,4 +1,6 @@
+ import { formatModelSlugName } from "@t3tools/shared/model";
++import { captainLook } from "@t3tools/client-runtime/state/captain-look";
++import { CaptainFigure } from "../CaptainFigure";
+ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
+ import { useAtomMount, useAtomValue } from "@effect/atom-react";
+ import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+@@ -1047,17 +1049,15 @@ const NO_INTENT_PREFETCH = {
+ const rowToken = (id: SidebarRowItemId): SidebarRowToken => ({ id, form: null, key: id });
+ 
+ const CAPTAIN_CARD_LAYOUT: SidebarRowLayout = {
+-  top: [rowToken("title")],
++  top: [rowToken("title"), rowToken("subagents"), rowToken("time")],
+   middle: [],
+-  bottom: [
+-    rowToken("projectIcon"),
+-    rowToken("projectName"),
+-    rowToken("spacer"),
+-    rowToken("subagents"),
+-    rowToken("pullRequest"),
+-    rowToken("time"),
+-  ],
++  bottom: [],
+   hidden: [],
++  keepLines: [],
++};
++const QUIET_CAPTAIN_CARD_LAYOUT: SidebarRowLayout = {
++  ...CAPTAIN_CARD_LAYOUT,
++  bottom: [rowToken("projectName")],
+   keepLines: ["bottom"],
+ };
+ 
+@@ -1089,7 +1089,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+   } = props;
+   const isCaptain = !!thread.captain;
+   const isCaptainCard = isCaptain && variant === "card";
+-  const layout = isCaptainCard ? CAPTAIN_CARD_LAYOUT : props.layout;
+   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+   const threadKey = scopedThreadKey(threadRef);
+   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+@@ -1198,6 +1197,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+     isCaptainCard || (isCaptain && (variant === "folder-multiline" || variant === "outline"))
+       ? captainRowLine(thread, captainNeeds, messages)
+       : null;
++  const layout = !isCaptainCard
++    ? props.layout
++    : captainLine !== null
++      ? CAPTAIN_CARD_LAYOUT
++      : QUIET_CAPTAIN_CARD_LAYOUT;
+   const captainThreads = isCaptain ? captainCounts(thread, captainNeeds) : null;
+   const captainCountsLabel = captainThreads ? captainCountsText(captainThreads, messages) : null;
+   const captainBadgeCount = (captainLine ?? captainThreads)?.working ?? 0;
+@@ -1399,12 +1403,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
+     thread.captain &&
+       "data-thread-move-over:ring-2 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
+-    isCaptainCard &&
+-      "rounded-lg bg-sidebar bg-linear-to-b ring-1 ring-inset ring-sidebar-foreground/10 hover:bg-sidebar",
+-    isCaptainCard &&
+-      (props.isActive || isSelected
+-        ? "from-sidebar-row-active to-sidebar-row-active"
+-        : "from-sidebar-row-hover/70 to-sidebar-row-hover/70 hover:from-sidebar-row-hover hover:to-sidebar-row-hover"),
+     props.sortable?.isDragging &&
+       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
+   );
+@@ -2307,24 +2305,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
+       className={cn(
+         "list-none py-0.5 [content-visibility:auto]",
+-        isCaptainCard && "relative isolate pb-3",
+         sortable?.isDragging && "relative z-20",
+         props.dragInGroup && "ps-5",
+       )}
+       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+     >
+-      {isCaptainCard ? (
+-        <>
+-          <span
+-            aria-hidden
+-            className="absolute inset-x-3.5 bottom-1 -z-1 h-4 rounded-b-lg border border-sidebar-foreground/10 bg-sidebar opacity-70"
+-          />
+-          <span
+-            aria-hidden
+-            className="absolute inset-x-1.5 bottom-2 -z-1 h-4 rounded-b-lg border border-sidebar-foreground/10 bg-sidebar"
+-          />
+-        </>
+-      ) : null}
+       <ThreadHoverCardTrigger
+         card={detailsTooltip}
+         disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
+@@ -2357,8 +2342,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+             "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
+           )}
+-          style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
++          style={
++            {
++              "--sidebar-card-height": cardHeight,
++              ...(isCaptainCard && {
++                paddingInlineStart: "calc(var(--sidebar-row-content-inset) + 2.25rem)",
++              }),
++            } as CSSProperties
++          }
+         >
++          {isCaptainCard ? (
++            <CaptainFigure
++              look={captainLook(thread)}
++              className="absolute start-(--sidebar-row-content-inset) top-1/2 size-7 -translate-y-1/2"
++            />
++          ) : null}
+           <div
+             className={cn(
+               "flex min-w-0 gap-1.5",
+diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
+index dac4210dfa4..fab58d4a257 100644
+--- a/apps/web/src/components/threadActionMenu.logic.ts
++++ b/apps/web/src/components/threadActionMenu.logic.ts
+@@ -26,6 +26,7 @@ export type ThreadActionMenuId =
+   | GroupMenuId
+   | "make-captain"
+   | "end-captain"
++  | "edit-captain"
+   | CaptainMoveMenuId
+   | "rename"
+   | "regenerate-title"
+@@ -250,6 +251,15 @@ function captainMenuItems(
+           },
+         ]
+       : []),
++    ...(state.captain
++      ? [
++          {
++            id: "edit-captain" as const,
++            label: resolve(msg("Edit captain…")),
++            icon: "ship-wheel",
++          },
++        ]
++      : []),
+     ...(state.captain === undefined
+       ? []
+       : [
+diff --git a/apps/web/src/hooks/useThreadActionMenu.test.ts b/apps/web/src/hooks/useThreadActionMenu.test.ts
+index c9bfc73d8d6..256c965a3cd 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.test.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.test.ts
+@@ -39,6 +39,7 @@ vi.mock("gt-react", async (importOriginal) => {
+ vi.mock("../components/customSnoozeDialogStore", () => ({
+   requestCustomSnooze: async () => ({ snoozedUntil: "2099-01-02T00:00:00Z" }),
+ }));
++vi.mock("../components/CaptainLookDialog", () => ({ openCaptainLookDialog: vi.fn() }));
+ vi.mock("../components/ThreadGroupDialog", () => ({
+   groupLeadAction: () => undefined,
+   joinableGroups: () => [],
+diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
+index 3fb9ece28d7..7239f627df6 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.ts
+@@ -73,6 +73,7 @@ import {
+   captainOfMenu,
+ } from "@t3tools/client-runtime/state/captain";
+ import { readCaptainsFor, useMoveToCaptain } from "./useMoveToCaptain";
++import { openCaptainLookDialog } from "../components/CaptainLookDialog";
+ import { useSetThreadCaptain } from "./useSetThreadCaptain";
+ import { useClientSettings } from "./useSettings";
+ import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+@@ -288,6 +289,9 @@ export function useThreadActionMenu(input: {
+         case "end-captain":
+           void setThreadCaptain(threadRef, action === "make-captain");
+           return;
++        case "edit-captain":
++          openCaptainLookDialog(thread);
++          return;
+         case "leave-captain":
+           if (captainThreadId !== null) moveToCaptain([threadRef], { from: captainThreadId });
+           return;
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index f2caa88f241..4ff3470ed42 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -23,6 +23,7 @@ import { CommandPalette } from "../components/CommandPaletteHost";
+ import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
+ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+ import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
++import { CaptainLookDialogHost } from "../components/CaptainLookDialog";
+ import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
+ import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
+ import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
+@@ -218,6 +219,7 @@ function RootRouteBranch() {
+       <WorktreeLayoutApprovalDialogHost />
+       <CustomSnoozeDialogHost />
+       <ThreadGroupDialogHost />
++      <CaptainLookDialogHost />
+       <GuestShareDialogHost />
+       <ThreadHandoffDialogHost />
+       <ThreadWorkspaceDialogHost />
+diff --git a/apps/web/test/fakeEnvironment.ts b/apps/web/test/fakeEnvironment.ts
+index fe32f60bcd1..27a3101097a 100644
+--- a/apps/web/test/fakeEnvironment.ts
++++ b/apps/web/test/fakeEnvironment.ts
+@@ -242,6 +242,7 @@ export interface FakeThread {
+   /** Makes this a subagent the provider started under that thread, which takes no messages. */
+   readonly providerSubagentOf?: ThreadId;
+   readonly group?: OrchestrationV2ThreadShell["group"];
++  readonly captain?: OrchestrationV2ThreadShell["captain"];
+   readonly openedByThreadId?: ThreadId;
+   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
+   readonly olderSettled?: true;
+@@ -343,6 +344,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
+     settledOverride: thread.olderSettled || thread.settled ? "settled" : null,
+     settledAt: thread.olderSettled || thread.settled ? AT : null,
+     ...(thread.group === undefined ? {} : { group: thread.group }),
++    ...(thread.captain === undefined ? {} : { captain: thread.captain }),
+     ...(thread.openedByThreadId === undefined ? {} : { openedByThreadId: thread.openedByThreadId }),
+     lastVisitedAt: AT,
+     deletedAt: null,
+diff --git a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+index 45344293ae3..73c3530675c 100644
+--- a/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
++++ b/oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
+@@ -217,6 +217,7 @@
+   "apps/web/src/components/ServerUpdateAction.browser.test.tsx",
+   "apps/web/src/components/Sidebar.browser.test.tsx",
+   "apps/web/src/components/Sidebar.leadGroup.browser.test.tsx",
++  "apps/web/src/components/Sidebar.captains.browser.test.tsx",
+   "apps/web/src/components/Sidebar.leadPromote.browser.test.tsx",
+   "apps/web/src/components/Sidebar.search.browser.test.tsx",
+   "apps/web/src/components/Sidebar.shortcuts.browser.test.tsx",
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index 8d27b114238..b5301452e85 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -246,6 +246,7 @@
+     "./icon-search": "./src/iconSearch.ts",
+     "./thread-group-editor": "./src/threadGroupEditor.ts",
+     "./state/captain": "./src/state/captain.ts",
++    "./state/captain-look": "./src/state/captainLook.ts",
+     "./state/thread-groups": "./src/state/threadGroups.ts",
+     "./state/thread-list": "./src/state/threadList.ts",
+     "./state/thread-selection": "./src/state/threadSelection.ts",
+diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
+index 02ddab1e740..bdd2ea0a7ca 100644
+--- a/packages/client-runtime/src/operations/commands.ts
++++ b/packages/client-runtime/src/operations/commands.ts
+@@ -25,6 +25,7 @@ import {
+   type OrchestrationV2Command,
+   type OrchestrationV2CreationSource,
+   type OrchestrationV2GetThreadProjectionInput,
++  type ThreadCaptainLook,
+   type ThreadGroup,
+ } from "@t3tools/contracts/orchestrationV2";
+ import type {
+@@ -158,6 +159,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
+     | import("@t3tools/contracts/orchestrationV2").OrchestrationV2LimitRecoveryUpdate
+     | null;
+   readonly title?: string;
++  readonly captainLook?: ThreadCaptainLook;
+   readonly modelSelection?: ModelSelection;
+   readonly branch?: string | null;
+   readonly worktreePath?: string | null;
+@@ -864,6 +866,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
+     let result = null;
+     if (
+       input.title !== undefined ||
++      input.captainLook !== undefined ||
+       input.branch !== undefined ||
+       input.worktreePath !== undefined ||
+       input.regenerateTitle !== undefined ||
+@@ -876,6 +879,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
+         commandId,
+         threadId: input.threadId,
+         ...(input.title === undefined ? {} : { title: input.title }),
++        ...(input.captainLook === undefined ? {} : { captainLook: input.captainLook }),
+         ...(input.branch === undefined ? {} : { branch: input.branch }),
+         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
+         ...(input.expectedBranch === undefined ? {} : { expectedBranch: input.expectedBranch }),
+diff --git a/packages/client-runtime/src/state/captainLook.test.ts b/packages/client-runtime/src/state/captainLook.test.ts
+new file mode 100644
+index 00000000000..56760e4ca8a
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainLook.test.ts
+@@ -0,0 +1,18 @@
++import { ThreadCaptainColor, ThreadCaptainShape } from "@t3tools/contracts/orchestrationV2";
++import { expect, it } from "vite-plus/test";
++
++import { CAPTAIN_COLORS, CAPTAIN_SHAPES, captainLook } from "./captainLook.ts";
++
++it("draws every shape and color the server accepts", () => {
++  expect(CAPTAIN_SHAPES.map(({ id }) => id)).toEqual(ThreadCaptainShape.literals);
++  expect(CAPTAIN_COLORS.map(({ id }) => id)).toEqual(ThreadCaptainColor.literals);
++});
++
++it("keeps one figure per captain until the user picks another", () => {
++  expect(captainLook({ id: "thread-a" })).toEqual(captainLook({ id: "thread-a", captain: {} }));
++  const looks = Array.from({ length: 40 }, (_, index) => captainLook({ id: `thread-${index}` }));
++  expect(new Set(looks.map(({ shape }) => shape)).size).toBeGreaterThan(6);
++  expect(new Set(looks.map(({ color }) => color)).size).toBeGreaterThan(6);
++  const look = { shape: "star", color: "navy" } as const;
++  expect(captainLook({ id: "thread-a", captain: { look } })).toEqual(look);
++});
+diff --git a/packages/client-runtime/src/state/captainLook.ts b/packages/client-runtime/src/state/captainLook.ts
+new file mode 100644
+index 00000000000..64741b0787c
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainLook.ts
+@@ -0,0 +1,117 @@
++/**
++ * Figures from up.computer (https://github.com/krl-gr/upcomputer).
++ * MIT License, Copyright (c) 2026 T3 Tools Inc., Copyright (c) 2026 Kirill Gurianov
++ */
++import type { ThreadCaptain, ThreadCaptainLook } from "@t3tools/contracts/orchestrationV2";
++import { msg } from "gt-i18n";
++
++export const CAPTAIN_SHAPES = [
++  {
++    id: "drop",
++    centerY: 73,
++    label: msg({ context: "captain figure shape" })`Drop`,
++    path: "M64 34C72 34 79 48 90 61C103 76 104 88 96 99C83 117 46 117 32 99C19 82 26 65 39 52L54 37Q59 32 64 34Z",
++  },
++  {
++    id: "triangle",
++    centerY: 71,
++    label: msg("Triangle"),
++    path: "M53 40Q64 24 76 41L106 89Q117 109 93 110H35Q12 110 23 89Z",
++  },
++  {
++    id: "cloud",
++    centerY: 74,
++    label: msg("Cloud"),
++    path: "M39 54C44 31 76 29 86 51C112 49 122 81 104 95Q94 104 81 101C71 118 48 114 42 102C15 107 8 78 24 62Q30 56 39 54Z",
++  },
++  {
++    id: "circle",
++    centerY: 74,
++    label: msg("Circle"),
++    path: "M107 74A43 40 0 1 1 21 74A43 40 0 1 1 107 74Z",
++  },
++  {
++    id: "capsule",
++    centerY: 79,
++    label: msg("Capsule"),
++    path: "M44 49H84A30 30 0 0 1 84 109H44A30 30 0 0 1 44 49Z",
++  },
++  {
++    id: "peanut",
++    centerY: 73,
++    label: msg("Peanut"),
++    path: "M60 34C84 27 106 46 99 67C95 79 83 82 82 94C80 119 45 120 32 101C20 84 33 75 38 66C44 55 35 42 60 34Z",
++  },
++  {
++    id: "diamond",
++    centerY: 74,
++    label: msg("Diamond"),
++    path: "M53 37Q64 26 76 38L104 66Q118 79 104 91L76 113Q64 122 52 110L24 86Q12 75 24 63Z",
++  },
++  {
++    id: "bean",
++    centerY: 73,
++    label: msg("Bean"),
++    path: "M76 35C103 29 116 53 107 77C99 100 78 115 50 112C22 109 14 88 28 75C38 65 48 67 56 58C65 48 61 39 76 35Z",
++  },
++  {
++    id: "dome",
++    centerY: 75,
++    label: msg("Dome"),
++    path: "M17 100C17 62 37 40 64 40S111 62 111 100Q111 109 101 109H27Q17 109 17 100Z",
++  },
++  {
++    id: "squircle",
++    centerY: 74,
++    label: msg("Squircle"),
++    path: "M64 36C99 36 107 44 107 75S99 112 64 112S21 104 21 75S29 36 64 36Z",
++  },
++  {
++    id: "star",
++    centerY: 73,
++    label: msg("Star"),
++    path: "M55 36Q64 23 73 38L83 53Q85 56 94 57Q120 60 106 80L96 92L98 107Q99 121 82 116L65 110L47 116Q29 122 30 105L31 92L21 79Q7 60 33 57L46 54Z",
++  },
++  {
++    id: "blob",
++    centerY: 73,
++    label: msg("Blob"),
++    path: "M55 34C74 27 78 47 95 53C121 63 120 85 100 95C83 102 77 120 58 114C45 110 47 102 32 100C11 97 14 78 25 66C37 53 29 43 55 34Z",
++  },
++] as const;
++
++export const CAPTAIN_COLORS = [
++  { id: "gray", label: msg("Gray"), fill: "#7d8085", shade: "#686c72" },
++  { id: "blue", label: msg("Blue"), fill: "#1687fb", shade: "#0870e2" },
++  { id: "orange", label: msg("Orange"), fill: "#ff8518", shade: "#ef6505" },
++  { id: "black", label: msg("Black"), fill: "#292c32", shade: "#171a20" },
++  { id: "green", label: msg("Green"), fill: "#07c68d", shade: "#00ae79" },
++  { id: "brown", label: msg("Brown"), fill: "#a57442", shade: "#8c5c30" },
++  { id: "purple", label: msg("Purple"), fill: "#9b84bb", shade: "#8068a4" },
++  { id: "red", label: msg("Red"), fill: "#ed6266", shade: "#d74c56" },
++  { id: "teal", label: msg("Teal"), fill: "#19b4ba", shade: "#089aa3" },
++  { id: "yellow", label: msg("Yellow"), fill: "#e8b51b", shade: "#d19b08" },
++  { id: "coral", label: msg("Coral"), fill: "#ff806c", shade: "#f36358" },
++  { id: "navy", label: msg("Navy"), fill: "#334976", shade: "#24355c" },
++] as const;
++
++export function captainLook(thread: {
++  readonly id: string;
++  readonly captain?: Pick<ThreadCaptain, "look"> | null | undefined;
++}): ThreadCaptainLook {
++  if (thread.captain?.look) return thread.captain.look;
++  let hash = 0;
++  for (const char of thread.id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
++  hash = Math.imul(hash, 0x9e3779b1) >>> 0;
++  return {
++    shape: CAPTAIN_SHAPES[(hash >>> 8) % CAPTAIN_SHAPES.length]!.id,
++    color: CAPTAIN_COLORS[(hash >>> 20) % CAPTAIN_COLORS.length]!.id,
++  };
++}
++
++export function captainFigure(look: ThreadCaptainLook) {
++  return {
++    shape: CAPTAIN_SHAPES.find(({ id }) => id === look.shape) ?? CAPTAIN_SHAPES[0],
++    color: CAPTAIN_COLORS.find(({ id }) => id === look.color) ?? CAPTAIN_COLORS[0],
++  };
++}
+diff --git a/packages/client-runtime/src/state/threadCommands.ts b/packages/client-runtime/src/state/threadCommands.ts
+index 064d8618676..e89d4e587cd 100644
+--- a/packages/client-runtime/src/state/threadCommands.ts
++++ b/packages/client-runtime/src/state/threadCommands.ts
+@@ -563,10 +563,10 @@ export function createThreadEnvironmentAtoms<R, E>(
+           readonly input: UpdateThreadMetadataInput;
+         },
+       ) =>
+-        (target.input.title === undefined ? commands.updateMetadata : renameMetadata).run(
+-          registry,
+-          target,
+-        ),
++        (target.input.title === undefined && target.input.captainLook === undefined
++          ? commands.updateMetadata
++          : renameMetadata
++        ).run(registry, target),
+     },
+     setModelSelection: optimistic.wrap(
+       commands.setModelSelection,
+diff --git a/packages/client-runtime/src/state/threadShellUpdates.ts b/packages/client-runtime/src/state/threadShellUpdates.ts
+index f29b98942a2..46f7a743c3d 100644
+--- a/packages/client-runtime/src/state/threadShellUpdates.ts
++++ b/packages/client-runtime/src/state/threadShellUpdates.ts
+@@ -129,9 +129,14 @@ export const setModelSelection =
+   (thread) => ({ ...thread, modelSelection: input.modelSelection });
+ 
+ export const rename =
+-  (input: Pick<UpdateThreadMetadataInput, "title">): ThreadShellUpdate =>
+-  (thread) =>
+-    input.title === undefined ? thread : { ...thread, title: input.title };
++  (input: Pick<UpdateThreadMetadataInput, "title" | "captainLook">): ThreadShellUpdate =>
++  (thread) => ({
++    ...thread,
++    ...(input.title === undefined ? {} : { title: input.title }),
++    ...(input.captainLook === undefined || !thread.captain
++      ? {}
++      : { captain: { ...thread.captain, look: input.captainLook } }),
++  });
+ 
+ // As the server does it: seen just before the latest result, and a snooze that is over ends,
+ // or the row would say "Woke" again.
+diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
+index e893bacb4a2..6755da0d607 100644
+--- a/packages/contracts/src/orchestrationV2.ts
++++ b/packages/contracts/src/orchestrationV2.ts
+@@ -629,9 +629,48 @@ export const sameThreadGroup = (
+   a?.lead === b?.lead &&
+   iconKey(a?.icon) === iconKey(b?.icon);
+ 
++export const ThreadCaptainShape = Schema.Literals([
++  "drop",
++  "triangle",
++  "cloud",
++  "circle",
++  "capsule",
++  "peanut",
++  "diamond",
++  "bean",
++  "dome",
++  "squircle",
++  "star",
++  "blob",
++]);
++export type ThreadCaptainShape = typeof ThreadCaptainShape.Type;
++
++export const ThreadCaptainColor = Schema.Literals([
++  "gray",
++  "blue",
++  "orange",
++  "black",
++  "green",
++  "brown",
++  "purple",
++  "red",
++  "teal",
++  "yellow",
++  "coral",
++  "navy",
++]);
++export type ThreadCaptainColor = typeof ThreadCaptainColor.Type;
++
++export const ThreadCaptainLook = Schema.Struct({
++  shape: ThreadCaptainShape,
++  color: ThreadCaptainColor,
++});
++export type ThreadCaptainLook = typeof ThreadCaptainLook.Type;
++
+ export const ThreadCaptain = Schema.Struct({
+   promotedAt: IsoDateTime,
+   status: Schema.optional(TrimmedNonEmptyString),
++  look: Schema.optional(ThreadCaptainLook),
+ });
+ export type ThreadCaptain = typeof ThreadCaptain.Type;
+ 
+@@ -3997,6 +4036,7 @@ export const OrchestrationV2Command = Schema.Union([
+     threadId: ThreadId,
+     title: Schema.optional(TrimmedNonEmptyString),
+     regenerateTitle: Schema.optional(Schema.Boolean),
++    captainLook: Schema.optional(ThreadCaptainLook),
+     branch: Schema.optional(Schema.NullOr(GitRefName)),
+     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+     expectedWorktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+-- 
+2.53.0
+
