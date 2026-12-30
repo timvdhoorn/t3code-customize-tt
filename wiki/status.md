@@ -7,11 +7,12 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 
 ## Live
 - Patches on `main` cover the newest ported nightly: see [Current port](porting/current-port.md).
+- `main` `fb5c0fe` (#270, #271 captains) runs on both Macs, devbox1 and devbox3; TestFlight has iOS build 202612301525.
 
 ## Open
 - The text-only ttmode control on iOS (#265) is not yet seen on a device or simulator.
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.
-- devbox3: systemd-oomd kills the build when the machine is busy, see [devbox3](machines/devbox3.md#memory).
 - Captains (`patches-tt/0044`, upstream #67294, still open there with open review reports): off by default; no real captain run or iOS screen checked yet.
-- Thread details on a captain's thread (`patches-tt/0045`): PR open, waits for Tim.
+- Thread details on a captain's thread (`patches-tt/0045`, #272): merged 2026-12-30; devbox1 and devbox3 get it with the port to nightly 7032.
+- Compact captains in the sidebar: mockups on board `t3code-captains-sidebar`, waits for Tim's choice.
