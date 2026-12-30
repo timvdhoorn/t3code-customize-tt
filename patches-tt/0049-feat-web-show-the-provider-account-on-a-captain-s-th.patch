@@ -1,0 +1,199 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 30 Dec 2026 20:16:44 +0100
+Subject: [PATCH] feat(web): show the provider account on a captain's
+ threads
+
+The provider logo carries the same account tag as the sidebar. Threads on the
+same model but on different accounts each show theirs, instead of one shared
+model in the heading.
+---
+ .../chat/CaptainModelIcon.browser.test.tsx    | 72 +++++++++++++++++++
+ .../src/components/chat/CaptainModelIcon.tsx  | 32 +++++++++
+ .../components/chat/CaptainThreadsPanel.tsx   | 16 ++---
+ .../chat/sharedCaptainInstanceModel.ts        |  9 +++
+ 4 files changed, 117 insertions(+), 12 deletions(-)
+ create mode 100644 apps/web/src/components/chat/CaptainModelIcon.browser.test.tsx
+ create mode 100644 apps/web/src/components/chat/CaptainModelIcon.tsx
+ create mode 100644 apps/web/src/components/chat/sharedCaptainInstanceModel.ts
+
+diff --git a/apps/web/src/components/chat/CaptainModelIcon.browser.test.tsx b/apps/web/src/components/chat/CaptainModelIcon.browser.test.tsx
+new file mode 100644
+index 00000000000..a30aaab6cd7
+--- /dev/null
++++ b/apps/web/src/components/chat/CaptainModelIcon.browser.test.tsx
+@@ -0,0 +1,72 @@
++import type { ModelSelection } from "@t3tools/contracts/modelSelection";
++import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++import "~/components/ChatView";
++import {
++  CLAUDE_PROVIDER,
++  ENVIRONMENT_ID,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../../test/fakeEnvironment";
++import { openApp } from "../../../test/openApp";
++
++vi.mock(
++  "../../../../../packages/client-runtime/src/connection/driver.ts",
++  async (importOriginal) => {
++    const [actual, { fakeDriver }, Layer] = await Promise.all([
++      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++      import("../../../test/fakeEnvironment"),
++      import("effect/Layer"),
++    ]);
++    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++  },
++);
++
++const personal = ProviderInstanceId.make(CLAUDE_PROVIDER.instanceId);
++const model = CLAUDE_PROVIDER.models[0]!.slug;
++const work = {
++  ...CLAUDE_PROVIDER,
++  instanceId: ProviderInstanceId.make("claude_work"),
++  displayName: "Claude Work",
++};
++
++async function openCaptain(instances: ReadonlyArray<ModelSelection["instanceId"]>) {
++  await page.viewport(1280, 800);
++  const captain = {
++    ...threadWithHistory("captain", 1, { instanceId: personal, model }),
++    captain: { promotedAt: "2026-01-01T00:00:00.000Z" },
++  };
++  const workers = instances.map((instanceId, index) => ({
++    ...threadWithHistory(`worker-${index}`, 1, { instanceId, model }),
++    providerSubagentOf: captain.id,
++  }));
++  const environment = installFakeEnvironment([captain, ...workers], {
++    providers: [CLAUDE_PROVIDER, work],
++    settings: { captainModeEnabled: true },
++  });
++  const app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
++  return {
++    [Symbol.asyncDispose]: async () => {
++      await app[Symbol.asyncDispose]();
++      environment[Symbol.dispose]();
++    },
++  };
++}
++
++it("tags each thread with its provider account when they differ", async () => {
++  await using _app = await openCaptain([personal, work.instanceId]);
++  const threads = page.getByTestId("captain-threads");
++  await expect.element(threads.getByRole("img", { name: "Claude Work" })).toBeVisible();
++});
++
++it("tags the heading once when every thread uses the same account", async () => {
++  await using _app = await openCaptain([work.instanceId, work.instanceId]);
++  const tags = page.getByTestId("captain-threads").getByRole("img", { name: "Claude Work" });
++  await expect.element(tags).toBeVisible();
++  expect(tags.elements()).toHaveLength(1);
++});
+diff --git a/apps/web/src/components/chat/CaptainModelIcon.tsx b/apps/web/src/components/chat/CaptainModelIcon.tsx
+new file mode 100644
+index 00000000000..894991e17d8
+--- /dev/null
++++ b/apps/web/src/components/chat/CaptainModelIcon.tsx
+@@ -0,0 +1,32 @@
++import type { ServerProvider } from "@t3tools/contracts/server";
++
++import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "~/providerInstances";
++import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
++import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
++
++export function CaptainModelIcon({ provider }: { readonly provider: ServerProvider }) {
++  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
++  const siblings = [...providersByEnvironment.values()].find((providers) =>
++    providers.includes(provider),
++  ) ?? [provider];
++  const entries = deriveProviderInstanceEntries(siblings);
++  const entry = entries.find(({ instanceId }) => instanceId === provider.instanceId);
++  const showBadge = entry !== undefined && shouldShowInstanceBadge(entry, entries);
++  const displayName = entry?.displayName ?? provider.displayName ?? provider.driver;
++  return (
++    <span
++      className="inline-flex shrink-0"
++      {...(showBadge ? { role: "img", "aria-label": displayName, title: displayName } : {})}
++    >
++      <ProviderInstanceIcon
++        driverKind={provider.driver}
++        displayName={displayName}
++        accentColor={entry?.accentColor}
++        acpRegistryIconUrl={provider.iconUrl}
++        showBadge={showBadge}
++        size="compact"
++        iconClassName="opacity-60"
++      />
++    </span>
++  );
++}
+diff --git a/apps/web/src/components/chat/CaptainThreadsPanel.tsx b/apps/web/src/components/chat/CaptainThreadsPanel.tsx
+index d73905cd777..21a7a7e5fec 100644
+--- a/apps/web/src/components/chat/CaptainThreadsPanel.tsx
++++ b/apps/web/src/components/chat/CaptainThreadsPanel.tsx
+@@ -9,7 +9,6 @@ import {
+   canRemoveFromCaptain,
+   groupCaptainThreads,
+   pickCaptainRequest,
+-  sharedCaptainModel,
+   type CaptainRequest,
+   type CaptainThreadGroup,
+   type CaptainThreadModel,
+@@ -80,8 +79,9 @@ import { Spinner } from "../ui/spinner";
+ import { toastManager } from "../ui/toast";
+ import { AgentElapsed } from "./AgentElapsed";
+ import { useOwnerWindow } from "~/lib/ownerWindow";
++import { CaptainModelIcon } from "./CaptainModelIcon";
+ import { focusCaptainRequest } from "./CaptainRequests";
+-import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
++import { sharedCaptainInstanceModel } from "./sharedCaptainInstanceModel";
+ import {
+   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+   THREAD_DETAILS_PANEL_ROW_CLASS,
+@@ -143,15 +143,7 @@ function rowState(
+ function ModelName({ model: { label, provider } }: { readonly model: CaptainThreadModel }) {
+   return (
+     <span className="inline-flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground">
+-      {provider === undefined ? null : (
+-        <ProviderInstanceIcon
+-          driverKind={provider.driver}
+-          displayName={provider.displayName ?? provider.driver}
+-          acpRegistryIconUrl={provider.iconUrl}
+-          showBadge={false}
+-          iconClassName="size-3 opacity-60"
+-        />
+-      )}
++      {provider === undefined ? null : <CaptainModelIcon provider={provider} />}
+       <span className="truncate">{label}</span>
+     </span>
+   );
+@@ -275,7 +267,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
+       captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
+     ]),
+   );
+-  const sharedModel = sharedCaptainModel([...models.values()]);
++  const sharedModel = sharedCaptainInstanceModel([...models.values()]);
+   const folded = foldSearchQuery(query ?? "");
+   const groups = groupCaptainThreads(
+     folded === "" ? rows : rows.filter((row) => foldSearchQuery(rowTitle(row)).includes(folded)),
+diff --git a/apps/web/src/components/chat/sharedCaptainInstanceModel.ts b/apps/web/src/components/chat/sharedCaptainInstanceModel.ts
+new file mode 100644
+index 00000000000..27f852325d9
+--- /dev/null
++++ b/apps/web/src/components/chat/sharedCaptainInstanceModel.ts
+@@ -0,0 +1,9 @@
++import { sharedCaptainModel, type CaptainThreadModel } from "@t3tools/client-runtime/state/captain";
++
++export function sharedCaptainInstanceModel(
++  models: ReadonlyArray<CaptainThreadModel | null>,
++): CaptainThreadModel | null {
++  const shared = sharedCaptainModel(models);
++  const instanceId = shared?.provider?.instanceId;
++  return models.every((model) => model?.provider?.instanceId === instanceId) ? shared : null;
++}
