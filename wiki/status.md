@@ -13,7 +13,6 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - Its source is gitignored `build/up-theme/` on devbox1, `publish.sh` there sets it. Tim's older theme `sable-matte-chatgpt` stays installed on the Macs. iOS has its own copy: `patches-ios/0022`.
 
 ## Open
-- The text-only ttmode control on iOS (#265) is not yet seen on a device or simulator.
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.
 - Captains (`patches-tt/0044`, upstream #67294, still open there with open review reports): off by default; no real captain run or iOS screen checked yet.
