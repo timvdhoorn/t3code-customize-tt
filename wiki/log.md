@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 verify | #270 and #271 live on both Macs, devbox1 and devbox3; iOS build 202612301525 uploaded | status.md | #270, #271
+- 2026-12-30 fix | Details panel stays on a captain's thread; `Subagent of` in upstream's capitals again; two broken `ChatView` tests fixed (PR open) | porting/current-port.md | patches-tt/0045, 0006, 0043
 - 2026-12-30 add | Captains from upstream #67294 at `7f0c60ceda9` (Tim) | porting/current-port.md | patches-tt/0044, ported-prs.json
 - 2026-12-30 verify | #269 live on the MacBook Air (14:39); an automatic run had left a stopped `git am` that blocked its builds | status.md | #269
 - 2026-12-30 remove | Thread list back to upstream on web and iOS (Tim): Needs you, Pinned, Groups and Idle headings, better-t3's list, the badge | porting/current-port.md | patches-tt/0033, 0034, 0040, patches-ios/0022
