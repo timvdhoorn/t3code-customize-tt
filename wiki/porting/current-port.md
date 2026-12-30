@@ -24,7 +24,7 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - `patches-tt/0046` lists captains under their own sidebar heading, two lines each, with a figure the user picks (Tim, 2026-12-30: options C + E); refit it on every #67294 update.
 - Not taken from better-t3 (Tim, 2026-12-30): draw tools, icon picker, Usage page, transcription table, settings redesign, comment on a region.
 - `patches-tt/0047`: the composer after up.computer (Tim, 2026-12-30), instead of the better-t3 one (`0038`, dropped); CSS on `data-chat-composer-*`.
-- `patches-tt/0050`: a captain follows Tim's own rules (ttmode) over upstream's prompt and gives advice with each question (Tim, 2026-12-30).
+- `patches-tt/0050`: upstream's captain prompt sets no working rules, Tim's own rules (ttmode) do; a captain gives advice with each question (Tim, 2026-12-30).
 - Colored references are CSS in the Sable Matte ChatGPT theme file, not a patch.
 - `patches-tt/0048`: foldable Automations in the details panel; `0049`: account tag on a captain's threads.
 - `0027`: ttmode pill, text only, in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.
