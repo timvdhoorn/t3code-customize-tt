@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 add | Captains from upstream #67294 at `7f0c60ceda9` (Tim) | porting/current-port.md | patches-tt/0044, ported-prs.json
+- 2026-12-30 verify | #269 live on the MacBook Air (14:39); an automatic run had left a stopped `git am` that blocked its builds | status.md | #269
 - 2026-12-30 remove | Thread list back to upstream on web and iOS (Tim): Needs you, Pinned, Groups and Idle headings, better-t3's list, the badge | porting/current-port.md | patches-tt/0033, 0034, 0040, patches-ios/0022
 - 2026-12-30 add | better-t3's agent and chat folds, sliding model names, load as shares, step icons (Tim, PR open) | porting/current-port.md | patches-tt/0036, patches-tt/0041-0043
 - 2026-12-30 verify | #269 live on the MacBook Pro; both devboxes built 7019 and wait for an idle moment | status.md | #269
