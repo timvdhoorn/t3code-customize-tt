@@ -9,8 +9,9 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20261230.7032 (`d40a5e9ebe`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (27, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0024`, `0026`, `0028`, `0032`-`0037`, `0040`, `0043`)
-  and `patches-ios/` (14, gaps at `0004`, `0008`, `0011`-`0013`, `0015`, `0017`); a port applies 2 shared + 27 + 14 = 43 commits.
+  and `patches-ios/` (15, gaps at `0004`, `0008`, `0011`-`0013`, `0015`, `0017`); a port applies 2 shared + 27 + 15 = 44 commits.
 - Dropped on 2026-12-27 (Tim): per-core CPU, folder drag (#47233), pin inside folder, Activity heatmap, tok/s, and the iOS Claude and Merino themes. ios `0006` is now the Sable Matte ChatGPT theme.
+- `patches-ios/0022`: the Up theme on iOS (Tim, 2026-12-30), a palette plus a gradient behind the thread list.
 - `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on a small line under every model picker row's name; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
 - `patches-tt/0020`/`0021`: clone into a full folder, copyable paths; `0023`: non-repo folders group by home path.
 - The thread list is upstream's on web and iOS (Tim, 2026-12-30): no Needs you, Pinned, Groups or Idle headings, no

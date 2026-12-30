@@ -25,7 +25,7 @@ throughput and subscription switch are left out (`skip-shared.json`); the iPhone
 
 **iOS app** (`patches-ios/`, TestFlight under your own Apple team): a stats line under the composer
 (5 hour and weekly limits, context and cache rate, behind Settings > Threads > Stats for nerds), nested
-child threads and direct push, JetBrains Sans and JetBrains Mono as the fonts, and the desktops' Sable Matte ChatGPT theme.
+child threads and direct push, JetBrains Sans and JetBrains Mono as the fonts, and the desktops' Sable Matte ChatGPT and Up themes.
 
 Everything else is stock T3 Code, including T3 Connect.
 

@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 verify | iOS Up theme and the text-only ttmode control (#265) seen on the iPhone 17 Pro simulator, light and dark | status.md | #278
+- 2026-12-30 add | Theme "Up" on iOS as a palette with glass behind the thread list; the desktop theme now also on the Air | porting/current-port.md | patches-ios/0022
 - 2026-12-30 add | Theme "Up" (look of up.computer) set on devbox1 and the MacBook Pro; the Air was asleep | status.md | t3 theme show
 - 2026-12-30 verify | #275 and #276 live on all four machines (nightly 7032); iOS build 202612301831 on TestFlight | status.md | #275, #276
 - 2026-12-30 remove | Group lead and own `+` in group headers (Tim): captains and upstream cover both | porting/current-port.md | patches-tt/0024, 0026, 0028, patches-ios/0013, 0015, 0017
