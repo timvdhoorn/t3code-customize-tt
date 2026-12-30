@@ -8,15 +8,19 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 ## Coverage
 - Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20261230.7019 (`1f9a4589f4`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
-- Own patches: `patches-tt/` (30, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0032`, `0039`) and `patches-ios/` (18, gaps at `0004`, `0008`, `0011`, `0012`); a port applies 2 shared + 30 + 18 = 50 commits.
+- Own patches: `patches-tt/` (31, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0032`-`0034`, `0040`)
+  and `patches-ios/` (17, gaps at `0004`, `0008`, `0011`, `0012`); a port applies 2 shared + 31 + 17 = 50 commits.
 - Dropped on 2026-12-27 (Tim): per-core CPU, folder drag (#47233), pin inside folder, Activity heatmap, tok/s, and the iOS Claude and Merino themes. ios `0006` is now the Sable Matte ChatGPT theme.
 - `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on a small line under every model picker row's name; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
 - `patches-tt/0020`/`0021`: clone into a full folder, copyable paths; `0023`: non-repo folders group by home path.
 - `patches-tt/0024`: `+` in a thread group header starts a thread in the group, in place of the pull request count.
 - `patches-tt/0026`-`0028` / ios `0015`-`0017`: a group's lead (launcher, or "Make/Remove group lead", `ThreadGroup.lead`, `null` = none) heads it.
-- `patches-tt/0040`: better-t3's sidebar list (its commit 8194628b29) in place of the fork's own sections; the group lead, `+` in the header, Scheduled row and time on grouped rows stay the fork's.
-- `patches-tt/0033`: shared rules only (thread sections, project on grouped rows), used by `0034` (needs-you badge) and ios `0014`, `0022`.
-- `patches-tt/0035`-`0038`: pixel bars, work marks, status pill, square pictures, one-row composer, after better-t3 as own code (web). Colored references are CSS in the Sable Matte ChatGPT theme file, not a patch.
+- The thread list is upstream's on web and iOS (Tim, 2026-12-30): no Needs you, Pinned, Groups or Idle headings, no
+  better-t3 list, no badge on a closed sidebar. On top stay the group lead, `+` in the header, Scheduled row and `0039` (project on grouped rows).
+- `patches-tt/0041`-`0043`: from better-t3, agents and side chats at work first, sliding model names, load as shares with Compact on hover.
+- Not taken from better-t3 (Tim, 2026-12-30): draw tools, icon picker, Usage page, transcription table, settings redesign, comment on a region.
+- `patches-tt/0035`-`0038`: pixel bars, work marks (live step only, line icons once finished), status pill, square pictures,
+  one-row composer, after better-t3 as own code (web). Colored references are CSS in the Sable Matte ChatGPT theme file, not a patch.
 - `0027`: ttmode pill, text only, in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.
 - `patches-tt/0025` ports upstream #56959 (focused Agents view, earlier agents load on scroll), closed unmerged; Tim keeps it (`kept`). Its paging lives in the own `threadSubagentsEarlier.ts`.
 - `patches-tt/0002`'s three `*.childThreads` server tests stay on the mock-soup allowlist upstream emptied for `apps/server`.

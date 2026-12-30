@@ -1,0 +1,296 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: x <a@b.c>
+Date: Wed, 30 Dec 2026 13:21:31 +0100
+Subject: [PATCH 29/31] feat(web): list the agents and side chats at work first
+
+Thread details fold finished agents behind "Show N finished" and idle side chats behind "Show N other chats" while others are at work. After paolo-auletta/better-t3 (MIT), ea85d2e4aa6.
+---
+ .../src/components/chat/ThreadLineageFold.tsx |  57 +++++++++
+ ...elationshipsControl.folds.browser.test.tsx | 108 ++++++++++++++++++
+ .../chat/ThreadRelationshipsControl.tsx       |  46 ++++++--
+ 3 files changed, 201 insertions(+), 10 deletions(-)
+ create mode 100644 apps/web/src/components/chat/ThreadLineageFold.tsx
+ create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.folds.browser.test.tsx
+
+diff --git a/apps/web/src/components/chat/ThreadLineageFold.tsx b/apps/web/src/components/chat/ThreadLineageFold.tsx
+new file mode 100644
+index 00000000000..e796c0c6b19
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadLineageFold.tsx
+@@ -0,0 +1,57 @@
++import { part, plural, T, useGT, Var } from "gt-react";
++import { ChevronDownIcon } from "lucide-react";
++
++import { cn } from "~/lib/utils";
++import { SectionHeaderStatus } from "../ui/collapsible-section-header";
++import { ThreadDetailsControl } from "./ThreadDetailsControl";
++import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
++
++export function ThreadLineageFold({
++  kind,
++  count,
++  failedCount,
++  expanded,
++  onToggle,
++}: {
++  readonly kind: "finished" | "chats";
++  readonly count: number;
++  readonly failedCount: number;
++  readonly expanded: boolean;
++  readonly onToggle: () => void;
++}) {
++  const gt = useGT();
++  return (
++    <ThreadDetailsControl tone="muted" aria-expanded={expanded} onClick={onToggle}>
++      <ChevronDownIcon
++        aria-hidden
++        className={cn(
++          THREAD_DETAILS_PANEL_CHEVRON_CLASS,
++          "transition-transform",
++          !expanded && "-rotate-90",
++        )}
++      />
++      <span className="min-w-0 flex-1 truncate text-left text-xs font-normal">
++        {kind === "finished"
++          ? expanded
++            ? gt`Hide finished`
++            : gt`Show ${{ count }} finished`
++          : expanded
++            ? gt`Hide other chats`
++            : gt`${plural(
++                { count },
++                {
++                  one: part`Show ${{ count }} other chat`,
++                  other: part`Show ${{ count }} other chats`,
++                },
++              )}`}
++      </span>
++      {failedCount > 0 ? (
++        <SectionHeaderStatus>
++          <T>
++            <Var>{failedCount}</Var> failed
++          </T>
++        </SectionHeaderStatus>
++      ) : null}
++    </ThreadDetailsControl>
++  );
++}
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.folds.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.folds.browser.test.tsx
+new file mode 100644
+index 00000000000..3088a80dc8e
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.folds.browser.test.tsx
+@@ -0,0 +1,108 @@
++import { RegistryProvider } from "@effect/atom-react";
++import { scopeThreadRef } from "@t3tools/client-runtime/environment";
++import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
++import { expect, it } from "vite-plus/test";
++
++import "~/index.css";
++
++import { render } from "../../../test/render";
++import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
++import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
++import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
++
++const environmentId = EnvironmentId.make("test");
++
++function family(agents: Record<string, string>, chats: Record<string, "idle" | "running"> = {}) {
++  const projection = makeThreadProjectionFixture();
++  const { thread } = projection;
++  const outline = {
++    ...projection,
++    subagents: Object.entries(agents).map(([title, status]) => ({
++      id: NodeId.make(title),
++      threadId: thread.id,
++      runId: null,
++      parentNodeId: NodeId.make("parent"),
++      origin: "app_owned",
++      createdBy: "agent",
++      driver: "codex",
++      providerInstanceId: thread.providerInstanceId,
++      providerThreadId: null,
++      childThreadId: ThreadId.make(title),
++      nativeTaskRef: null,
++      prompt: title,
++      title,
++      model: null,
++      status,
++      result: null,
++      startedAt: thread.updatedAt,
++      completedAt: status === "running" ? null : thread.updatedAt,
++      updatedAt: thread.updatedAt,
++    })),
++  };
++  const shells = [
++    makeThreadFixture({ id: thread.id }).source,
++    ...Object.entries(chats).map(([title, status]) => ({
++      ...makeThreadFixture({
++        id: ThreadId.make(title),
++        title,
++        lineage: {
++          rootThreadId: thread.id,
++          parentThreadId: thread.id,
++          relationshipToParent: "fork",
++          sideChat: true,
++        },
++      }).source,
++      status,
++    })),
++  ];
++  const ref = scopeThreadRef(environmentId, thread.id);
++  return (
++    <RegistryProvider
++      initialValues={[
++        [environmentThreadDetails.threadOutlineAtom(ref), { projection: outline }],
++        [threadEnvironment.snapshotAtom(environmentId), { projects: [], threads: shells }],
++      ]}
++    >
++      <ThreadRelationshipsPanel
++        environmentId={environmentId}
++        threadId={thread.id}
++        showLineage
++        showSideChats
++      />
++    </RegistryProvider>
++  );
++}
++
++it("lists the agents at work and folds the finished ones", async () => {
++  await using screen = await render(
++    family({ Website: "completed", Review: "running", Files: "failed", Video: "completed" }),
++  );
++  const finished = screen.getByRole("button", { name: /^Website/ });
++  await expect.element(screen.getByRole("button", { name: /^Review/ })).toBeVisible();
++  await expect.element(finished).not.toBeInTheDocument();
++  const fold = screen.getByRole("button", { name: /^Show 3 finished/ });
++  await expect.element(fold.getByText("1 failed")).toBeVisible();
++  await fold.click();
++  await expect.element(finished).toBeVisible();
++  await screen.getByRole("button", { name: /^Hide finished/ }).click();
++  await expect.element(finished).not.toBeInTheDocument();
++});
++
++it("lists the chats at work and folds the other ones", async () => {
++  await using screen = await render(
++    family({}, { Notes: "idle", Planning: "running", Ideas: "idle" }),
++  );
++  const other = screen.getByRole("button", { name: /^Notes/ });
++  await expect.element(screen.getByRole("button", { name: /^Planning/ })).toBeVisible();
++  await expect.element(other).not.toBeInTheDocument();
++  await screen.getByRole("button", { name: "Show 2 other chats" }).click();
++  await expect.element(other).toBeVisible();
++  await screen.getByRole("button", { name: "Hide other chats" }).click();
++  await expect.element(other).not.toBeInTheDocument();
++});
++
++it("folds no chats while none of them is at work", async () => {
++  await using screen = await render(family({}, { Notes: "idle", Ideas: "idle" }));
++  await expect.element(screen.getByRole("button", { name: /^Notes/ })).toBeVisible();
++  await expect.element(screen.getByRole("button", { name: /other chat/ })).not.toBeInTheDocument();
++});
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+index 9a145167d0b..e8ca7f392dc 100644
+--- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+@@ -99,6 +99,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
+ import { useEnvironmentQuery } from "../../state/query";
+ import { AgentElapsed } from "./AgentElapsed";
+ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
++import { ThreadLineageFold } from "./ThreadLineageFold";
+ import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+ import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
+ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+@@ -195,6 +196,7 @@ const isFinishedAgentStatus = (status: string | null | undefined) =>
+ 
+ function ThreadLineageGroup<Row extends LineageRow>(props: {
+   readonly label: string | null;
++  readonly fold?: "finished" | "chats" | undefined;
+   readonly rows: ReadonlyArray<Row>;
+   readonly expanded: boolean;
+   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
+@@ -209,17 +211,23 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
+     return status === "failed" || status === "error";
+   }).length;
+   if (props.rows.length === 0) return null;
++  const toggle = () => {
++    const next = !expanded;
++    if (props.onExpandedChange) props.onExpandedChange(next);
++    else setUncontrolledExpanded(next);
++  };
+   return (
+     <div>
+-      {props.label ? (
+-        <ThreadDetailsControl
+-          aria-expanded={expanded}
+-          onClick={() => {
+-            const next = !expanded;
+-            if (props.onExpandedChange) props.onExpandedChange(next);
+-            else setUncontrolledExpanded(next);
+-          }}
+-        >
++      {props.fold ? (
++        <ThreadLineageFold
++          kind={props.fold}
++          count={props.rows.length}
++          failedCount={failedCount}
++          expanded={expanded}
++          onToggle={toggle}
++        />
++      ) : props.label ? (
++        <ThreadDetailsControl aria-expanded={expanded} onClick={toggle}>
+           <BotIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+           <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
+             {props.label}
+@@ -809,6 +817,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+   const groups: ReadonlyArray<{
+     id: string;
+     label: string | null;
++    fold?: "finished" | undefined;
+     rows: ReadonlyArray<LineageRow>;
+     expanded: boolean;
+   }> = [
+@@ -817,6 +826,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+     {
+       id: "previous",
+       label: gt`Previous agents`,
++      fold: active.length + remoteActive.length > 0 ? "finished" : undefined,
+       rows: [...previous, ...remotePrevious],
+       expanded: previousExpanded,
+     },
+@@ -848,6 +858,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+       (canDetach && sideChats.length > 0));
+   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
+   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
++  const { current: currentChats = [], other: otherChats = [] } = Arr.groupBy(
++    sideChats,
++    ({ edge }) => (isFinishedAgentStatus(edge.status) ? "other" : "current"),
++  );
++  const foldsOtherChats = currentChats.length > 0 && otherChats.length > 0;
+ 
+   if (!lineageVisible && !sideChatsVisible) {
+     return null;
+@@ -1373,11 +1388,22 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+           <ThreadLineageGroup
+             key={`${scopedThreadKey(ref)}:side-chats`}
+             label={null}
+-            rows={sideChats}
++            rows={foldsOtherChats ? currentChats : sideChats}
+             expanded
+           >
+             {(visibleRows) => visibleRows.map(renderRelationshipRow)}
+           </ThreadLineageGroup>
++          {foldsOtherChats ? (
++            <ThreadLineageGroup
++              key={`${scopedThreadKey(ref)}:other-chats`}
++              label={null}
++              fold="chats"
++              rows={otherChats}
++              expanded={false}
++            >
++              {(visibleRows) => visibleRows.map(renderRelationshipRow)}
++            </ThreadLineageGroup>
++          ) : null}
+         </ThreadDetailsSection>
+       ) : null}
+     </TooltipProvider>

@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Mon, 28 Dec 2026 08:36:33 +0100
+Subject: [PATCH 28/31] feat(web): grouped thread rows name their project like
+ every other row
+
+---
+ .../Sidebar.groupRows.browser.test.tsx        | 90 +++++++++++++++++++
+ .../components/sidebar/SidebarThreadRow.tsx   | 13 ++-
+ packages/client-runtime/package.json          |  1 +
+ .../src/threadGroupRowProject.test.ts         | 34 +++++++
+ .../src/threadGroupRowProject.ts              | 24 +++++
+ 5 files changed, 158 insertions(+), 4 deletions(-)
+ create mode 100644 apps/web/src/components/Sidebar.groupRows.browser.test.tsx
+ create mode 100644 packages/client-runtime/src/threadGroupRowProject.test.ts
+ create mode 100644 packages/client-runtime/src/threadGroupRowProject.ts
+
+diff --git a/apps/web/src/components/Sidebar.groupRows.browser.test.tsx b/apps/web/src/components/Sidebar.groupRows.browser.test.tsx
+new file mode 100644
+index 00000000000..3bc3f4e4a96
+--- /dev/null
++++ b/apps/web/src/components/Sidebar.groupRows.browser.test.tsx
+@@ -0,0 +1,90 @@
++import { RegistryProvider } from "@effect/atom-react";
++import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import { expect, it } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++
++import { render } from "../../test/render";
++import { __setClientSettingsForTests } from "../hooks/useSettings";
++import { environmentSummaries } from "../state/presentation";
++import { environmentProjects } from "../state/projects";
++import { environmentThreadShells } from "../state/threads";
++import { makeThreadFixture } from "../test-fixtures";
++import Sidebar from "./Sidebar";
++import { SidebarProvider } from "./ui/sidebar";
++
++const AT = "2026-01-01T00:00:00.000Z";
++const environmentId = EnvironmentId.make("local");
++const project = {
++  id: ProjectId.make("web"),
++  environmentId,
++  title: "web",
++  workspaceRoot: "/projects/web",
++  repositoryIdentity: null,
++  defaultModelSelection: null,
++  createdAt: AT,
++  updatedAt: AT,
++  scripts: [],
++};
++const group = { id: "group", name: "Release" };
++
++const thread = (id: string, inGroup: boolean) =>
++  makeThreadFixture({
++    environmentId,
++    projectId: project.id,
++    id: ThreadId.make(id),
++    title: `Thread ${id}`,
++    lastVisitedAt: AT,
++    ...(inGroup ? { group } : {}),
++  });
++const threads = [thread("grouped", true), thread("other", true), thread("solo", false)];
++
++it.each([390, 1280])("draws a grouped row like any other row at %ipx", async (width) => {
++  localStorage.clear();
++  await page.viewport(width, 844);
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    sidebarRowLayout: {
++      top: ["title:truncate", "spacer", "time"],
++      middle: [],
++      bottom: ["projectIcon", "projectName", "environment:wide", "spacer", "subagents", "agents"],
++      hidden: ["branch:wide", "pullRequest", "issues", "terminals"],
++    },
++  });
++  await using screen = await render(
++    <RegistryProvider
++      initialValues={[
++        [environmentProjects.projectsAtom, [project]],
++        [environmentThreadShells.quietThreadShellsAtom, threads],
++        [environmentSummaries.identitiesAtom, [{ environmentId, label: "Laptop" }]],
++      ]}
++    >
++      <SidebarProvider>
++        <div className="flex h-dvh w-72 flex-col">
++          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
++        </div>
++      </SidebarProvider>
++    </RegistryProvider>,
++  );
++  const row = (title: string) =>
++    screen.container.querySelector<HTMLElement>(`[data-thread-item$="${title.split(" ")[1]}"]`)!;
++  await expect.poll(() => row("Thread grouped")?.innerText).toContain("web");
++  const words = (title: string) =>
++    row(title)
++      .innerText.replace(title, "")
++      .split(/\s+/)
++      .filter((word) => word !== "" && word !== "Settle");
++  expect(words("Thread grouped")).toEqual(words("Thread solo"));
++  const iconOffset = (name: string) => {
++    const title = page.getByText(name, { exact: true }).element().getBoundingClientRect();
++    const icon = row(name).querySelector('[data-slot="project-monogram"]')!;
++    const box = icon.getBoundingClientRect();
++    return [box.left - title.left, box.top + box.height / 2 - (title.top + title.height / 2)];
++  };
++  const [left, down] = iconOffset("Thread solo");
++  expect(down).toBeGreaterThan(10);
++  expect(iconOffset("Thread grouped")[0]).toBeCloseTo(left!, 0);
++  expect(iconOffset("Thread grouped")[1]).toBeCloseTo(down!, 0);
++});
+diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+index cfb79c61e7a..900c296e91f 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+@@ -91,6 +91,10 @@ import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time
+ import { parseTimestampDate } from "../../timestampFormat";
+ import type { SidebarThreadSummary } from "../../types";
+ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
++import {
++  endsTitleWithTime,
++  namesProjectUnderTitle,
++} from "@t3tools/client-runtime/thread-group-row-project";
+ import { cn } from "~/lib/utils";
+ import { textDirection } from "~/textDirection";
+ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+@@ -1772,12 +1776,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+   // An outline row ends the line under its title with its pull request and provider icon.
+   const endsOutline = (token: SidebarRowToken) =>
+     variant === "outline" && (token.id === "pullRequest" || token.id === "agents");
++  const projectUnderTitle = variant === "outline" && namesProjectUnderTitle(props.layout);
+   const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
+     tokens.filter(
+       // Folder rows show the time in their own slot.
+       (token) =>
+-        token.id !== "projectIcon" &&
+-        token.id !== "projectName" &&
++        (projectUnderTitle || (token.id !== "projectIcon" && token.id !== "projectName")) &&
+         token.id !== "title" &&
+         token.id !== "time" &&
+         !endsOutline(token),
+@@ -1860,6 +1864,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+         "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
+         // Clipped across only: the line can be shorter than the badge's reach below the icon.
+         LINE_BADGE_ROOM_CLASS_NAME,
++        projectUnderTitle && "mt-0",
+         titleLine === "bottom" &&
+           !inFolderVariant &&
+           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
+@@ -1998,7 +2003,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+                 ) : null}
+               </span>
+             )}
+-            {outline && shows("projectIcon") ? projectFavicon : null}
++            {outline && !projectUnderTitle && shows("projectIcon") ? projectFavicon : null}
+             {draftIndicator}
+             {title}
+             {outline ? (
+@@ -2064,7 +2069,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+                       <TopStatusIcon icon={topStatus.icon} />
+                       {outline ? null : topStatus.label}
+                     </span>
+-                  ) : outline ? null : (
++                  ) : outline && !endsTitleWithTime(props.layout) ? null : (
+                     <span className="text-xs">
+                       <RelativeTimeLabel
+                         timestamp={
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index b60185ef2cc..d7b1486b72c 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -40,6 +40,7 @@
+     "./workspace-basename-lookup": "./src/workspaceBasenameLookup.ts",
+     "./relative-time": "./src/relativeTime.ts",
+     "./weekday-label": "./src/weekdayLabel.ts",
++    "./thread-group-row-project": "./src/threadGroupRowProject.ts",
+     "./thread-row-layout": "./src/threadRowLayout.ts",
+     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
+     "./saved-views": "./src/savedViews.ts",
+diff --git a/packages/client-runtime/src/threadGroupRowProject.test.ts b/packages/client-runtime/src/threadGroupRowProject.test.ts
+new file mode 100644
+index 00000000000..72efdc615de
+--- /dev/null
++++ b/packages/client-runtime/src/threadGroupRowProject.test.ts
+@@ -0,0 +1,34 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { endsTitleWithTime, namesProjectUnderTitle } from "./threadGroupRowProject.ts";
++import { MOBILE_DEFAULT_STORED_LAYOUT, resolveSidebarRowLayout } from "./threadRowLayout.ts";
++
++const titleFirst = resolveSidebarRowLayout({
++  top: ["title:truncate", "spacer", "time"],
++  middle: [],
++  bottom: ["projectIcon", "projectName", "environment:wide", "spacer", "subagents", "agents"],
++  hidden: ["branch:wide", "pullRequest", "issues", "terminals"],
++});
++
++describe("threadGroupRowProject", () => {
++  it("keeps the project and the time of a title-first layout", () => {
++    expect(namesProjectUnderTitle(titleFirst)).toBe(true);
++    expect(endsTitleWithTime(titleFirst)).toBe(true);
++  });
++
++  it("leaves both defaults to the group's heading", () => {
++    expect(namesProjectUnderTitle(resolveSidebarRowLayout({}))).toBe(false);
++    expect(endsTitleWithTime(resolveSidebarRowLayout({}))).toBe(false);
++    expect(namesProjectUnderTitle(resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT))).toBe(
++      false,
++    );
++  });
++
++  it("does not split a project shown on both sides of the title", () => {
++    expect(
++      namesProjectUnderTitle(
++        resolveSidebarRowLayout({ top: ["projectIcon", "title"], bottom: ["projectName"] }),
++      ),
++    ).toBe(false);
++  });
++});
+diff --git a/packages/client-runtime/src/threadGroupRowProject.ts b/packages/client-runtime/src/threadGroupRowProject.ts
+new file mode 100644
+index 00000000000..4db10102aef
+--- /dev/null
++++ b/packages/client-runtime/src/threadGroupRowProject.ts
+@@ -0,0 +1,24 @@
++import type {
++  SidebarRowLayout,
++  SidebarRowToken,
++  SidebarRowVisibleLine,
++} from "./threadRowLayout.ts";
++
++const LINES: ReadonlyArray<SidebarRowVisibleLine> = ["top", "middle", "bottom"];
++
++const isProjectItem = (token: SidebarRowToken) =>
++  token.id === "projectIcon" || token.id === "projectName";
++
++export function namesProjectUnderTitle(layout: SidebarRowLayout): boolean {
++  const titleLine = LINES.findIndex((line) => layout[line].some((token) => token.id === "title"));
++  const above = LINES.slice(0, titleLine + 1).some((line) => layout[line].some(isProjectItem));
++  const below = LINES.slice(titleLine + 1).some((line) => layout[line].some(isProjectItem));
++  return below && !above;
++}
++
++export function endsTitleWithTime(layout: SidebarRowLayout): boolean {
++  return LINES.some(
++    (line) =>
++      layout[line].some((token) => token.id === "title") && layout[line].at(-1)?.id === "time",
++  );
++}

@@ -1,0 +1,227 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: x <a@b.c>
+Date: Wed, 30 Dec 2026 13:21:32 +0100
+Subject: [PATCH 30/31] feat(web): slide a cut-off model name into view
+
+A name too long for the model picker slides to its end under the pointer or the arrow keys, and wraps on touch and with reduced motion. After paolo-auletta/better-t3 (MIT), 20c20df8ded and d45bcc296f1.
+---
+ apps/web/src/components/chat/ModelListRow.tsx |  22 ++--
+ .../components/chat/ModelPickerContent.tsx    |   4 +-
+ ...iderModelPicker.nameSlide.browser.test.tsx | 102 ++++++++++++++++++
+ ...erModelPicker.usageLimits.browser.test.tsx |   4 +-
+ .../src/components/chat/modelNameSlide.css    |  15 +++
+ 5 files changed, 134 insertions(+), 13 deletions(-)
+ create mode 100644 apps/web/src/components/chat/ProviderModelPicker.nameSlide.browser.test.tsx
+ create mode 100644 apps/web/src/components/chat/modelNameSlide.css
+
+diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
+index 68afc3b7965..258cd97faf5 100644
+--- a/apps/web/src/components/chat/ModelListRow.tsx
++++ b/apps/web/src/components/chat/ModelListRow.tsx
+@@ -1,7 +1,9 @@
++import "./modelNameSlide.css";
++
+ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+ import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+ import { T, useGT } from "gt-react";
+-import { memo } from "react";
++import { memo, type CSSProperties } from "react";
+ import { CheckIcon, StarIcon } from "lucide-react";
+ import { getDisplayModelName } from "./providerIconUtils";
+ import { ComboboxItem } from "../ui/combobox";
+@@ -49,6 +51,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
+     name: props.name,
+     subProvider: props.subProvider,
+   };
++  const displayName = getDisplayModelName(model);
+ 
+   const row = (
+     <ComboboxItem
+@@ -79,15 +82,14 @@ export const ModelListRow = memo(function ModelListRow(props: {
+       />
+       <div className="min-w-0 flex-1 text-left">
+         <div className="flex min-w-0 items-center gap-2">
+-          <div
+-            className="line-clamp-2 min-w-0 text-sm font-normal leading-snug wrap-break-word"
+-            // Names the row in full on hover only when it is cut off.
+-            onPointerEnter={(event) => {
+-              const name = event.currentTarget;
+-              name.title = name.scrollHeight > name.clientHeight ? getDisplayModelName(model) : "";
+-            }}
+-          >
+-            {getDisplayModelName(model)}
++          <div className="@container min-w-0 flex-1 overflow-hidden text-sm font-normal leading-snug">
++            <span
++              data-model-name=""
++              className="block truncate wrap-anywhere motion-reduce:whitespace-normal pointer-coarse:whitespace-normal"
++              style={{ "--name-length": displayName.length } as CSSProperties}
++            >
++              {displayName}
++            </span>
+             {/* The logo is decorative, so name the provider for screen readers. */}
+             <span className="sr-only">
+               , {props.providerDisplayName}
+diff --git a/apps/web/src/components/chat/ModelPickerContent.tsx b/apps/web/src/components/chat/ModelPickerContent.tsx
+index 920f6a85de4..1b801cde807 100644
+--- a/apps/web/src/components/chat/ModelPickerContent.tsx
++++ b/apps/web/src/components/chat/ModelPickerContent.tsx
+@@ -1042,7 +1042,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
+           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
+           onItemHighlighted={(modelKey, eventDetails) => {
+             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
+-            if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
++            const byKeyboard = eventDetails.reason === "keyboard" && eventDetails.index >= 0;
++            pickerContentRef.current?.toggleAttribute("data-model-picker-keyboard", byKeyboard);
++            if (byKeyboard) {
+               void modelListRef.current?.scrollIndexIntoView?.({
+                 index: eventDetails.index,
+                 animated: false,
+diff --git a/apps/web/src/components/chat/ProviderModelPicker.nameSlide.browser.test.tsx b/apps/web/src/components/chat/ProviderModelPicker.nameSlide.browser.test.tsx
+new file mode 100644
+index 00000000000..f2fce9e54b0
+--- /dev/null
++++ b/apps/web/src/components/chat/ProviderModelPicker.nameSlide.browser.test.tsx
+@@ -0,0 +1,102 @@
++import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import type { ServerProviderModel } from "@t3tools/contracts/server";
++import { createModelCapabilities } from "@t3tools/shared/model";
++import { expect, it } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++
++import { render } from "../../../test/render";
++import { deriveProviderInstanceEntries } from "../../providerInstances";
++import { ProviderModelPicker } from "./ProviderModelPicker";
++
++const checkedAt = "2026-12-18T11:59:00.000Z";
++
++const models: ServerProviderModel[] = [
++  {
++    slug: "opus",
++    name: "Opus",
++    isCustom: false,
++    capabilities: createModelCapabilities({ optionDescriptors: [] }),
++  },
++  {
++    slug: "a-very-long-model-name-that-has-to-be-cut-off-before-the-limits",
++    name: "A very long model name that has to be cut off before the limits",
++    isCustom: false,
++    capabilities: createModelCapabilities({ optionDescriptors: [] }),
++  },
++];
++
++async function openPicker(width = 1280) {
++  await page.viewport(width, 800);
++  const instanceId = ProviderInstanceId.make("claudeAgent");
++  const entries = deriveProviderInstanceEntries([
++    {
++      instanceId,
++      driver: ProviderDriverKind.make("claudeAgent"),
++      enabled: true,
++      installed: true,
++      version: null,
++      status: "ready",
++      auth: { status: "authenticated" },
++      checkedAt,
++      models,
++      slashCommands: [],
++      skills: [],
++    },
++  ]);
++  const screen = await render(
++    <ProviderModelPicker
++      environmentId={null}
++      activeInstanceId={instanceId}
++      model="opus"
++      lockedProvider={null}
++      instanceEntries={entries}
++      modelOptionsByInstance={new Map([[instanceId, models]])}
++      triggerLabel="Choose model"
++      onInstanceModelChange={() => {}}
++    />,
++  );
++  await screen.getByRole("button", { name: "Choose model" }).click();
++  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
++  return screen;
++}
++
++const nameOf = (text: RegExp) =>
++  page
++    .getByRole("option", { name: text })
++    .element()
++    .querySelector<HTMLElement>("[data-model-name]")!;
++const shift = (name: HTMLElement) =>
++  Math.round(name.getBoundingClientRect().left - name.parentElement!.getBoundingClientRect().left);
++const cutOff = (name: HTMLElement) =>
++  Math.round(
++    name.getBoundingClientRect().right - name.parentElement!.getBoundingClientRect().right,
++  );
++
++it.each([390, 1280])("slides a cut-off name into view under the pointer at %ipx", async (width) => {
++  await using _screen = await openPicker(width);
++  const long = nameOf(/^A very long/);
++  const short = nameOf(/^Opus/);
++  expect(long.scrollWidth).toBeGreaterThan(long.clientWidth);
++  expect(short.scrollWidth).toBeLessThanOrEqual(short.clientWidth);
++  expect(shift(long)).toBe(0);
++
++  await page.getByRole("option", { name: /^A very long/ }).hover();
++  await expect.poll(() => shift(long), { timeout: 10_000 }).toBeLessThan(0);
++  await expect.poll(() => cutOff(long), { timeout: 10_000 }).toBe(0);
++
++  await page.getByRole("option", { name: /^Opus/ }).hover();
++  await expect.poll(() => shift(long)).toBe(0);
++  expect(shift(short)).toBe(0);
++});
++
++it("slides the name the arrow keys land on", async () => {
++  await using _screen = await openPicker();
++  const long = nameOf(/^A very long/);
++  await userEvent.keyboard("{ArrowDown}");
++  await expect
++    .element(page.getByRole("option", { name: /^A very long/ }))
++    .toHaveAttribute("data-highlighted");
++  await expect.poll(() => shift(long), { timeout: 10_000 }).toBeLessThan(0);
++});
+diff --git a/apps/web/src/components/chat/ProviderModelPicker.usageLimits.browser.test.tsx b/apps/web/src/components/chat/ProviderModelPicker.usageLimits.browser.test.tsx
+index 04d1a90f23e..f99703f678a 100644
+--- a/apps/web/src/components/chat/ProviderModelPicker.usageLimits.browser.test.tsx
++++ b/apps/web/src/components/chat/ProviderModelPicker.usageLimits.browser.test.tsx
+@@ -123,13 +123,13 @@ it.each([390, 1280])(
+     expect(rows).toHaveLength(2);
+     for (const row of rows) {
+       const limits = row.querySelector("[data-model-limits]")!.getBoundingClientRect();
+-      const name = row.querySelector<HTMLElement>(".line-clamp-2")!.getBoundingClientRect();
++      const name = row.querySelector<HTMLElement>("[data-model-name]")!.getBoundingClientRect();
+       expect(limits.top).toBeGreaterThanOrEqual(name.bottom - 1);
+       expect(limits.left).toBe(name.left);
+       expect(limits.height).toBeLessThan(name.height);
+       expect(limits.right).toBeLessThanOrEqual(row.getBoundingClientRect().right);
+     }
+-    const shortName = rows[0]!.querySelector<HTMLElement>(".line-clamp-2")!;
++    const shortName = rows[0]!.querySelector<HTMLElement>("[data-model-name]")!;
+     expect(shortName.scrollWidth).toBeLessThanOrEqual(shortName.clientWidth);
+   },
+ );
+diff --git a/apps/web/src/components/chat/modelNameSlide.css b/apps/web/src/components/chat/modelNameSlide.css
+new file mode 100644
+index 00000000000..e29a58589b9
+--- /dev/null
++++ b/apps/web/src/components/chat/modelNameSlide.css
+@@ -0,0 +1,15 @@
++@media (prefers-reduced-motion: no-preference) and (not (pointer: coarse)) {
++  [data-model-name] {
++    transition:
++      translate 200ms ease-out,
++      width 0s 200ms allow-discrete;
++  }
++
++  [data-slot="combobox-item"]:is(:hover, :focus-within) [data-model-name],
++  [data-model-picker-keyboard] [data-slot="combobox-item"][data-highlighted] [data-model-name] {
++    width: max-content;
++    translate: min(0px, 100cqw - 100%);
++    transition: translate max(600ms, (var(--name-length) - 20) * 75ms)
++      cubic-bezier(0.3, 0.1, 0.7, 0.9) 250ms;
++  }
++}
