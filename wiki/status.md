@@ -15,4 +15,4 @@ What is live, what is in progress and what is open. Finished work leaves this pa
   t3code-customize for a new macOS hook.
 - Captains (`patches-tt/0044`, upstream #67294, still open there with open review reports): off by default; no real captain run or iOS screen checked yet.
 - Thread details on a captain's thread (`patches-tt/0045`, #272): merged 2026-12-30; devbox1 and devbox3 get it with the port to nightly 7032.
-- Compact captains in the sidebar: mockups on board `t3code-captains-sidebar`, waits for Tim's choice.
+- Captains section in the sidebar (own heading, two lines, figure per captain; Tim chose C + E on 2026-12-30): built as `patches-tt/0046`, its own PR waits for Tim's approval. iOS list unchanged.

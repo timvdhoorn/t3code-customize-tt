@@ -5,6 +5,8 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 7032: #69072 caches rendered rows in `ThreadFind.ts` (`cacheRenderedRows`); the captains patch (`patches-tt/0044`) widens its rows with `SentRow`, or the server typecheck fails.
+- 7032: `ChatView.tsx` conflicts with `patches-tt/0044` and `0045`: keep upstream's change, then add the captain parts back.
 - 7019: #67905 shows Claude's context window itself; `patches-tt/0001` is deleted.
 - 7019: upstream removed `packages/provider-grok`; `checks` skips its typecheck and says so.
 - 7019: upstream names the model picker's trigger after the chosen model and wraps names over two lines; the limits test sets `triggerLabel` and reads options by role.

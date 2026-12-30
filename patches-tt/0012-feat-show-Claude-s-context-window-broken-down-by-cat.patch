@@ -1,23 +1,23 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: timvdhoorn <timvdhoorn@gmail.com>
 Date: Mon, 16 Nov 2026 00:40:42 +0100
-Subject: [PATCH 10/33] feat: show Claude's context window broken down by
+Subject: [PATCH 10/29] feat: show Claude's context window broken down by
  category in thread details
 
 ---
  .../ClaudeAdapter.contextCategories.test.ts   |  19 +++
- .../Adapters/ClaudeAdapter.test.ts            | 116 +++++++++++++++++
- .../Adapters/ClaudeAdapter.ts                 |  85 ++++++++++--
+ .../Adapters/ClaudeAdapter.test.ts            | 116 ++++++++++++++++++
+ .../Adapters/ClaudeAdapter.ts                 |  85 +++++++++++--
  .../Adapters/ClaudeAdapterSupport.ts          |   5 +
  .../Adapters/ClaudeQueryFake.ts               |   4 +
- .../ThreadDetailsContext.browser.test.tsx     |  97 ++++++++++++++
- .../components/chat/ThreadDetailsUsage.tsx    | 122 ++++++++++++++++--
+ .../ThreadDetailsContext.browser.test.tsx     |  95 ++++++++++++++
+ .../components/chat/ThreadDetailsUsage.tsx    |  82 ++++++++++++-
  .../src/state/contextCategories.test.ts       |  66 ++++++++++
  .../src/state/contextWindow.categories.ts     |  75 +++++++++++
  .../client-runtime/src/state/contextWindow.ts |   4 +
  packages/contracts/src/orchestrationV2.ts     |   3 +-
  packages/contracts/src/providerRuntime.ts     |   9 ++
- 12 files changed, 580 insertions(+), 25 deletions(-)
+ 12 files changed, 548 insertions(+), 15 deletions(-)
  create mode 100644 apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.contextCategories.test.ts
  create mode 100644 apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx
  create mode 100644 packages/client-runtime/src/state/contextCategories.test.ts
@@ -346,10 +346,10 @@ index 137cce8c9f2..814f13d2f40 100644
            (() => Effect.die("ClaudeQueryFake: unexpected readMcpResource")),
 diff --git a/apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx b/apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx
 new file mode 100644
-index 00000000000..f8a975fa667
+index 00000000000..d45cd5df9e6
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadDetailsContext.browser.test.tsx
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,95 @@
 +import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 +import { expect, it } from "vite-plus/test";
 +import { page, userEvent } from "vite-plus/test/browser";
@@ -393,9 +393,9 @@ index 00000000000..f8a975fa667
 +  { name: "Autocompact buffer", tokens: 33_000, color: "inactive", kind: "buffer" },
 +] as const;
 +
-+it("draws one bar segment per used category and lists them on hover", async () => {
++it("keeps the plain bar and lists the categories on hover", async () => {
 +  await using screen = await render(<ThreadDetailsContext usage={usage(categories)} />);
-+  expect(screen.container.querySelectorAll("[data-context-segment]")).toHaveLength(2);
++  expect(screen.container.querySelector(".bg-muted-foreground")).not.toBeNull();
 +  await page.getByLabelText(CONTEXT_ROW_NAME).hover();
 +  await expect.element(page.getByText("System prompt")).toBeVisible();
 +  await expect.element(page.getByText("Free space")).toBeVisible();
@@ -414,8 +414,7 @@ index 00000000000..f8a975fa667
 +});
 +
 +it("keeps the plain bar and no button without categories", async () => {
-+  await using screen = await render(<ThreadDetailsContext usage={usage(null)} />);
-+  expect(screen.container.querySelectorAll("[data-context-segment]")).toHaveLength(0);
++  await using _screen = await render(<ThreadDetailsContext usage={usage(null)} />);
 +  await expect
 +    .element(page.getByRole("button", { name: CONTEXT_ROW_NAME }))
 +    .not.toBeInTheDocument();
@@ -439,16 +438,15 @@ index 00000000000..f8a975fa667
 +  await expect.element(row).toHaveAttribute("aria-expanded", "false");
 +});
 +
-+it("keeps the category colors and tints the compact tick and value at 80% and up", async () => {
++it("tints the bar and value at 80% and up", async () => {
 +  await using screen = await render(
 +    <ThreadDetailsContext usage={{ ...usage(categories), usedPercentage: 85 }} />,
 +  );
-+  expect(screen.container.querySelectorAll("[data-context-segment]")).toHaveLength(2);
 +  expect(screen.container.querySelector(".bg-warning")).not.toBeNull();
 +  expect(screen.container.querySelector(".text-warning-foreground")).not.toBeNull();
 +});
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index 510a3b9860f..5ee52e77605 100644
+index 510a3b9860f..eae41be3247 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 @@ -22,14 +22,19 @@ import * as Arr from "effect/Array";
@@ -484,18 +482,17 @@ index 510a3b9860f..5ee52e77605 100644
    return (
      <ThreadDetailsSection
        headingId="thread-details-context-heading"
-@@ -398,6 +407,10 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
+@@ -398,6 +407,9 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
            tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
            tick={tick}
            muted
-+          segments={categories.filter((row) => row.kind === "used")}
 +          expanded={hasCategories ? expanded : undefined}
 +          controls={hasCategories ? listId : undefined}
 +          onToggle={hasCategories ? () => setExpanded((open) => !open) : undefined}
            value={
              maxTokens !== null
                ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
-@@ -434,9 +447,15 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
+@@ -434,9 +446,15 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
                    {formatContextWindowCompactionMessage(threshold, m, locale)}
                  </span>
                ) : null}
@@ -511,7 +508,7 @@ index 510a3b9860f..5ee52e77605 100644
        </div>
      </ThreadDetailsSection>
    );
-@@ -478,6 +497,37 @@ function limitValueColor(tone: UsageTone) {
+@@ -478,6 +496,37 @@ function limitValueColor(tone: UsageTone) {
        : "text-foreground";
  }
  
@@ -549,29 +546,27 @@ index 510a3b9860f..5ee52e77605 100644
  function LimitRow({
    anchor,
    reading,
-@@ -623,6 +673,10 @@ export function UsageRow({
+@@ -623,6 +672,9 @@ export function UsageRow({
    tooltip,
    muted = false,
    opensUsage = false,
-+  segments,
 +  expanded,
 +  controls,
 +  onToggle,
  }: {
    readonly label: string;
    /** Bar fill from 0 to 100. Null hides the bar. */
-@@ -637,6 +691,10 @@ export function UsageRow({
+@@ -637,6 +689,9 @@ export function UsageRow({
    readonly tooltip: ReactNode;
    readonly muted?: boolean;
    readonly opensUsage?: boolean;
-+  readonly segments?: ReadonlyArray<ContextCategoryRow>;
 +  readonly expanded?: boolean | undefined;
 +  readonly controls?: string | undefined;
 +  readonly onToggle?: (() => void) | undefined;
  }) {
    const gt = useGT();
    // A description is only read on focus, so NVDA browse mode would skip these details.
-@@ -646,7 +704,9 @@ export function UsageRow({
+@@ -646,7 +701,9 @@ export function UsageRow({
        "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
        opensUsage
          ? "group cursor-pointer active:bg-black/[0.06] dark:active:bg-white/[0.12]"
@@ -582,7 +577,7 @@ index 510a3b9860f..5ee52e77605 100644
      ),
    };
    return (
-@@ -657,7 +717,24 @@ export function UsageRow({
+@@ -657,7 +714,24 @@ export function UsageRow({
              <Link to="/usage" onClick={openUsageLimits} {...rowProps} />
            ) : (
              // Without a role, NVDA browse mode ignores the label and reads the visible text.
@@ -608,57 +603,6 @@ index 510a3b9860f..5ee52e77605 100644
            )
          }
        >
-@@ -669,23 +746,40 @@ export function UsageRow({
-             {fill > 0 ? (
-               <span
-                 className={cn(
--                  "absolute inset-y-0 left-0 rounded-full",
-+                  "absolute inset-y-0 left-0 flex overflow-hidden rounded-full",
-                   "forced-colors:bg-[Highlight]",
--                  tone === "error"
--                    ? "bg-error"
--                    : tone === "warning"
--                      ? "bg-warning"
--                      : muted
--                        ? "bg-muted-foreground"
--                        : "bg-foreground/80",
-+                  !segments?.length &&
-+                    (tone === "error"
-+                      ? "bg-error"
-+                      : tone === "warning"
-+                        ? "bg-warning"
-+                        : muted
-+                          ? "bg-muted-foreground"
-+                          : "bg-foreground/80"),
-                 )}
-                 style={{ width: `max(${fill}%, 6px)` }}
--              />
-+              >
-+                {segments?.map((segment) => (
-+                  <span
-+                    key={segment.name}
-+                    data-context-segment=""
-+                    className="h-full min-w-px"
-+                    style={{ flex: `${segment.tokens} 0 0`, backgroundColor: segment.color }}
-+                  />
-+                ))}
-+              </span>
-             ) : null}
-             {tick !== null ? (
-               <span
-                 aria-hidden
--                className="absolute -top-[3px] h-[9px] w-px -translate-x-1/2 bg-foreground/75"
-+                className={cn(
-+                  "absolute -top-[3px] h-[9px] w-px -translate-x-1/2",
-+                  tone === "error"
-+                    ? "bg-error"
-+                    : tone === "warning"
-+                      ? "bg-warning"
-+                      : "bg-foreground/60",
-+                )}
-                 style={{ left: `clamp(0.5px, ${tick}%, calc(100% - 0.5px))` }}
-               />
-             ) : null}
 diff --git a/packages/client-runtime/src/state/contextCategories.test.ts b/packages/client-runtime/src/state/contextCategories.test.ts
 new file mode 100644
 index 00000000000..f2a6af363a3
@@ -849,7 +793,7 @@ index 95862d0005e..ab5de1c6741 100644
      };
    }
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index e1ba5e307d9..7d38749cd69 100644
+index 31a6199ab73..421958de608 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
 @@ -99,7 +99,7 @@ import {
