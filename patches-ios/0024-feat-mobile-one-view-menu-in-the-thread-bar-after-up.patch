@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Wed, 30 Dec 2026 22:42:03 +0100
+Subject: [PATCH] feat(mobile): one view menu in the thread bar after
+ up.computer
+
+On a phone the terminal, files, diff, linked pull requests and git
+actions share one "Open view" menu, so the title takes the width their
+buttons had. The split view keeps the separate buttons.
+
+Behavior after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov)
+---
+ .../src/features/threads/ThreadHeader.tsx     | 30 +++++++---
+ .../features/threads/threadViewMenu.test.ts   | 59 +++++++++++++++++++
+ .../src/features/threads/threadViewMenu.ts    | 50 ++++++++++++++++
+ 3 files changed, 132 insertions(+), 7 deletions(-)
+ create mode 100644 apps/mobile/src/features/threads/threadViewMenu.test.ts
+ create mode 100644 apps/mobile/src/features/threads/threadViewMenu.ts
+
+diff --git a/apps/mobile/src/features/threads/ThreadHeader.tsx b/apps/mobile/src/features/threads/ThreadHeader.tsx
+index 9b6cc01023b..fc7cc05d4cf 100644
+--- a/apps/mobile/src/features/threads/ThreadHeader.tsx
++++ b/apps/mobile/src/features/threads/ThreadHeader.tsx
+@@ -40,6 +40,7 @@ import {
+   useThreadGitMenuDefinition,
+   type ThreadGitControlsProps,
+ } from "./ThreadGitControls";
++import { threadViewMenu } from "./threadViewMenu";
+ import { useThreadServersMenu } from "./useThreadServersMenu";
+ 
+ export function ThreadHeader(props: {
+@@ -59,7 +60,7 @@ export function ThreadHeader(props: {
+   const gt = useGT();
+   const m = useMessages();
+   const goBack = useWorkspaceBackNavigation();
+-  const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
++  const { layout, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+   const { panes } = useWorkspacePaneState();
+   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
+   const terminalMenu = threadTerminalMenu(props.gitControls, m);
+@@ -146,7 +147,11 @@ export function ThreadHeader(props: {
+   const actions: AppBarAction[] = [];
+   if (props.hasThreadCwd) {
+     actions.push({
+-      accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
++      accessibilityLabel: !layout.usesSplitView
++        ? gt`Files`
++        : filesVisible
++          ? gt`Close files`
++          : gt`Open files`,
+       icon: "folder",
+       selected: filesVisible,
+       disabled: !props.gitControls.canOpenFiles,
+@@ -178,12 +183,23 @@ export function ThreadHeader(props: {
+     gitMenu && props.activityMenu
+       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
+       : (gitMenu ?? props.activityMenu);
+-  const menus = [
+-    threadMenu,
++  const terminalAndServersMenu =
+     terminalMenu && serversMenu
+       ? { ...terminalMenu, items: [...terminalMenu.items, serversMenu] }
+-      : terminalMenu,
+-  ].filter((menu): menu is AppBarMenu => menu != null);
++      : terminalMenu;
++  const viewMenu = layout.usesSplitView
++    ? null
++    : threadViewMenu({
++        title: gt`Open view`,
++        diffTitle: gt`Diff`,
++        actions,
++        terminal: terminalAndServersMenu,
++        git: gitMenu,
++        activity: props.activityMenu ?? null,
++      });
++  const menus = (layout.usesSplitView ? [threadMenu, terminalAndServersMenu] : [viewMenu]).filter(
++    (menu): menu is AppBarMenu => menu != null,
++  );
+ 
+   const bar = (
+     <AppBar
+@@ -201,7 +217,7 @@ export function ThreadHeader(props: {
+             }
+           : undefined
+       }
+-      actions={actions}
++      actions={layout.usesSplitView ? actions : []}
+       menus={menus}
+       hideBottomBorder
+     />
+diff --git a/apps/mobile/src/features/threads/threadViewMenu.test.ts b/apps/mobile/src/features/threads/threadViewMenu.test.ts
+new file mode 100644
+index 00000000000..791da87baeb
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadViewMenu.test.ts
+@@ -0,0 +1,59 @@
++import { describe, expect, it, vi } from "vite-plus/test";
++
++import type { AppBarMenu } from "../../components/ui/AppBar.types";
++import { threadViewMenu } from "./threadViewMenu";
++
++const item = (id: string) => ({ id, title: id, onPress: vi.fn() });
++const git: AppBarMenu = {
++  title: "Git controls",
++  icon: "folder",
++  items: [
++    item("git-status"),
++    { id: "git-linked-prs", inline: true, items: [item("pr-1")] },
++    item("git-review"),
++    item("git-more"),
++  ],
++};
++const terminal: AppBarMenu = { title: "Terminal", icon: "terminal", items: [item("new")] };
++const activity: AppBarMenu = { title: "More", icon: "ellipsis", items: [item("side-chats")] };
++const files = { accessibilityLabel: "Files", icon: "folder" as const, onPress: vi.fn() };
++
++describe("the thread bar's view menu", () => {
++  it("holds every tool, with the views first and the other git actions one level down", () => {
++    const menu = threadViewMenu({
++      title: "Open view",
++      diffTitle: "Diff",
++      actions: [files],
++      terminal,
++      git,
++      activity,
++    });
++
++    expect(menu?.items.map((entry) => entry.id)).toEqual([
++      "terminal",
++      "Files",
++      "git-review",
++      "git-linked-prs",
++      "git",
++      "activity",
++    ]);
++    expect(menu?.items.find((entry) => entry.id === "git-review")?.title).toBe("Diff");
++    expect(menu?.items.find((entry) => entry.id === "git")).toMatchObject({
++      title: "Git controls",
++      items: [{ id: "git-status" }, { id: "git-more" }],
++    });
++  });
++
++  it("is absent for a thread without tools", () => {
++    expect(
++      threadViewMenu({
++        title: "Open view",
++        diffTitle: "Diff",
++        actions: [],
++        terminal: null,
++        git: null,
++        activity: null,
++      }),
++    ).toBeNull();
++  });
++});
+diff --git a/apps/mobile/src/features/threads/threadViewMenu.ts b/apps/mobile/src/features/threads/threadViewMenu.ts
+new file mode 100644
+index 00000000000..0d2cc875542
+--- /dev/null
++++ b/apps/mobile/src/features/threads/threadViewMenu.ts
+@@ -0,0 +1,50 @@
++import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
++
++export const THREAD_VIEW_MENU_ICON = {
++  ios: "rectangle.bottomthird.inset.filled",
++  android: "visibility",
++} as const;
++
++const DIRECT_GIT_ITEMS = ["git-review", "git-linked-prs"];
++
++function submenu(id: string, menu: AppBarMenu, items: ReadonlyArray<AppBarMenuItem>) {
++  return {
++    id,
++    title: menu.title,
++    icon: typeof menu.icon === "string" ? menu.icon : menu.icon.ios,
++    items,
++  };
++}
++
++export function threadViewMenu(input: {
++  readonly title: string;
++  readonly diffTitle: string;
++  readonly actions: ReadonlyArray<AppBarAction>;
++  readonly terminal: AppBarMenu | null;
++  readonly git: AppBarMenu | null;
++  readonly activity: AppBarMenu | null;
++}): AppBarMenu | null {
++  const { terminal, git, activity } = input;
++  const gitItems = git?.items ?? [];
++  const otherGitItems = gitItems.filter((item) => !DIRECT_GIT_ITEMS.includes(item.id));
++  const items: AppBarMenuItem[] = [
++    ...(terminal ? [submenu("terminal", terminal, terminal.items)] : []),
++    ...input.actions.map((action) => ({
++      id: action.accessibilityLabel,
++      title: action.accessibilityLabel,
++      icon: typeof action.icon === "string" ? action.icon : action.icon.ios,
++      subtitle: action.subtitle,
++      disabled: action.disabled,
++      selected: action.selected,
++      onPress: action.onPress,
++    })),
++    ...DIRECT_GIT_ITEMS.flatMap((id) =>
++      gitItems
++        .filter((item) => item.id === id)
++        .map((item) => (id === "git-review" ? { ...item, title: input.diffTitle } : item)),
++    ),
++    ...(git && otherGitItems.length > 0 ? [submenu("git", git, otherGitItems)] : []),
++    ...(activity ? [{ id: "activity", inline: true, items: activity.items }] : []),
++  ];
++  return items.length > 0 ? { title: input.title, icon: THREAD_VIEW_MENU_ICON, items } : null;
++}
