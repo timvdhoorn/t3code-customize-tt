@@ -9,8 +9,8 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - Patches on `main` cover the newest ported nightly: see [Current port](porting/current-port.md).
 - All four machines run `4e37999` (#276, nightly 7032): devbox1, devbox3, MacBook Pro, MacBook Air.
 - TestFlight has iOS build 202612301831 (`4e37999`, nightly 7032).
-- Theme "Up" (the look of up.computer, light and dark) is the environment theme `up` on devbox1 and the MacBook Pro.
-- Its source is gitignored `build/up-theme/` on devbox1, `publish.sh` there sets it. Tim's older theme `sable-matte-chatgpt` stays installed on the Macs. iOS does not use themes.
+- Theme "Up" (the look of up.computer, light and dark) is the environment theme `up` on devbox1 and both Macs.
+- Its source is gitignored `build/up-theme/` on devbox1, `publish.sh` there sets it. Tim's older theme `sable-matte-chatgpt` stays installed on the Macs. iOS has its own copy: `patches-ios/0022`.
 
 ## Open
 - The text-only ttmode control on iOS (#265) is not yet seen on a device or simulator.
