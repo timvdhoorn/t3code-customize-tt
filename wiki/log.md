@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-30 change | Captains: Tim's rules win over upstream's prompt (its two-round cap caused the repeat questions); advice with every question | porting/current-port.md | patches-tt/0050
 - 2026-12-30 change | iOS chat list after up.computer: Projects, Captains and Threads fold; one line per thread, two per captain | porting/current-port.md | patches-ios/0023
 - 2026-12-30 fix | Send arrow and provider icon visible under window glass; ttmode plain blue text | - | #280, patches-tt/0047, 0027
 - 2026-12-30 change | Composer after up.computer; foldable Automations; account tag on captain threads; compact captain rows, eyes inside figures | porting/current-port.md | patches-tt/0046-0049, 0038 removed
