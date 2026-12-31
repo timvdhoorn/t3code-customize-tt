@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-31 change | iOS: captain figure twice as big over both lines, provider icon 18 pt (Tim: far too small) | porting/current-port.md | patches-ios/0023
 - 2026-12-30 change | iOS: captain figure and provider icon in the rows; thread bar has one view menu (Tim: like up.computer) | porting/current-port.md | patches-ios/0023, 0024
 - 2026-12-30 remove | iOS chat list: Projects section gone (Tim); project filter is a button in the Threads heading | porting/current-port.md | patches-ios/0023
 - 2026-12-30 fix | iOS build failed on macOS only: two files differed by letter case; renamed, guarded by tests/test_patch_file_names.py | porting/current-port.md | patches-ios/0023
