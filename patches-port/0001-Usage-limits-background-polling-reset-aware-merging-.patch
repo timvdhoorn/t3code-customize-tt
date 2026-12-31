@@ -10,8 +10,8 @@ Subject: [PATCH 1/2] Usage limits: background polling, reset-aware merging and
  .../src/provider/Drivers/CodexDriver.ts       |  17 +
  .../src/provider/claudeResetCredits.test.ts   | 533 ++++++++++++++++++
  .../server/src/provider/claudeResetCredits.ts | 152 +++++
- .../src/provider/claudeUsageLimits.test.ts    | 163 +++++-
- apps/server/src/provider/claudeUsageLimits.ts | 140 ++++-
+ .../src/provider/claudeUsageLimits.test.ts    | 187 +++++-
+ apps/server/src/provider/claudeUsageLimits.ts | 178 +++++-
  .../src/provider/codexUsageLimits.test.ts     |  15 +-
  apps/server/src/provider/codexUsageLimits.ts  |  14 +-
  apps/server/src/usage/cliproxyApi.ts          |   2 +
@@ -19,10 +19,10 @@ Subject: [PATCH 1/2] Usage limits: background polling, reset-aware merging and
  .../src/server/managedProvider.test.ts        | 241 +++++++-
  .../src/server/managedProvider.ts             |  80 ++-
  .../src/server/usageLimits.test.ts            | 217 ++++++-
- .../provider-core/src/server/usageLimits.ts   | 274 +++++++--
+ .../provider-core/src/server/usageLimits.ts   | 284 ++++++++--
  .../provider-cursor/src/server/usageLimits.ts |   1 +
  .../src/server/usageLimits.ts                 |   3 +
- 17 files changed, 1795 insertions(+), 90 deletions(-)
+ 17 files changed, 1843 insertions(+), 114 deletions(-)
 
 diff --git a/apps/server/src/provider/CodexProvider.ts b/apps/server/src/provider/CodexProvider.ts
 index b48b5da9a13..97467aa4f2f 100644
@@ -885,10 +885,11 @@ index f420763e185..84d60ec8793 100644
    readJson(Config, accountConfigPath).pipe(
      Effect.map((config) => config.oauthAccount),
 diff --git a/apps/server/src/provider/claudeUsageLimits.test.ts b/apps/server/src/provider/claudeUsageLimits.test.ts
-index d490e703116..48d7a656d56 100644
+index 80c28a677e0..556d78be455 100644
 --- a/apps/server/src/provider/claudeUsageLimits.test.ts
 +++ b/apps/server/src/provider/claudeUsageLimits.test.ts
-@@ -1,6 +1,10 @@
+@@ -2,7 +2,11 @@ import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimit
+ import { paceOf, paceRemainingPercent } from "@t3tools/shared/usageLimits";
  import { describe, expect, it } from "vite-plus/test";
  
 -import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
@@ -900,7 +901,7 @@ index d490e703116..48d7a656d56 100644
  
  const checkedAt = "2026-07-18T10:00:00.000Z";
  const noNames = { overageIncluded: undefined } as const;
-@@ -40,6 +44,7 @@ describe("claudeUsageResponseToLimits", () => {
+@@ -42,6 +46,7 @@ describe("claudeUsageResponseToLimits", () => {
              id: "five_hour",
              kind: "session",
              label: "Session",
@@ -908,7 +909,7 @@ index d490e703116..48d7a656d56 100644
              usedPercent: 54,
              windowDurationMins: 300,
              resetsAt: "2026-07-18T14:39:00.000Z",
-@@ -48,6 +53,7 @@ describe("claudeUsageResponseToLimits", () => {
+@@ -50,6 +55,7 @@ describe("claudeUsageResponseToLimits", () => {
              id: "seven_day",
              kind: "weekly",
              label: "Weekly",
@@ -916,7 +917,7 @@ index d490e703116..48d7a656d56 100644
              usedPercent: 18.4,
              windowDurationMins: 10080,
              resetsAt: "2026-07-24T08:59:00.000Z",
-@@ -56,6 +62,7 @@ describe("claudeUsageResponseToLimits", () => {
+@@ -58,6 +64,7 @@ describe("claudeUsageResponseToLimits", () => {
              id: "seven_day_fable",
              kind: "weekly",
              label: "Fable",
@@ -924,7 +925,23 @@ index d490e703116..48d7a656d56 100644
              usedPercent: 73,
              windowDurationMins: 10080,
              resetsAt: "2026-07-24T08:59:00.000Z",
-@@ -117,6 +124,7 @@ describe("claudeUsageResponseToLimits", () => {
+@@ -83,6 +90,7 @@ describe("claudeUsageResponseToLimits", () => {
+     const unstartedSession = windows(0)[0]!;
+     expect(unstartedSession).toEqual({
+       id: "five_hour",
++      source: "probe",
+       kind: "session",
+       label: "Session",
+       usedPercent: 0,
+@@ -98,6 +106,7 @@ describe("claudeUsageResponseToLimits", () => {
+     expect(windows(12)[0]).not.toHaveProperty("resetsAt");
+     expect(windows(0, "2026-07-18T14:39:00Z")[0]).toEqual({
+       id: "five_hour",
++      source: "probe",
+       kind: "session",
+       label: "Session",
+       usedPercent: 0,
+@@ -173,6 +182,7 @@ describe("claudeUsageResponseToLimits", () => {
          id: "five_hour",
          kind: "session",
          label: "Session",
@@ -932,7 +949,7 @@ index d490e703116..48d7a656d56 100644
          usedPercent: 12,
          windowDurationMins: 300,
        },
-@@ -143,6 +151,7 @@ describe("claudeRateLimitEventToUpdate", () => {
+@@ -199,6 +209,7 @@ describe("claudeRateLimitEventToUpdate", () => {
            id: "seven_day",
            kind: "weekly",
            label: "Weekly",
@@ -940,9 +957,36 @@ index d490e703116..48d7a656d56 100644
            usedPercent: 85,
            windowDurationMins: 10080,
            resetsAt: "2026-07-14T03:33:20.000Z",
-@@ -150,4 +159,156 @@ describe("claudeRateLimitEventToUpdate", () => {
-       ],
+@@ -233,6 +244,8 @@ describe("claudeRateLimitEventToUpdate", () => {
+     const borrowedSession = afterBorrowedEvent.windows[0]!;
+     expect(borrowedSession).toEqual({
+       id: "five_hour",
++      source: "turn",
++      checkedAt: "2026-07-18T10:05:00.000Z",
+       kind: "session",
+       label: "Session",
+       usedPercent: 12,
+@@ -258,6 +271,8 @@ describe("claudeRateLimitEventToUpdate", () => {
+     })!.windows[0]!;
+     expect(restoredSession).toEqual({
+       id: "five_hour",
++      source: "turn",
++      checkedAt: "2026-07-24T09:05:00.000Z",
+       kind: "session",
+       label: "Session",
+       usedPercent: 10,
+@@ -286,6 +301,8 @@ describe("claudeRateLimitEventToUpdate", () => {
+     })!.windows[0]!;
+     expect(startedSession).toEqual({
+       id: "five_hour",
++      source: "turn",
++      checkedAt: "2026-07-18T10:39:00.000Z",
+       kind: "session",
+       label: "Session",
+       usedPercent: 35,
+@@ -294,4 +311,172 @@ describe("claudeRateLimitEventToUpdate", () => {
      });
+     expect(paceRemainingPercent(startedSession, Date.parse("2026-07-18T12:39:00.000Z"))).toBe(40);
    });
 +
 +  it("reads every recognized window from unifiedWindows without a top-level utilization", () => {
@@ -1061,6 +1105,22 @@ index d490e703116..48d7a656d56 100644
 +    expect(limits?.windows[0]?.resetsAt).toBe("2026-07-18T14:39:00.000Z");
 +  });
 +
++  it("gives an unstarted session the weekly reset without a session pace", () => {
++    const limits = claudeOAuthUsageToLimits({
++      checkedAt,
++      names: noNames,
++      response: {
++        five_hour: { utilization: 0, resets_at: null },
++        seven_day: { utilization: 100, resets_at: "2026-07-24T08:59:00Z" },
++      },
++    });
++    expect(limits?.windows[0]).toMatchObject({
++      id: "five_hour",
++      resetsAt: "2026-07-24T08:59:00.000Z",
++    });
++    expect(limits?.windows[0]).not.toHaveProperty("windowDurationMins");
++  });
++
 +  it("ignores null, malformed, and out-of-range numbers instead of reporting zero", () => {
 +    for (const utilization of [null, "60", NaN, Infinity, -1, 101]) {
 +      expect(
@@ -1098,7 +1158,7 @@ index d490e703116..48d7a656d56 100644
 +  });
  });
 diff --git a/apps/server/src/provider/claudeUsageLimits.ts b/apps/server/src/provider/claudeUsageLimits.ts
-index 54bdf520ca8..c90e1469750 100644
+index ba2f602dff6..0f2999fc891 100644
 --- a/apps/server/src/provider/claudeUsageLimits.ts
 +++ b/apps/server/src/provider/claudeUsageLimits.ts
 @@ -19,6 +19,7 @@ import {
@@ -1123,7 +1183,7 @@ index 54bdf520ca8..c90e1469750 100644
      windowDurationMins: WEEK_MINS,
      usedPercent: clampPercent(usedPercent),
      ...(resetsAt ? { resetsAt } : {}),
-@@ -138,42 +141,84 @@ function makeWindow(
+@@ -138,48 +141,103 @@ function makeWindow(
    id: keyof typeof WINDOWS & string,
    usedPercent: number,
    resetsAt: string | undefined,
@@ -1187,14 +1247,22 @@ index 54bdf520ca8..c90e1469750 100644
 -  const usedPercent = info.utilization * 100;
 -  const resetsAt = isoFromEpochSeconds(info.resetsAt);
 -  if (type in WINDOWS) {
--    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
+-    const window = makeWindow(type, usedPercent, resetsAt);
+-    if (resetsAt) {
+-      return { windows: [window] };
 +  const unifiedWindows = readUnifiedWindows(info);
 +  const windows: ServerProviderUsageWindow[] = [];
 +  for (const type of Object.keys(WINDOWS)) {
 +    const reading = readEventReading(info, unifiedWindows, type);
 +    if (reading) {
-+      windows.push(makeWindow(type, reading.usedPercent, reading.resetsAt, "turn"));
-+    }
++      const window = makeWindow(type, reading.usedPercent, reading.resetsAt, "turn");
++      // Omit duration without a reset so borrowed weekly timestamps do not gain session pace.
++      const { windowDurationMins: _, ...withoutDuration } = window;
++      windows.push(reading.resetsAt ? window : withoutDuration);
+     }
+-    // Omit duration without a reset so borrowed weekly timestamps do not gain session pace.
+-    const { windowDurationMins: _, ...withoutDuration } = window;
+-    return { windows: [withoutDuration] };
    }
 -  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
 -    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
@@ -1203,9 +1271,25 @@ index 54bdf520ca8..c90e1469750 100644
 +    windows.push(
 +      scopedWindow(names.overageIncluded, overage.usedPercent, overage.resetsAt, "turn"),
 +    );
++  }
++  return windows.length > 0 ? { windows } : undefined;
++}
++
++function borrowWeeklyReset(windows: ServerProviderUsageWindow[]): void {
++  // An unstarted session has no clock; while the weekly limit is spent, it opens at the weekly reset.
++  const session = windows.find((window) => window.id === "five_hour");
++  const weekly = windows.find((window) => window.id === "seven_day");
++  if (
++    session &&
++    session.usedPercent === 0 &&
++    !session.resetsAt &&
++    weekly?.resetsAt &&
++    weekly.usedPercent >= 100
++  ) {
++    const { windowDurationMins: _, ...unstartedSession } = session;
++    windows[windows.indexOf(session)] = { ...unstartedSession, resetsAt: weekly.resetsAt };
    }
 -  return undefined;
-+  return windows.length > 0 ? { windows } : undefined;
  }
  
  /** get_usage percentages are already 0-100. */
@@ -1219,13 +1303,27 @@ index 54bdf520ca8..c90e1469750 100644
    if (!response.rate_limits_available || !response.rate_limits) {
      return {
        limits: makeUnavailableUsageLimits({
-@@ -187,14 +232,14 @@ export function claudeUsageResponseToLimits(input: {
+@@ -193,27 +251,15 @@ export function claudeUsageResponseToLimits(input: {
    for (const id of Object.keys(WINDOWS)) {
      const window = response.rate_limits[id as "five_hour" | "seven_day"];
      if (!window || typeof window.utilization !== "number") continue;
 -    windows.push(makeWindow(id, window.utilization, isoFromString(window.resets_at)));
+-  }
+-  // An unstarted session has no clock; while the weekly limit is spent, it opens at the weekly reset.
+-  const session = windows.find((window) => window.id === "five_hour");
+-  const weekly = windows.find((window) => window.id === "seven_day");
+-  if (
+-    session &&
+-    session.usedPercent === 0 &&
+-    !session.resetsAt &&
+-    weekly?.resetsAt &&
+-    weekly.usedPercent >= 100
+-  ) {
+-    const { windowDurationMins: _, ...unstartedSession } = session;
+-    windows[windows.indexOf(session)] = { ...unstartedSession, resetsAt: weekly.resetsAt };
 +    windows.push(makeWindow(id, window.utilization, isoFromString(window.resets_at), source));
    }
++  borrowWeeklyReset(windows);
    // The CLI's overage allowlist currently has one model; events refer to its first entry.
    let overageIncluded: string | undefined;
    for (const entry of readModelScoped(response.rate_limits)) {
@@ -1236,7 +1334,7 @@ index 54bdf520ca8..c90e1469750 100644
      );
      overageIncluded ??= entry.display_name;
    }
-@@ -224,3 +269,72 @@ export const recordClaudeUsageResponse = (
+@@ -243,3 +289,73 @@ export const recordClaudeUsageResponse = (
    const { limits, names } = claudeUsageResponseToLimits(input);
    return Ref.set(namesRef, names).pipe(Effect.as(limits));
  };
@@ -1264,6 +1362,7 @@ index 54bdf520ca8..c90e1469750 100644
 +      );
 +    }
 +  }
++  borrowWeeklyReset(windows);
 +  // Use the same normalized ids and display labels as the SDK's model_scoped rows.
 +  const names = new Set([
 +    "Opus",
@@ -1493,7 +1592,7 @@ index 15dd20c521c..ae9fafe5779 100644
  });
  export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 diff --git a/packages/provider-core/src/server/managedProvider.test.ts b/packages/provider-core/src/server/managedProvider.test.ts
-index 51d065b732c..e549be8ec4a 100644
+index e72d0b3965f..8450eaa64e8 100644
 --- a/packages/provider-core/src/server/managedProvider.test.ts
 +++ b/packages/provider-core/src/server/managedProvider.test.ts
 @@ -124,6 +124,7 @@ function layerProviderHost(input: {
@@ -1541,7 +1640,7 @@ index 51d065b732c..e549be8ec4a 100644
            assert.strictEqual(sameAccount.auth.label, "Pro");
            yield* provider.refreshUsage!();
            const switched = yield* provider.getSnapshot;
-@@ -1141,3 +1156,225 @@ describe("makeManagedServerProvider", () => {
+@@ -1182,3 +1197,225 @@ describe("makeManagedServerProvider", () => {
        ).pipe(Effect.provide(layerAlwaysRunTest)),
    );
  });
@@ -1768,7 +1867,7 @@ index 51d065b732c..e549be8ec4a 100644
 +  ).pipe(Effect.provide(layerAlwaysRunTest)),
 +);
 diff --git a/packages/provider-core/src/server/managedProvider.ts b/packages/provider-core/src/server/managedProvider.ts
-index 653a063dee2..f737cfae76d 100644
+index 9ca2a053679..b6aad84aee2 100644
 --- a/packages/provider-core/src/server/managedProvider.ts
 +++ b/packages/provider-core/src/server/managedProvider.ts
 @@ -4,9 +4,11 @@ import {
@@ -1799,7 +1898,7 @@ index 653a063dee2..f737cfae76d 100644
  }
  
  function withUsageLimits(
-@@ -115,6 +119,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -136,6 +140,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
    /** Rereads shown usage windows on the interval; an undefined result keeps the current reading. */
    readonly refreshUsageOnInterval?: Effect.Effect<UsageLimitsProbeResult>;
    readonly invalidateUsageCache?: Effect.Effect<void>;
@@ -1809,7 +1908,7 @@ index 653a063dee2..f737cfae76d 100644
    readonly enrichSnapshot?: (input: {
      readonly settings: Settings;
      readonly snapshot: ServerProvider;
-@@ -436,13 +443,22 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -457,13 +464,22 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
              ? previous
              : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
            : complete
@@ -1833,7 +1932,7 @@ index 653a063dee2..f737cfae76d 100644
          if (usageLimits === state.snapshot.usageLimits && !relabel) {
            return [null, state] as const;
          }
-@@ -451,12 +467,35 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -472,12 +488,35 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
            usageLimits,
            relabel ? { ...auth, label } : auth,
          );
@@ -1870,7 +1969,7 @@ index 653a063dee2..f737cfae76d 100644
            },
          ] as const;
        });
-@@ -668,6 +707,43 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
+@@ -689,6 +728,43 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
      return genericDemand || instanceDemand;
    });
  
@@ -1915,7 +2014,7 @@ index 653a063dee2..f737cfae76d 100644
      input.refreshInterval !== undefined
        ? Effect.succeed(input.refreshInterval)
 diff --git a/packages/provider-core/src/server/usageLimits.test.ts b/packages/provider-core/src/server/usageLimits.test.ts
-index efd4501b289..461ec9c92f2 100644
+index b57fdf3add1..8657470ed76 100644
 --- a/packages/provider-core/src/server/usageLimits.test.ts
 +++ b/packages/provider-core/src/server/usageLimits.test.ts
 @@ -7,6 +7,7 @@ const session = {
@@ -1970,10 +2069,10 @@ index efd4501b289..461ec9c92f2 100644
 +    }
    });
  
-   it("keeps the last good windows through a failed probe but not an unsupported one", () => {
-@@ -118,4 +125,204 @@ describe("resolveUsageLimitsAfterProbe", () => {
-     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
-     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
+   it("keeps the last good windows or a bare unsupported through a failed probe", () => {
+@@ -126,4 +133,204 @@ describe("resolveUsageLimitsAfterProbe", () => {
+     };
+     expect(resolveUsageLimitsAfterProbe({ published: signIn, probed: failed })).toBe(failed);
    });
 +
 +  it("rejects a cached probe whose reset already happened before the account reading", () => {
@@ -2177,7 +2276,7 @@ index efd4501b289..461ec9c92f2 100644
 +  ).toBe(observed);
  });
 diff --git a/packages/provider-core/src/server/usageLimits.ts b/packages/provider-core/src/server/usageLimits.ts
-index 5c485c7a256..fcdac6daf96 100644
+index 6e4b403bad7..557ce07e66c 100644
 --- a/packages/provider-core/src/server/usageLimits.ts
 +++ b/packages/provider-core/src/server/usageLimits.ts
 @@ -15,6 +15,8 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
@@ -2416,12 +2515,35 @@ index 5c485c7a256..fcdac6daf96 100644
  export function resolveUsageLimitsAfterProbe(input: {
    readonly published: ServerProviderUsageLimits | undefined;
    readonly probed: ServerProviderUsageLimits | undefined;
-@@ -176,36 +306,74 @@ export function resolveUsageLimitsAfterProbe(input: {
+@@ -176,44 +306,80 @@ export function resolveUsageLimitsAfterProbe(input: {
        usageProbeTime(retainedWorkspace, "workspace") ?? retainedWorkspace.checkedAt,
      );
    }
 -  if (!published) return probed;
 -  const previous = probes.get(published.windows);
++  if (!probed) return published;
++  if (!published) {
++    if (probed.unavailable) return probed;
++    const snapshot = makeUsageLimitsSnapshot(probed);
++    probes.set(snapshot.windows, probed);
++    return snapshot;
++  }
++  const probeCheckedAtMs = parseTimeMs(probed.checkedAt);
++  const publishedCheckedAtMs = parseTimeMs(published.checkedAt);
++  const mergeNowMs =
++    probeCheckedAtMs !== undefined && publishedCheckedAtMs !== undefined
++      ? Math.max(probeCheckedAtMs, publishedCheckedAtMs)
++      : (probeCheckedAtMs ?? publishedCheckedAtMs);
++  const normalizedPublished =
++    mergeNowMs === undefined ? published : normalizeUsageLimitsAt(published, mergeNowMs);
+   // Bare unsupported means the account has no limits. With a message it asks for a sign-in or
+   // update that may since have happened, so a failed read replaces it.
+-  if (
+-    published.unavailable?.reason === "unsupported" &&
+-    !published.unavailable.message &&
+-    probed?.unavailable?.reason === "probeFailed"
+-  )
+-    return published;
 -  if (
 -    published.unavailable &&
 -    (published.unavailable.reason !== "probeFailed" || previous === undefined)
@@ -2448,23 +2570,12 @@ index 5c485c7a256..fcdac6daf96 100644
 -      return { ...probed, checkedAt: published.checkedAt, windows };
 -    }
 -    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
-+  if (!probed) return published;
-+  if (!published) {
-+    if (probed.unavailable) return probed;
-+    const snapshot = makeUsageLimitsSnapshot(probed);
-+    probes.set(snapshot.windows, probed);
-+    return snapshot;
++  if (probed.unavailable?.reason === "probeFailed") {
++    return published.unavailable?.reason === "unsupported" && published.unavailable.message
++      ? probed
++      : normalizedPublished;
    }
 -  return probed;
-+  const probeCheckedAtMs = parseTimeMs(probed.checkedAt);
-+  const publishedCheckedAtMs = parseTimeMs(published.checkedAt);
-+  const mergeNowMs =
-+    probeCheckedAtMs !== undefined && publishedCheckedAtMs !== undefined
-+      ? Math.max(probeCheckedAtMs, publishedCheckedAtMs)
-+      : (probeCheckedAtMs ?? publishedCheckedAtMs);
-+  const normalizedPublished =
-+    mergeNowMs === undefined ? published : normalizeUsageLimitsAt(published, mergeNowMs);
-+  if (probed.unavailable?.reason === "probeFailed") return normalizedPublished;
 +  if (probed.unavailable?.reason === "unsupported") {
 +    return Date.parse(probed.checkedAt) >= Date.parse(published.checkedAt)
 +      ? probed

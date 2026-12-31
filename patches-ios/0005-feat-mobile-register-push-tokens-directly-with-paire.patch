@@ -8,17 +8,17 @@ Custom-identity iOS builds register their APNs device token, Live Activity token
 ---
  apps/mobile/app.config.test.ts                |   2 +
  apps/mobile/app.config.ts                     |   1 +
- apps/mobile/src/connection/direct-push.ts     |  87 +++++++++
+ apps/mobile/src/connection/direct-push.ts     |  95 +++++++++
  apps/mobile/src/connection/runtime.ts         |  11 +-
  .../features/agent-awareness/capabilities.ts  |   4 +
- .../directPushSnapshot.test.ts                |  56 ++++++
- .../agent-awareness/directPushSnapshot.ts     |  31 +++
- .../remoteRegistration.test.ts                |  81 ++++++++
- .../agent-awareness/remoteRegistration.ts     | 106 +++++++++-
+ .../directPushSnapshot.test.ts                |  87 +++++++++
+ .../agent-awareness/directPushSnapshot.ts     |  45 +++++
+ .../remoteRegistration.test.ts                | 122 ++++++++++++
+ .../agent-awareness/remoteRegistration.ts     | 160 +++++++++++++---
  ...ctPushSettingsNotificationsRouteScreen.tsx | 181 ++++++++++++++++++
  .../SettingsNotificationsRouteScreen.tsx      |   6 +-
  .../features/settings/SettingsRouteScreen.tsx |  18 +-
- 12 files changed, 568 insertions(+), 16 deletions(-)
+ 12 files changed, 695 insertions(+), 37 deletions(-)
  create mode 100644 apps/mobile/src/connection/direct-push.ts
  create mode 100644 apps/mobile/src/features/agent-awareness/directPushSnapshot.test.ts
  create mode 100644 apps/mobile/src/features/agent-awareness/directPushSnapshot.ts
@@ -58,10 +58,10 @@ index 41fe09aaaa3..a98dc8c9f0b 100644
      },
 diff --git a/apps/mobile/src/connection/direct-push.ts b/apps/mobile/src/connection/direct-push.ts
 new file mode 100644
-index 00000000000..541fa0d697e
+index 00000000000..7728d38a1fa
 --- /dev/null
 +++ b/apps/mobile/src/connection/direct-push.ts
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,95 @@
 +import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 +import { request } from "@t3tools/client-runtime/rpc";
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -73,7 +73,7 @@ index 00000000000..541fa0d697e
 +import * as SubscriptionRef from "effect/SubscriptionRef";
 +
 +import { usesDirectServerPush } from "../features/agent-awareness/capabilities";
-+import { mergeAgentActivitySnapshots } from "../features/agent-awareness/directPushSnapshot";
++import { mergeEnvironmentActivitySnapshots } from "../features/agent-awareness/directPushSnapshot";
 +
 +const REQUEST_TIMEOUT = "15 seconds";
 +export const layerRegistrar = Layer.effectDiscard(
@@ -86,12 +86,13 @@ index 00000000000..541fa0d697e
 +    const context = yield* Effect.context<never>();
 +    const fanOut = <A, E>(
 +      run: (environmentId: EnvironmentId) => Effect.Effect<A, E>,
++      only: EnvironmentId | null = null,
 +    ): Promise<ReadonlyArray<A>> =>
 +      Effect.runPromiseWith(context)(
 +        Effect.gen(function* () {
 +          const entries = yield* SubscriptionRef.get(registry.entries);
 +          const results = yield* Effect.forEach(
-+            entries.keys(),
++            [...entries.keys()].filter((key) => only === null || key === only),
 +            (environmentId) =>
 +              run(environmentId).pipe(
 +                Effect.timeoutOption(REQUEST_TIMEOUT),
@@ -110,14 +111,21 @@ index 00000000000..541fa0d697e
 +            fanOut((environmentId) =>
 +              registry.run(environmentId, request(WS_METHODS.serverRegisterPushDevice, body)),
 +            ).then((results) => results.filter((result) => result.enabled).length),
-+          registerLiveActivity: (body) =>
-+            fanOut((environmentId) =>
-+              registry.run(environmentId, request(WS_METHODS.serverRegisterPushLiveActivity, body)),
++          registerLiveActivity: (body, selected) =>
++            fanOut(
++              (environmentId) =>
++                registry.run(
++                  environmentId,
++                  request(WS_METHODS.serverRegisterPushLiveActivity, body),
++                ),
++              selected,
 +            ).then((results) => results.some((result) => result.enabled)),
-+          readSnapshot: () =>
++          readSnapshot: (selected) =>
 +            fanOut((environmentId) =>
-+              registry.run(environmentId, request(WS_METHODS.serverGetPushActivitySnapshot, {})),
-+            ).then(mergeAgentActivitySnapshots),
++              registry
++                .run(environmentId, request(WS_METHODS.serverGetPushActivitySnapshot, {}))
++                .pipe(Effect.map((snapshot) => ({ environmentId, snapshot }))),
++            ).then((results) => mergeEnvironmentActivitySnapshots(results, selected)),
 +        }),
 +      ),
 +      () => Effect.sync(() => setAgentAwarenessDirectTransport(null)),
@@ -199,14 +207,18 @@ index e439c89741d..f3817740459 100644
 +}
 diff --git a/apps/mobile/src/features/agent-awareness/directPushSnapshot.test.ts b/apps/mobile/src/features/agent-awareness/directPushSnapshot.test.ts
 new file mode 100644
-index 00000000000..0694b38e3bd
+index 00000000000..3575598fcc0
 --- /dev/null
 +++ b/apps/mobile/src/features/agent-awareness/directPushSnapshot.test.ts
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,87 @@
 +import { describe, expect, it } from "vite-plus/test";
++import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 +
-+import { mergeAgentActivitySnapshots } from "./directPushSnapshot";
++import {
++  mergeAgentActivitySnapshots,
++  mergeEnvironmentActivitySnapshots,
++} from "./directPushSnapshot";
 +
 +function aggregate(
 +  updatedAt: string,
@@ -259,12 +271,40 @@ index 00000000000..0694b38e3bd
 +    ]);
 +  });
 +});
++
++describe("mergeEnvironmentActivitySnapshots", () => {
++  const first = "env-1" as EnvironmentId;
++  const second = "env-2" as EnvironmentId;
++  const results = [
++    { environmentId: first, snapshot: { aggregate: aggregate("2026-10-15T10:00", ["a"]) } },
++    { environmentId: second, snapshot: { aggregate: aggregate("2026-10-15T11:00", ["b"]) } },
++  ];
++
++  it("keeps the widget on every server and the card on the selected one", () => {
++    const merged = mergeEnvironmentActivitySnapshots(results, first);
++    expect(merged?.aggregate?.activeCount).toBe(2);
++    expect(merged?.liveActivityAggregate?.activities.map((row) => row.threadId)).toEqual(["a"]);
++  });
++
++  it("leaves the card on every server without a filter", () => {
++    expect(mergeEnvironmentActivitySnapshots(results, null)).not.toHaveProperty(
++      "liveActivityAggregate",
++    );
++  });
++
++  it("keeps the widget and starts no card while the selected server does not answer", () => {
++    const merged = mergeEnvironmentActivitySnapshots(results.slice(1), first);
++    expect(merged?.aggregate?.activeCount).toBe(1);
++    expect(merged).not.toHaveProperty("liveActivityAggregate");
++  });
++});
 diff --git a/apps/mobile/src/features/agent-awareness/directPushSnapshot.ts b/apps/mobile/src/features/agent-awareness/directPushSnapshot.ts
 new file mode 100644
-index 00000000000..810cecd623e
+index 00000000000..d15cab669d2
 --- /dev/null
 +++ b/apps/mobile/src/features/agent-awareness/directPushSnapshot.ts
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,45 @@
++import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type {
 +  RelayAgentActivityAggregateState,
 +  RelayAgentActivitySnapshotResponse,
@@ -296,22 +336,36 @@ index 00000000000..810cecd623e
 +  };
 +  return { aggregate };
 +}
++
++export function mergeEnvironmentActivitySnapshots(
++  results: ReadonlyArray<{
++    readonly environmentId: EnvironmentId;
++    readonly snapshot: RelayAgentActivitySnapshotResponse | null;
++  }>,
++  selected: EnvironmentId | null,
++): RelayAgentActivitySnapshotResponse | null {
++  const merged = mergeAgentActivitySnapshots(results.map((result) => result.snapshot));
++  if (merged === null || selected === null) return merged;
++  const own = results.find((result) => result.environmentId === selected)?.snapshot;
++  return own ? { ...merged, liveActivityAggregate: own.aggregate } : merged;
++}
 diff --git a/apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts b/apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
-index 12c8f002421..ed183174e33 100644
+index 3d1bd0672b5..186c6cc3346 100644
 --- a/apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
 +++ b/apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts
-@@ -38,8 +38,10 @@ import {
+@@ -38,9 +38,11 @@ import {
    agentAwarenessNotificationsReady,
    getAgentAwarenessRegistrationStatus,
    refreshActiveLiveActivityRemoteRegistration,
 +  refreshAgentAwarenessDirectRegistration,
    refreshAgentAwarenessRegistration,
    registerLiveActivityPushToken,
+   releaseAgentAwarenessRelayTokenProvider,
 +  setAgentAwarenessDirectTransport,
    setAgentAwarenessRelayTokenProvider,
    type AgentAwarenessRegistrationError,
    type AgentAwarenessRegistrationServices,
-@@ -854,4 +856,83 @@ describe("makeRelayDeviceRegistrationRequest", () => {
+@@ -1073,4 +1075,124 @@ describe("makeRelayDeviceRegistrationRequest", () => {
        }),
      );
    });
@@ -377,10 +431,51 @@ index 12c8f002421..ed183174e33 100644
 +      return Effect.gen(function* () {
 +        yield* runBackgroundOperations();
 +        expect(widgetMocks.start).toHaveBeenCalledTimes(1);
-+        expect(transport.registerLiveActivity).toHaveBeenCalledWith({
-+          deviceId: "device-1",
-+          activityPushToken: "la-token",
-+        });
++        expect(transport.registerLiveActivity).toHaveBeenCalledWith(
++          { deviceId: "device-1", activityPushToken: "la-token" },
++          null,
++        );
++      }).pipe(Effect.provide(layerRelayTest));
++    });
++
++    it.effect("follows the thread list's computer filter for the Live Activity", () => {
++      vi.mocked(loadPreferences).mockResolvedValue({} as Preferences);
++      const selected = "env-2" as EnvironmentId;
++      const row = {
++        title: "T3 Code",
++        subtitle: "1 running",
++        activeCount: 1,
++        updatedAt: "2026-10-15T10:00:00.000Z",
++        activities: [],
++      };
++      const transport = directTransport();
++      setAgentAwarenessDirectTransport(transport);
++      return Effect.gen(function* () {
++        yield* runBackgroundOperations();
++        transport.registerDevice.mockClear();
++        transport.readSnapshot.mockResolvedValue({
++          aggregate: { ...row, title: "All" },
++          liveActivityAggregate: { ...row, title: "Selected" },
++        } as never);
++        widgetMocks.start.mockReturnValue({
++          getId: () => "activity-2",
++          getPushToken: vi.fn(() => Promise.resolve("la-token")),
++          addPushTokenListener: vi.fn(),
++          end: vi.fn(() => Promise.resolve()),
++        } as never);
++        environmentConfigsMock.selected = selected;
++        environmentConfigsMock.listener?.(selected);
++        yield* runBackgroundOperations();
++        expect(transport.registerDevice).toHaveBeenCalledTimes(1);
++        expect(transport.readSnapshot).toHaveBeenLastCalledWith(selected);
++        expect(widgetMocks.start).toHaveBeenCalledWith(
++          expect.objectContaining({ title: "Selected" }),
++          expect.anything(),
++        );
++        expect(transport.registerLiveActivity).toHaveBeenCalledWith(
++          { deviceId: "device-1", activityPushToken: "la-token" },
++          selected,
++        );
 +      }).pipe(Effect.provide(layerRelayTest));
 +    });
 +
@@ -396,10 +491,10 @@ index 12c8f002421..ed183174e33 100644
 +  });
  });
 diff --git a/apps/mobile/src/features/agent-awareness/remoteRegistration.ts b/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
-index e8f5ba28c24..a098a62ebaa 100644
+index 3eb32ceb2e7..39732ed342b 100644
 --- a/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
 +++ b/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
-@@ -66,6 +66,9 @@ const AgentAwarenessOperation = Schema.Literals([
+@@ -69,6 +69,9 @@ const AgentAwarenessOperation = Schema.Literals([
    "load-live-activity-prime-preferences",
    "prime-live-activity",
    "clear-registration-record",
@@ -409,7 +504,7 @@ index e8f5ba28c24..a098a62ebaa 100644
  ]);
  
  export class AgentAwarenessOperationError extends Schema.TaggedError<AgentAwarenessOperationError>()(
-@@ -142,6 +145,7 @@ export function subscribeAgentAwarenessRegistrationStatus(listener: () => void):
+@@ -161,6 +164,7 @@ export function subscribeAgentAwarenessRegistrationStatus(listener: () => void):
    };
  }
  let activeLiveActivityRegistrationRetry: ReturnType<typeof setTimeout> | null = null;
@@ -417,14 +512,19 @@ index e8f5ba28c24..a098a62ebaa 100644
  let relayTokenProvider: (() => Promise<string | null>) | null = null;
  let relayTokenProviderIdentity: string | null = null;
  let deviceRegistrationGeneration = 0;
-@@ -191,6 +195,51 @@ function canRegisterPushNotifications(): boolean {
+@@ -210,6 +214,61 @@ function canRegisterPushNotifications(): boolean {
    return Platform.OS === "ios" || Platform.OS === "android";
  }
  
 +export interface AgentAwarenessDirectTransport {
 +  readonly registerDevice: (body: RelayDeviceRegistrationRequest) => Promise<number>;
-+  readonly registerLiveActivity: (body: RelayLiveActivityRegistrationRequest) => Promise<boolean>;
-+  readonly readSnapshot: () => Promise<RelayAgentActivitySnapshotResponse | null>;
++  readonly registerLiveActivity: (
++    body: RelayLiveActivityRegistrationRequest,
++    environmentId: EnvironmentId | null,
++  ) => Promise<boolean>;
++  readonly readSnapshot: (
++    environmentId: EnvironmentId | null,
++  ) => Promise<RelayAgentActivitySnapshotResponse | null>;
 +}
 +
 +function hasRegistrationTransport(): boolean {
@@ -440,6 +540,8 @@ index e8f5ba28c24..a098a62ebaa 100644
 +  pendingDeviceRegistration = null;
 +  registeredActivityPushTokens.clear();
 +  if (!transport) {
++    stopEnvironmentListener?.();
++    stopEnvironmentListener = null;
 +    pushTokenSubscription?.remove();
 +    pushTokenSubscription = null;
 +    appStateSubscription?.remove();
@@ -459,7 +561,10 @@ index e8f5ba28c24..a098a62ebaa 100644
 +  ensurePushTokenListener();
 +  ensureAppStateListener();
 +  registeredActivityPushTokens.clear();
-+  enqueueDeviceRegistration({}, "direct device registration failed", { afterActive: true });
++  ensureEnvironmentListener();
++  if (!pendingFilterChange || pendingFilterChange === "snapshot") {
++    enqueueDeviceRegistration({}, "direct device registration failed", { afterActive: true });
++  }
 +  runRegistrationInBackground(
 +    refreshActiveLiveActivityRemoteRegistration(),
 +    "direct live activity registration failed",
@@ -469,7 +574,34 @@ index e8f5ba28c24..a098a62ebaa 100644
  function shouldRegisterAgentAwarenessDeviceForProvider(
    previousIdentity: string | null,
    identity: string | undefined,
-@@ -202,6 +251,7 @@ export function setAgentAwarenessRelayTokenProvider(
+@@ -217,10 +276,34 @@ function shouldRegisterAgentAwarenessDeviceForProvider(
+   return identity === undefined || identity !== previousIdentity;
+ }
+ 
++function ensureEnvironmentListener(): void {
++  if (!canRegisterRemoteLiveActivities() || stopEnvironmentListener) return;
++  const current = appAtomRegistry.get(liveActivityEnvironmentAtom);
++  if (activityEnvironment === undefined) activityEnvironment = current ?? null;
++  const applyFilter = (next: EnvironmentId | null | undefined) => {
++    if (next === undefined || (next === activityEnvironment && !provisionalFilter)) return false;
++    provisionalFilter = false;
++    activityEnvironment = next;
++    activityRefreshes++;
++    observedActivityIds.clear();
++    pendingFilterChange = endLocalLiveActivities("live activity filter cleanup failed");
++    return true;
++  };
++  applyFilter(current);
++  stopEnvironmentListener = appAtomRegistry.subscribe(liveActivityEnvironmentAtom, (next) => {
++    if (!applyFilter(next)) return;
++    runRegistrationInBackground(
++      refreshActiveLiveActivityRemoteRegistration(),
++      "live activity filter refresh failed",
++    );
++  });
++}
++
+ export function setAgentAwarenessRelayTokenProvider(
    provider: (() => Promise<string | null>) | null,
    identity?: string,
  ): void {
@@ -477,15 +609,44 @@ index e8f5ba28c24..a098a62ebaa 100644
    const isExistingIdentity =
      provider !== null &&
      !shouldRegisterAgentAwarenessDeviceForProvider(relayTokenProviderIdentity, identity);
-@@ -257,6 +307,7 @@ export function setAgentAwarenessRelayTokenProvider(
+@@ -267,27 +350,7 @@ export function setAgentAwarenessRelayTokenProvider(
+   }
+   ensurePushTokenListener();
+   ensureAppStateListener();
+-  if (canRegisterRemoteLiveActivities() && !stopEnvironmentListener) {
+-    const current = appAtomRegistry.get(liveActivityEnvironmentAtom);
+-    if (activityEnvironment === undefined) activityEnvironment = current ?? null;
+-    const applyFilter = (next: EnvironmentId | null | undefined) => {
+-      if (next === undefined || (next === activityEnvironment && !provisionalFilter)) return false;
+-      provisionalFilter = false;
+-      activityEnvironment = next;
+-      activityRefreshes++;
+-      observedActivityIds.clear();
+-      pendingFilterChange = endLocalLiveActivities("live activity filter cleanup failed");
+-      return true;
+-    };
+-    applyFilter(current);
+-    stopEnvironmentListener = appAtomRegistry.subscribe(liveActivityEnvironmentAtom, (next) => {
+-      if (!applyFilter(next)) return;
+-      runRegistrationInBackground(
+-        refreshActiveLiveActivityRemoteRegistration(),
+-        "live activity filter refresh failed",
+-      );
+-    });
+-  }
++  ensureEnvironmentListener();
+   runRegistrationInBackground(
+     refreshActiveLiveActivityRemoteRegistration(),
+     "active live activity registration after cloud sign-in failed",
+@@ -305,6 +368,7 @@ export function setAgentAwarenessRelayTokenProvider(
  
  // Provider remounts retain a valid relay registration; teardown must preserve it and lock-screen activities.
  export function releaseAgentAwarenessRelayTokenProvider(): void {
 +  if (directTransport) return;
+   stopEnvironmentListener?.();
+   stopEnvironmentListener = null;
    relayTokenProvider = null;
-   relayTokenProviderIdentity = null;
-   deviceRegistrationGeneration++;
-@@ -398,6 +449,18 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
+@@ -449,6 +513,18 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
    if (expectedGeneration !== deviceRegistrationGeneration) {
      return;
    }
@@ -504,7 +665,7 @@ index e8f5ba28c24..a098a62ebaa 100644
    const relayConfig = readRelayConfig();
    if (!relayConfig) {
      setRegistrationStatus("unknown");
-@@ -518,7 +581,7 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
+@@ -569,7 +645,7 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
    readonly threadTitle: string;
    readonly projectTitle: string;
  }): void {
@@ -513,14 +674,14 @@ index e8f5ba28c24..a098a62ebaa 100644
      return;
    }
    if (!environmentPublishesAgentActivity(input.environmentId)) {
-@@ -585,6 +648,17 @@ const readAgentActivitySnapshot: () => Effect.Effect<
+@@ -643,6 +719,17 @@ const readAgentActivitySnapshot: (
    ManagedRelay.ManagedRelayClient
  > = Effect.fn("remoteRegistration.readAgentActivitySnapshot")(
-   function* () {
+   function* (environmentId) {
 +    if (directTransport) {
 +      const transport = directTransport;
 +      return yield* Effect.tryPromise({
-+        try: () => transport.readSnapshot(),
++        try: () => transport.readSnapshot(environmentId),
 +        catch: (cause) =>
 +          new AgentAwarenessOperationError({
 +            operation: "read-agent-activity-snapshot-direct",
@@ -531,14 +692,14 @@ index e8f5ba28c24..a098a62ebaa 100644
      if (!readRelayConfig()) return null;
      const token = yield* relayToken("read-live-activity-registration-relay-token");
      if (!token) {
-@@ -605,6 +679,14 @@ const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLive
+@@ -666,6 +753,14 @@ const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLive
    function* (
      body: RelayLiveActivityRegistrationRequest,
    ): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, ManagedRelay.ManagedRelayClient> {
 +    if (directTransport) {
 +      const transport = directTransport;
 +      return yield* Effect.tryPromise({
-+        try: () => transport.registerLiveActivity(body),
++        try: () => transport.registerLiveActivity(body, selectedEnvironment()),
 +        catch: (cause) =>
 +          new AgentAwarenessOperationError({ operation: "register-live-activity-direct", cause }),
 +      });
@@ -546,7 +707,7 @@ index e8f5ba28c24..a098a62ebaa 100644
      if (!readRelayConfig()) return false;
      const token = yield* relayToken("read-live-activity-registration-relay-token");
      if (!token) {
-@@ -620,6 +702,13 @@ const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLive
+@@ -681,6 +776,13 @@ const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLive
    },
  );
  
@@ -560,7 +721,7 @@ index e8f5ba28c24..a098a62ebaa 100644
  function logRegistrationError(context: string, error: unknown): void {
    if (!__DEV__) {
      return;
-@@ -695,9 +784,14 @@ function startPendingDeviceRegistration(): void {
+@@ -756,9 +858,14 @@ function startPendingDeviceRegistration(): void {
    })();
  }
  
@@ -576,7 +737,7 @@ index e8f5ba28c24..a098a62ebaa 100644
      !registrationAddsInformation(activeDeviceRegistration.input, input)
    ) {
      return;
-@@ -909,6 +1003,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
+@@ -982,6 +1089,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
      clearTimeout(activeLiveActivityRegistrationRetry);
      activeLiveActivityRegistrationRetry = null;
    }
@@ -584,7 +745,7 @@ index e8f5ba28c24..a098a62ebaa 100644
    relayTokenProvider = null;
    relayTokenProviderIdentity = null;
    deviceRegistrationGeneration++;
-@@ -1051,7 +1146,7 @@ const registerLiveActivityPushTokenValue = Effect.fn(
+@@ -1126,7 +1234,7 @@ const registerLiveActivityPushTokenValue = Effect.fn(
  });
  
  function scheduleActiveLiveActivityRegistrationRetry(): void {
@@ -593,7 +754,7 @@ index e8f5ba28c24..a098a62ebaa 100644
      return;
    }
  
-@@ -1067,7 +1162,7 @@ function scheduleActiveLiveActivityRegistrationRetry(): void {
+@@ -1142,14 +1250,14 @@ function scheduleActiveLiveActivityRegistrationRetry(): void {
  export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
    "remoteRegistration.refreshActiveLiveActivityRemoteRegistration",
  )(function* (): Effect.fn.Return<void, never, AgentAwarenessRegistrationServices> {
@@ -602,16 +763,14 @@ index e8f5ba28c24..a098a62ebaa 100644
      return;
    }
  
-@@ -1077,7 +1172,8 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
-   // shown or primed.
    const generation = deviceRegistrationGeneration;
-   const isCurrentAccount = () =>
--    relayTokenProvider !== null && deviceRegistrationGeneration === generation;
-+    (directTransport !== null || relayTokenProvider !== null) &&
-+    deviceRegistrationGeneration === generation;
-   let read = 0;
-   const isNewestRead = () => isCurrentAccount() && read === widgetSnapshotReads;
-   const refreshWidget = Effect.gen(function* () {
+   const refresh = ++activityRefreshes;
+   const isCurrent = () =>
+-    relayTokenProvider !== null &&
++    hasRegistrationTransport() &&
+     deviceRegistrationGeneration === generation &&
+     refresh === activityRefreshes;
+   // A retry must commit the new scope before a replacement card can receive pushes.
 diff --git a/apps/mobile/src/features/settings/DirectPushSettingsNotificationsRouteScreen.tsx b/apps/mobile/src/features/settings/DirectPushSettingsNotificationsRouteScreen.tsx
 new file mode 100644
 index 00000000000..71ea6aaf6b7
