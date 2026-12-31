@@ -2,6 +2,8 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2026-12-31 remove | iOS chat list: Computers section gone, status at the right as on web (Tim) | porting/current-port.md | patches-ios/0023
+- 2026-12-31 verify | #287 live on all four machines (nightly 7058); iOS build 202612311015 on TestFlight | status.md | #287
 - 2026-12-31 change | Patches ported to nightly 7058 with #67294's four fixes up to `4e0c2ace3b8a`; its rename to leads left out | porting/current-port.md | patches-tt/0044, 0045
 - 2026-12-31 change | iOS: captain figure twice as big over both lines, provider icon 18 pt (Tim: far too small) | porting/current-port.md | patches-ios/0023
 - 2026-12-30 change | iOS: captain figure and provider icon in the rows; thread bar has one view menu (Tim: like up.computer) | porting/current-port.md | patches-ios/0023, 0024
