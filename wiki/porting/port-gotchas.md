@@ -1,10 +1,13 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-30
+> Updated: 2026-12-31
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 7058: upstream dropped `getSubagentCount` (#69400), so `patches-tt/0044` no longer carries it; `HISTORY_ICON_LAYOUT` moved to nitro's `ThreadRowLines.tsx`.
+- 7058: #69634 made `onOpenChanges` on the details panel unconditional (multi-repo diffs); `0045` keeps that.
+- 7058: #69393 deleted the internals glossary and shortened `03_providers.md`; the captain rule is one bullet there.
 - 7032: #69072 caches rendered rows in `ThreadFind.ts` (`cacheRenderedRows`); the captains patch (`patches-tt/0044`) widens its rows with `SentRow`, or the server typecheck fails.
 - 7032: `ChatView.tsx` conflicts with `patches-tt/0044` and `0045`: keep upstream's change, then add the captain parts back.
 - 7019: #67905 shows Claude's context window itself; `patches-tt/0001` is deleted.
