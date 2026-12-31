@@ -5,6 +5,10 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 7085: #69686, Live Activity follows the computer filter; ios `0005` shares its listener (`ensureEnvironmentListener`).
+- 7085: #28688 borrows the weekly reset; the shared usage patch does it for both sources (`borrowWeeklyReset`).
+- 7085: #69647 moved the position rule to `positionInput`; `0044` places the captain's role items there.
+- 7085: `excludedChildIds` replaces `childShellsComplete`; `0044`'s panel reads `useExcludedSubagentIds`.
 - 7058: upstream dropped `getSubagentCount` (#69400), so `patches-tt/0044` no longer carries it; `HISTORY_ICON_LAYOUT` moved to nitro's `ThreadRowLines.tsx`.
 - 7058: #69634 made `onOpenChanges` on the details panel unconditional (multi-repo diffs); `0045` keeps that.
 - 7058: #69393 deleted the internals glossary and shortened `03_providers.md`; the captain rule is one bullet there.
