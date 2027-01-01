@@ -7,9 +7,9 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 
 ## Live
 - Patches on `main` cover the newest ported nightly: see [Current port](porting/current-port.md).
-- devbox1, devbox3 and the MacBook Pro run customized nightly 7085 since 2026-12-31; the Air still runs 7058 (offline). 7124 follows through `fleet` (`./t3code-customize status` tells the version).
+- devbox1, devbox3 and the MacBook Pro run customized nightly 7124 since 2027-01-01; the Air still runs 7058 (offline).
 - MacBook Air has `windowGlass` on since 2026-12-30 (backup `~/.t3/userdata/client-settings.json.bak-glass-20261230`).
-- TestFlight has iOS build 202612311839 (nightly 7085).
+- TestFlight has iOS build 202701011747 (nightly 7124, #291).
 - Theme "Up" (the look of up.computer, light and dark) is the environment theme `up` on devbox1 and both Macs.
 - Its source is gitignored `build/up-theme/` on devbox1, `publish.sh` there sets it. Tim's older theme `sable-matte-chatgpt` stays installed on the Macs. iOS has its own copy: `patches-ios/0022`.
 
