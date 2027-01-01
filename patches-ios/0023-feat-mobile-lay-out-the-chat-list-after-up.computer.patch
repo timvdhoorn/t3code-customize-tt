@@ -19,13 +19,13 @@ Look after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov)
  .../features/home/threadListSectionsOpen.ts   |  41 ++++
  .../keyboard/threadKeyboardShortcuts.ts       |   4 +-
  .../SettingsThreadRowsRouteScreen.tsx         |  10 +-
- .../src/features/threads/CaptainFigure.tsx    |  26 +++
+ .../src/features/threads/CaptainFigure.tsx    |  71 +++++++
  .../features/threads/phoneRowLayout.test.ts   |  32 ++++
  .../src/features/threads/phoneRowLayout.ts    |  41 ++++
- .../features/threads/thread-list-items.tsx    |  74 ++++++--
+ .../features/threads/thread-list-items.tsx    |  86 +++++++--
  .../threads/thread-list-scroll-anchor.ts      |   3 +
  .../src/features/threads/thread-row-layout.ts |   4 +-
- 14 files changed, 681 insertions(+), 170 deletions(-)
+ 14 files changed, 735 insertions(+), 173 deletions(-)
  delete mode 100644 apps/mobile/src/features/home/ThreadListFilters.tsx
  create mode 100644 apps/mobile/src/features/home/ThreadListPicks.tsx
  create mode 100644 apps/mobile/src/features/home/threadListSections.test.ts
@@ -870,39 +870,84 @@ index ca46781fd3a..8576d79fb6b 100644
                  transform: (current) => ({
 diff --git a/apps/mobile/src/features/threads/CaptainFigure.tsx b/apps/mobile/src/features/threads/CaptainFigure.tsx
 new file mode 100644
-index 00000000000..2dc60c08229
+index 00000000000..546409cfca8
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/CaptainFigure.tsx
-@@ -0,0 +1,26 @@
-+import { captainFigure, captainLook } from "@t3tools/client-runtime/state/captain-look";
-+import { useId } from "react";
-+import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
+@@ -0,0 +1,71 @@
++import { captainLook, captainPaint } from "@t3tools/client-runtime/state/captain-look";
++import {
++  CAPTAIN_VIEW_BOX,
++  captainStill,
++  createCaptainMotion,
++  type CaptainFrame,
++  type CaptainMood,
++  type CaptainMotion,
++} from "@t3tools/client-runtime/state/captain-motion";
++import { useRef, useState } from "react";
++import { useColorScheme } from "react-native";
++import Animated, {
++  useAnimatedProps,
++  useReducedMotion,
++  useSharedValue,
++} from "react-native-reanimated";
++import Svg, { Path } from "react-native-svg";
++
++import { useHomeRouteVisible } from "../home/home-route-visibility";
++
++const AnimatedPath = Animated.createAnimatedComponent(Path);
++const FRAME_SECONDS = 1 / 20;
++const clock = () => performance.now() / 1000;
 +
 +export function CaptainFigure(props: {
 +  readonly thread: Parameters<typeof captainLook>[0];
++  readonly mood: CaptainMood;
 +  readonly size: number;
 +}) {
-+  const gradient = useId();
-+  const { shape, color, eyes } = captainFigure(captainLook(props.thread));
++  const { mood, size } = props;
++  const { shape, color } = captainLook(props.thread);
++  const paint = captainPaint(color, useColorScheme() === "dark" ? "dark" : "light");
++  const reducedMotion = useReducedMotion();
++  const visible = useHomeRouteVisible();
++  const motion = useRef<CaptainMotion>(null);
++  const [first] = useState(() => captainStill(shape, mood, size));
++  const frame = useSharedValue(first);
++  const animate = (figure: Svg | null) => {
++    if (!figure) return;
++    if (reducedMotion) {
++      frame.set(captainStill(shape, mood, size));
++      return;
++    }
++    const current = motion.current ?? createCaptainMotion({ shape, mood, size }, clock());
++    motion.current = current;
++    current.update({ shape, mood }, clock());
++    let request = 0;
++    let shown: CaptainFrame | null = null;
++    let drawnAt = -FRAME_SECONDS;
++    const play = () => {
++      const now = clock();
++      if (now - drawnAt >= FRAME_SECONDS * 0.9) {
++        drawnAt = now;
++        const next = current.frame(now);
++        if (next !== shown) frame.set(next);
++        shown = next;
++      }
++      if (visible && current.moving()) request = requestAnimationFrame(play);
++    };
++    play();
++    return () => cancelAnimationFrame(request);
++  };
++  const body = useAnimatedProps(() => ({ d: frame.get().body }));
++  const eyes = useAnimatedProps(() => ({ d: frame.get().eyes }));
 +  return (
-+    <Svg width={props.size} height={props.size} viewBox={`6 ${shape.centerY - 58} 116 116`}>
-+      <Defs>
-+        <LinearGradient id={gradient} x1="0" y1="0" x2="0.85" y2="1">
-+          <Stop offset="0" stopColor={color.fill} />
-+          <Stop offset="1" stopColor={color.shade} />
-+        </LinearGradient>
-+      </Defs>
-+      <Path d={shape.path} fill={`url(#${gradient})`} />
-+      <G transform={`translate(${eyes.x} ${eyes.y})`}>
-+        <Rect x="47" y="60" width="12" height="26" rx="6" fill="#fff" />
-+        <Rect x="70" y="60" width="12" height="26" rx="6" fill="#fff" />
-+      </G>
++    <Svg ref={animate} width={size} height={size} viewBox={CAPTAIN_VIEW_BOX}>
++      <AnimatedPath d={first.body} animatedProps={body} fill={paint.body} />
++      <AnimatedPath d={first.eyes} animatedProps={eyes} fill={paint.eyes} />
 +    </Svg>
 +  );
 +}
 diff --git a/apps/mobile/src/features/threads/phoneRowLayout.test.ts b/apps/mobile/src/features/threads/phoneRowLayout.test.ts
 new file mode 100644
-index 00000000000..570b6f21458
+index 00000000000..e05856a4b5c
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/phoneRowLayout.test.ts
 @@ -0,0 +1,32 @@
@@ -931,16 +976,16 @@ index 00000000000..570b6f21458
 +        PHONE_DEFAULT_STORED_LAYOUT,
 +      ),
 +    );
-+    expect(ids(layout.top)).toEqual(["title", "agents", "time"]);
++    expect(ids(layout.top)).toEqual(["title", "time"]);
 +    expect([...layout.middle, ...layout.bottom]).toEqual([]);
 +    expect(ids(layout.hidden)).toEqual(
-+      expect.arrayContaining(["projectIcon", "projectName", "environment"]),
++      expect.arrayContaining(["projectIcon", "projectName", "environment", "agents"]),
 +    );
 +  });
 +});
 diff --git a/apps/mobile/src/features/threads/phoneRowLayout.ts b/apps/mobile/src/features/threads/phoneRowLayout.ts
 new file mode 100644
-index 00000000000..147328bb25a
+index 00000000000..788e1be2116
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/phoneRowLayout.ts
 @@ -0,0 +1,41 @@
@@ -974,7 +1019,7 @@ index 00000000000..147328bb25a
 +  const agents = shown.filter((token) => token.id === "agents");
 +  const time = shown.filter((token) => token.id === "time");
 +  const placed = new Set([...icon, ...agents, ...time]);
-+  const top = [...titleLine.filter((token) => !placed.has(token)), ...agents, ...time];
++  const top = [...titleLine.filter((token) => !placed.has(token)), ...time];
 +  const captain: SidebarRowLayout = {
 +    ...layout,
 +    top,
@@ -986,10 +1031,18 @@ index 00000000000..147328bb25a
 +  return captain;
 +}
 diff --git a/apps/mobile/src/features/threads/thread-list-items.tsx b/apps/mobile/src/features/threads/thread-list-items.tsx
-index 5c9c58163f0..95caab86ece 100644
+index 5c9c58163f0..8f68eafef32 100644
 --- a/apps/mobile/src/features/threads/thread-list-items.tsx
 +++ b/apps/mobile/src/features/threads/thread-list-items.tsx
-@@ -195,6 +195,8 @@ import {
+@@ -156,6 +156,7 @@ import {
+   type CaptainWorker,
+   withCaptainRequests,
+ } from "@t3tools/client-runtime/state/captain";
++import { captainMood } from "@t3tools/client-runtime/state/captain-motion";
+ import { moveThreadToCaptain, setThreadCaptain } from "./threadCaptainActions";
+ import {
+   canSettleSnoozedThread,
+@@ -195,6 +196,8 @@ import {
  } from "./ThreadHostPressureIcon";
  import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
  import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -998,16 +1051,16 @@ index 5c9c58163f0..95caab86ece 100644
  import { threadGroupOutlineLayout } from "./threadGroupOutlineLayout";
  import { useThreadListGlass } from "./useThreadListGlass";
  import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
-@@ -296,6 +298,8 @@ const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
+@@ -296,6 +299,8 @@ const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
  /** A row whose environment is checking in, so its content can be out of date. */
  const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
  const FADED_CARD_STYLE = { opacity: 0.55 } as const;
 +const ONE_LINE_TITLE_HEIGHT = 28;
-+const AGENT_ICON_SIZE = Platform.OS === "ios" ? 18 : 14;
++const AGENT_ICON_SIZE = Platform.OS === "ios" ? 16 : 14;
  const DONE_STATUS_LABEL: StatusLabel = {
    label: msg({ context: "thread status, turn finished" })`Done`,
    icon: "checkmark.circle.fill",
-@@ -1482,7 +1486,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
+@@ -1482,7 +1487,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                  ) : (
                    <View>
                      <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
@@ -1018,7 +1071,7 @@ index 5c9c58163f0..95caab86ece 100644
                        <View className="ml-5 h-px bg-border-subtle" />
                      ) : null}
                    </View>
-@@ -2530,6 +2536,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2530,6 +2537,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
    const showsError =
      (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
    const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
@@ -1026,7 +1079,7 @@ index 5c9c58163f0..95caab86ece 100644
    const statusNode = pendingSync ? (
      <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
    ) : showsWoke ? (
-@@ -2559,7 +2566,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2559,7 +2567,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
      selectionMode &&
      !grouped &&
      Boolean(props.project) &&
@@ -1038,11 +1091,15 @@ index 5c9c58163f0..95caab86ece 100644
    const checkboxSize =
      replacesProjectIcon ||
      (selectionMode && variant !== "card" && !inFolder && Boolean(props.project))
-@@ -2599,11 +2609,19 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2599,11 +2610,23 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
      </View>
    ) : null;
  
 -  const cardContent = (
++  const captainAgents =
++    thread.captain && !rowLayout.hidden.some((token) => token.id === "agents")
++      ? threadRowItemNode({ id: "agents", form: null, key: "agents" }, rowItemContent, m)
++      : null;
 +  const cardLines = (
      <ThreadRowLines
        content={rowItemContent}
@@ -1061,7 +1118,33 @@ index 5c9c58163f0..95caab86ece 100644
        error={
          showsError
            ? {
-@@ -2674,6 +2692,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2652,15 +2675,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+             query={props.searchQuery ?? ""}
+             selected={selected}
+           />
+-        ) : captainLine ? (
++        ) : captainLine || captainAgents ? (
+           <View className="flex-row items-center gap-2">
+             <Text
+               className={cn("min-w-0 flex-1 text-xs", rowItemContent.tone.time)}
+               numberOfLines={1}
+             >
+-              {captainLine.text}
++              {captainLine?.text}
+             </Text>
+-            {captainLine.working > 0 ? (
++            {captainLine && captainLine.working > 0 ? (
+               <View className="flex-row items-center gap-1">
+                 <SymbolView name="robot" size={12} tintColorClassName={rowItemContent.tone.icon} />
+                 <Text className={cn("text-xs tabular-nums", rowItemContent.tone.text)}>
+@@ -2668,12 +2691,29 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+                 </Text>
+               </View>
+             ) : null}
++            {captainAgents}
+           </View>
+         ) : null
+       }
      />
    );
  
@@ -1072,7 +1155,7 @@ index 5c9c58163f0..95caab86ece 100644
 +        {replacesProjectIcon ? (
 +          selectionCheckbox
 +        ) : (
-+          <CaptainFigure thread={thread} size={figureSize} />
++          <CaptainFigure thread={thread} mood={captainMood(status, ownStatus)} size={figureSize} />
 +        )}
 +      </View>
 +      <View className="min-w-0 flex-1">{cardLines}</View>
@@ -1084,7 +1167,7 @@ index 5c9c58163f0..95caab86ece 100644
    // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
    // Not collapsable: without an opacity Android drops the native view, and a quick change back can
    // leave the row's old status text on screen under the new one.
-@@ -2814,6 +2848,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2814,6 +2854,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
            <View>
              <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
              {THREAD_LIST_ROW_DIVIDERS &&
@@ -1092,7 +1175,7 @@ index 5c9c58163f0..95caab86ece 100644
              props.showTrailingDivider !== false &&
              (!grouped || props.groupEnd) ? (
                <View className="ml-5 h-px bg-border-subtle" />
-@@ -2841,7 +2876,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2841,7 +2882,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
            collapsable={false}
            style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
            className={cn(
@@ -1102,7 +1185,7 @@ index 5c9c58163f0..95caab86ece 100644
              inFolder
                ? cn(
                    "min-h-[38px] py-1.5",
-@@ -2885,7 +2921,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2885,7 +2927,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
              >
                {thread.title}
              </Text>
@@ -1113,7 +1196,7 @@ index 5c9c58163f0..95caab86ece 100644
                <Text
                  className={cn(
                    "text-xs",
-@@ -3309,7 +3347,7 @@ export function threadRowItemNode(
+@@ -3309,7 +3353,7 @@ export function threadRowItemNode(
            <ProviderInstanceIcon
              iconUrl={agents.iconUrl}
              provider={agents.instance.driverKind}
@@ -1122,7 +1205,7 @@ index 5c9c58163f0..95caab86ece 100644
              displayName={agents.instance.displayName}
              accentColor={agents.instance.accentColor}
              showBadge={agents.instance.showBadge}
-@@ -3352,6 +3390,12 @@ const isTextItem = (token: SidebarRowToken) =>
+@@ -3352,6 +3396,12 @@ const isTextItem = (token: SidebarRowToken) =>
  
  const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
  
@@ -1135,7 +1218,7 @@ index 5c9c58163f0..95caab86ece 100644
  /** The lines of a thread card, laid out as `layout` says. */
  export function ThreadRowLines(props: {
    readonly content: ThreadRowItemContent;
-@@ -3373,6 +3417,7 @@ export function ThreadRowLines(props: {
+@@ -3373,6 +3423,7 @@ export function ThreadRowLines(props: {
      VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
    const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
    const nodes = new Map<SidebarRowToken, ReactNode>();
@@ -1143,7 +1226,7 @@ index 5c9c58163f0..95caab86ece 100644
    const itemNode = (token: SidebarRowToken) => {
      if (nodes.has(token)) return nodes.get(token);
      const node =
-@@ -3416,7 +3461,7 @@ export function ThreadRowLines(props: {
+@@ -3416,7 +3467,7 @@ export function ThreadRowLines(props: {
        layout[titleLine].findIndex((token) => token.id === "title"),
      )
      .some((token) => token.id === "projectIcon" && content.project)
@@ -1152,7 +1235,7 @@ index 5c9c58163f0..95caab86ece 100644
      : 0;
    const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
      tokens.map((token) => {
-@@ -3454,13 +3499,18 @@ export function ThreadRowLines(props: {
+@@ -3454,13 +3505,18 @@ export function ThreadRowLines(props: {
            <View key={line}>
              <View
                className={cn(
