@@ -11,21 +11,25 @@ and a captain two, after its figure: its title and what it is doing.
 
 Look after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov)
 ---
- apps/mobile/src/features/home/HomeScreen.tsx  | 122 +++++++++---
- .../src/features/home/ThreadListFilters.tsx   | 123 ------------
- .../src/features/home/ThreadListPicks.tsx     | 178 ++++++++++++++++++
- .../features/home/threadListSections.test.ts  | 120 ++++++++++++
+ apps/mobile/src/features/home/HomeScreen.tsx  | 122 ++++++++---
+ .../src/features/home/ThreadListFilters.tsx   | 123 -----------
+ .../src/features/home/ThreadListPicks.tsx     | 178 ++++++++++++++++
+ .../features/home/threadListSections.test.ts  | 120 +++++++++++
  .../src/features/home/threadListSections.ts   |  73 +++++++
  .../features/home/threadListSectionsOpen.ts   |  41 ++++
  .../keyboard/threadKeyboardShortcuts.ts       |   4 +-
  .../SettingsThreadRowsRouteScreen.tsx         |  10 +-
- .../src/features/threads/CaptainFigure.tsx    |  71 +++++++
- .../features/threads/phoneRowLayout.test.ts   |  32 ++++
+ .../src/features/threads/CaptainFigure.tsx    | 182 ++++++++++++++++
+ .../features/threads/phoneRowLayout.test.ts   |  32 +++
  .../src/features/threads/phoneRowLayout.ts    |  41 ++++
- .../features/threads/thread-list-items.tsx    |  86 +++++++--
+ .../features/threads/thread-list-items.tsx    |  90 ++++++--
  .../threads/thread-list-scroll-anchor.ts      |   3 +
  .../src/features/threads/thread-row-layout.ts |   4 +-
- 14 files changed, 735 insertions(+), 173 deletions(-)
+ packages/client-runtime/package.json          |   1 +
+ .../src/state/captainLayers.test.ts           |  74 +++++++
+ .../client-runtime/src/state/captainLayers.ts | 194 ++++++++++++++++++
+ .../client-runtime/src/state/captainMotion.ts |  31 +--
+ 18 files changed, 1135 insertions(+), 188 deletions(-)
  delete mode 100644 apps/mobile/src/features/home/ThreadListFilters.tsx
  create mode 100644 apps/mobile/src/features/home/ThreadListPicks.tsx
  create mode 100644 apps/mobile/src/features/home/threadListSections.test.ts
@@ -34,6 +38,8 @@ Look after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov)
  create mode 100644 apps/mobile/src/features/threads/CaptainFigure.tsx
  create mode 100644 apps/mobile/src/features/threads/phoneRowLayout.test.ts
  create mode 100644 apps/mobile/src/features/threads/phoneRowLayout.ts
+ create mode 100644 packages/client-runtime/src/state/captainLayers.test.ts
+ create mode 100644 packages/client-runtime/src/state/captainLayers.ts
 
 diff --git a/apps/mobile/src/features/home/HomeScreen.tsx b/apps/mobile/src/features/home/HomeScreen.tsx
 index 4d410e39192..7a65c6fdaca 100644
@@ -870,80 +876,191 @@ index ca46781fd3a..8576d79fb6b 100644
                  transform: (current) => ({
 diff --git a/apps/mobile/src/features/threads/CaptainFigure.tsx b/apps/mobile/src/features/threads/CaptainFigure.tsx
 new file mode 100644
-index 00000000000..546409cfca8
+index 00000000000..ba630a75e64
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/CaptainFigure.tsx
-@@ -0,0 +1,71 @@
-+import { captainLook, captainPaint } from "@t3tools/client-runtime/state/captain-look";
+@@ -0,0 +1,182 @@
 +import {
-+  CAPTAIN_VIEW_BOX,
-+  captainStill,
-+  createCaptainMotion,
-+  type CaptainFrame,
-+  type CaptainMood,
-+  type CaptainMotion,
-+} from "@t3tools/client-runtime/state/captain-motion";
-+import { useRef, useState } from "react";
-+import { useColorScheme } from "react-native";
-+import Animated, {
-+  useAnimatedProps,
-+  useReducedMotion,
-+  useSharedValue,
-+} from "react-native-reanimated";
++  captainTrack,
++  type CaptainKey,
++  type CaptainPose,
++  type CaptainTrack,
++} from "@t3tools/client-runtime/state/captain-layers";
++import { captainLook, captainPaint } from "@t3tools/client-runtime/state/captain-look";
++import { CAPTAIN_VIEW_BOX, type CaptainMood } from "@t3tools/client-runtime/state/captain-motion";
++import { useState } from "react";
++import { Animated, Easing, StyleSheet, useColorScheme, View } from "react-native";
++import { useReducedMotion } from "react-native-reanimated";
 +import Svg, { Path } from "react-native-svg";
 +
 +import { useHomeRouteVisible } from "../home/home-route-visibility";
 +
-+const AnimatedPath = Animated.createAnimatedComponent(Path);
-+const FRAME_SECONDS = 1 / 20;
++const VIEW_BOX_SIZE = 260;
++const EYES = ["left", "right"];
++const DOTS = ["left", "middle", "right"];
 +const clock = () => performance.now() / 1000;
++
++function poseStyle(
++  progress: Animated.Value,
++  keys: ReadonlyArray<CaptainKey>,
++  poseOf: (key: CaptainKey) => CaptainPose,
++  unit: number,
++) {
++  const poses = keys.map(poseOf);
++  const inputRange = keys.map(({ at }) => at);
++  const length = (field: "x" | "y") =>
++    progress.interpolate({ inputRange, outputRange: poses.map((pose) => pose[field] * unit) });
++  const angle = (field: "rotate" | "skewX") =>
++    progress.interpolate({
++      inputRange,
++      outputRange: poses.map((pose) => `${pose[field].toFixed(5)}rad`),
++    });
++  const amount = (field: "scaleX" | "scaleY" | "opacity") =>
++    progress.interpolate({ inputRange, outputRange: poses.map((pose) => pose[field]) });
++  return {
++    opacity: amount("opacity"),
++    transform: [
++      { translateX: length("x") },
++      { translateY: length("y") },
++      { rotate: angle("rotate") },
++      { skewX: angle("skewX") },
++      { scaleX: amount("scaleX") },
++      { scaleY: amount("scaleY") },
++    ],
++  };
++}
++
++function CaptainLayers(props: {
++  readonly track: CaptainTrack;
++  readonly moving: boolean;
++  readonly size: number;
++  readonly paint: ReturnType<typeof captainPaint>;
++}) {
++  const { track, moving, size, paint } = props;
++  const unit = size / VIEW_BOX_SIZE;
++  const [layers] = useState(() => {
++    const progress = new Animated.Value(0);
++    const keys =
++      track.keys.length > 1 ? track.keys : [track.keys[0]!, { ...track.keys[0]!, at: 1 }];
++    return {
++      progress,
++      body: poseStyle(progress, keys, (key) => key.body, unit),
++      eyes: track.eyes.map((path, index) => ({
++        id: EYES[index]!,
++        path,
++        style: poseStyle(progress, keys, (key) => key.eyes[index]!, unit),
++      })),
++      dots: track.showsDots
++        ? DOTS.map((id, index) => ({
++            id,
++            style: poseStyle(progress, keys, (key) => key.dots[index]!, unit),
++          }))
++        : [],
++    };
++  });
++  const dot = track.dotRadius * 2 * unit;
++  const play = (figure: unknown) => {
++    if (!figure || !moving) return;
++    const to = (seconds: number, duration: number) =>
++      Animated.timing(layers.progress, {
++        toValue: seconds,
++        duration: duration * 1000,
++        easing: Easing.linear,
++        useNativeDriver: true,
++        isInteraction: false,
++      });
++    const loop = () => Animated.loop(to(track.intro + track.loop, track.loop));
++    let running = track.intro > 0 ? to(track.intro, track.intro) : loop();
++    running.start(({ finished }) => {
++      if (!finished || track.intro === 0 || track.loop === 0) return;
++      running = loop();
++      running.start();
++    });
++    return () => running.stop();
++  };
++  return (
++    <View ref={play} pointerEvents="none" style={{ width: size, height: size }}>
++      {layers.dots.map(({ id, style }) => (
++        <Animated.View
++          key={id}
++          style={[
++            {
++              position: "absolute",
++              left: (size - dot) / 2,
++              top: (size - dot) / 2,
++              width: dot,
++              height: dot,
++              borderRadius: dot / 2,
++              backgroundColor: paint.body,
++            },
++            style,
++          ]}
++        />
++      ))}
++      <Animated.View style={[StyleSheet.absoluteFill, layers.body]}>
++        <Svg width={size} height={size} viewBox={CAPTAIN_VIEW_BOX}>
++          <Path d={track.body} fill={paint.body} />
++        </Svg>
++        {layers.eyes.map(({ id, path, style }) => (
++          <Animated.View key={id} style={[StyleSheet.absoluteFill, style]}>
++            <Svg width={size} height={size} viewBox={CAPTAIN_VIEW_BOX}>
++              <Path d={path} fill={paint.eyes} />
++            </Svg>
++          </Animated.View>
++        ))}
++      </Animated.View>
++    </View>
++  );
++}
 +
 +export function CaptainFigure(props: {
 +  readonly thread: Parameters<typeof captainLook>[0];
 +  readonly mood: CaptainMood;
 +  readonly size: number;
++  readonly visible: boolean;
 +}) {
 +  const { mood, size } = props;
 +  const { shape, color } = captainLook(props.thread);
 +  const paint = captainPaint(color, useColorScheme() === "dark" ? "dark" : "light");
 +  const reducedMotion = useReducedMotion();
-+  const visible = useHomeRouteVisible();
-+  const motion = useRef<CaptainMotion>(null);
-+  const [first] = useState(() => captainStill(shape, mood, size));
-+  const frame = useSharedValue(first);
-+  const animate = (figure: Svg | null) => {
-+    if (!figure) return;
-+    if (reducedMotion) {
-+      frame.set(captainStill(shape, mood, size));
-+      return;
-+    }
-+    const current = motion.current ?? createCaptainMotion({ shape, mood, size }, clock());
-+    motion.current = current;
-+    current.update({ shape, mood }, clock());
-+    let request = 0;
-+    let shown: CaptainFrame | null = null;
-+    let drawnAt = -FRAME_SECONDS;
-+    const play = () => {
-+      const now = clock();
-+      if (now - drawnAt >= FRAME_SECONDS * 0.9) {
-+        drawnAt = now;
-+        const next = current.frame(now);
-+        if (next !== shown) frame.set(next);
-+        shown = next;
-+      }
-+      if (visible && current.moving()) request = requestAnimationFrame(play);
-+    };
-+    play();
-+    return () => cancelAnimationFrame(request);
-+  };
-+  const body = useAnimatedProps(() => ({ d: frame.get().body }));
-+  const eyes = useAnimatedProps(() => ({ d: frame.get().eyes }));
++  const moving = props.visible && !reducedMotion;
++  const start = (from?: Parameters<typeof captainTrack>[1]) => ({
++    shape,
++    mood,
++    size,
++    moving,
++    startedAt: clock(),
++    track: captainTrack({ shape, mood, size }, from),
++  });
++  const [shown, setShown] = useState(() => ({ ...start(), turn: 0 }));
++  if (
++    shown.shape !== shape ||
++    shown.mood !== mood ||
++    shown.size !== size ||
++    shown.moving !== moving
++  ) {
++    setShown({
++      ...start(
++        moving && shown.moving && shown.shape === shape
++          ? { mood: shown.mood, seconds: clock() - shown.startedAt }
++          : undefined,
++      ),
++      turn: shown.turn + 1,
++    });
++  }
 +  return (
-+    <Svg ref={animate} width={size} height={size} viewBox={CAPTAIN_VIEW_BOX}>
-+      <AnimatedPath d={first.body} animatedProps={body} fill={paint.body} />
-+      <AnimatedPath d={first.eyes} animatedProps={eyes} fill={paint.eyes} />
-+    </Svg>
++    <CaptainLayers
++      key={shown.turn}
++      track={shown.track}
++      moving={shown.moving && (shown.track.intro > 0 || shown.track.loop > 0)}
++      size={shown.size}
++      paint={paint}
++    />
 +  );
++}
++
++export function CaptainRowFigure(props: Omit<Parameters<typeof CaptainFigure>[0], "visible">) {
++  return <CaptainFigure {...props} visible={useHomeRouteVisible()} />;
 +}
 diff --git a/apps/mobile/src/features/threads/phoneRowLayout.test.ts b/apps/mobile/src/features/threads/phoneRowLayout.test.ts
 new file mode 100644
@@ -1031,7 +1148,7 @@ index 00000000000..788e1be2116
 +  return captain;
 +}
 diff --git a/apps/mobile/src/features/threads/thread-list-items.tsx b/apps/mobile/src/features/threads/thread-list-items.tsx
-index 5c9c58163f0..8f68eafef32 100644
+index 5c9c58163f0..69ba77a2a19 100644
 --- a/apps/mobile/src/features/threads/thread-list-items.tsx
 +++ b/apps/mobile/src/features/threads/thread-list-items.tsx
 @@ -156,6 +156,7 @@ import {
@@ -1046,7 +1163,7 @@ index 5c9c58163f0..8f68eafef32 100644
  } from "./ThreadHostPressureIcon";
  import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
  import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
-+import { CaptainFigure } from "./CaptainFigure";
++import { CaptainRowFigure } from "./CaptainFigure";
 +import { captainRowLayout } from "./phoneRowLayout";
  import { threadGroupOutlineLayout } from "./threadGroupOutlineLayout";
  import { useThreadListGlass } from "./useThreadListGlass";
@@ -1137,7 +1254,7 @@ index 5c9c58163f0..8f68eafef32 100644
                <View className="flex-row items-center gap-1">
                  <SymbolView name="robot" size={12} tintColorClassName={rowItemContent.tone.icon} />
                  <Text className={cn("text-xs tabular-nums", rowItemContent.tone.text)}>
-@@ -2668,12 +2691,29 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2668,12 +2691,33 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                  </Text>
                </View>
              ) : null}
@@ -1155,7 +1272,11 @@ index 5c9c58163f0..8f68eafef32 100644
 +        {replacesProjectIcon ? (
 +          selectionCheckbox
 +        ) : (
-+          <CaptainFigure thread={thread} mood={captainMood(status, ownStatus)} size={figureSize} />
++          <CaptainRowFigure
++            thread={thread}
++            mood={captainMood(status, ownStatus)}
++            size={figureSize}
++          />
 +        )}
 +      </View>
 +      <View className="min-w-0 flex-1">{cardLines}</View>
@@ -1167,7 +1288,7 @@ index 5c9c58163f0..8f68eafef32 100644
    // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
    // Not collapsable: without an opacity Android drops the native view, and a quick change back can
    // leave the row's old status text on screen under the new one.
-@@ -2814,6 +2854,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2814,6 +2858,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
            <View>
              <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
              {THREAD_LIST_ROW_DIVIDERS &&
@@ -1175,7 +1296,7 @@ index 5c9c58163f0..8f68eafef32 100644
              props.showTrailingDivider !== false &&
              (!grouped || props.groupEnd) ? (
                <View className="ml-5 h-px bg-border-subtle" />
-@@ -2841,7 +2882,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2841,7 +2886,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
            collapsable={false}
            style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
            className={cn(
@@ -1185,7 +1306,7 @@ index 5c9c58163f0..8f68eafef32 100644
              inFolder
                ? cn(
                    "min-h-[38px] py-1.5",
-@@ -2885,7 +2927,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2885,7 +2931,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
              >
                {thread.title}
              </Text>
@@ -1196,7 +1317,7 @@ index 5c9c58163f0..8f68eafef32 100644
                <Text
                  className={cn(
                    "text-xs",
-@@ -3309,7 +3353,7 @@ export function threadRowItemNode(
+@@ -3309,7 +3357,7 @@ export function threadRowItemNode(
            <ProviderInstanceIcon
              iconUrl={agents.iconUrl}
              provider={agents.instance.driverKind}
@@ -1205,7 +1326,7 @@ index 5c9c58163f0..8f68eafef32 100644
              displayName={agents.instance.displayName}
              accentColor={agents.instance.accentColor}
              showBadge={agents.instance.showBadge}
-@@ -3352,6 +3396,12 @@ const isTextItem = (token: SidebarRowToken) =>
+@@ -3352,6 +3400,12 @@ const isTextItem = (token: SidebarRowToken) =>
  
  const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
  
@@ -1218,7 +1339,7 @@ index 5c9c58163f0..8f68eafef32 100644
  /** The lines of a thread card, laid out as `layout` says. */
  export function ThreadRowLines(props: {
    readonly content: ThreadRowItemContent;
-@@ -3373,6 +3423,7 @@ export function ThreadRowLines(props: {
+@@ -3373,6 +3427,7 @@ export function ThreadRowLines(props: {
      VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
    const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
    const nodes = new Map<SidebarRowToken, ReactNode>();
@@ -1226,7 +1347,7 @@ index 5c9c58163f0..8f68eafef32 100644
    const itemNode = (token: SidebarRowToken) => {
      if (nodes.has(token)) return nodes.get(token);
      const node =
-@@ -3416,7 +3467,7 @@ export function ThreadRowLines(props: {
+@@ -3416,7 +3471,7 @@ export function ThreadRowLines(props: {
        layout[titleLine].findIndex((token) => token.id === "title"),
      )
      .some((token) => token.id === "projectIcon" && content.project)
@@ -1235,7 +1356,7 @@ index 5c9c58163f0..8f68eafef32 100644
      : 0;
    const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
      tokens.map((token) => {
-@@ -3454,13 +3505,18 @@ export function ThreadRowLines(props: {
+@@ -3454,13 +3509,18 @@ export function ThreadRowLines(props: {
            <View key={line}>
              <View
                className={cn(
@@ -1310,3 +1431,364 @@ index 0e00f41f355..29325bf2ec2 100644
          "terminals",
        ),
      [stored],
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index f16b6c1355f..e31b45a3501 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -251,6 +251,7 @@
+     "./thread-group-editor": "./src/threadGroupEditor.ts",
+     "./state/captain": "./src/state/captain.ts",
+     "./state/captain-look": "./src/state/captainLook.ts",
++    "./state/captain-layers": "./src/state/captainLayers.ts",
+     "./state/captain-motion": "./src/state/captainMotion.ts",
+     "./state/thread-groups": "./src/state/threadGroups.ts",
+     "./state/thread-list": "./src/state/threadList.ts",
+diff --git a/packages/client-runtime/src/state/captainLayers.test.ts b/packages/client-runtime/src/state/captainLayers.test.ts
+new file mode 100644
+index 00000000000..82cd1b3401e
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainLayers.test.ts
+@@ -0,0 +1,74 @@
++import { SHAPES } from "@meowsora/bloub-core";
++import { describe, expect, it } from "vite-plus/test";
++
++import { captainTrack, type CaptainKey, type CaptainPose } from "./captainLayers.ts";
++
++const look = { shape: "cloud", size: 34 } as const;
++const poses = (key: CaptainKey) => [key.body, ...key.eyes, ...key.dots];
++const distance = (from: CaptainPose, to: CaptainPose) => Math.hypot(from.x - to.x, from.y - to.y);
++
++describe("captain layers", () => {
++  it("ends every loop on the pose it starts with", () => {
++    const moods = ["work", "think", "listen", "loading"] as const;
++    const starts = [undefined, { mood: "idle", seconds: 1 }] as const;
++    for (const [mood, from] of moods.flatMap((to) => starts.map((start) => [to, start] as const))) {
++      const { keys, intro, loop } = captainTrack({ ...look, mood }, from);
++      const first = keys.find(({ at }) => at === intro)!;
++      const last = keys.at(-1)!;
++      expect(last.at).toBeCloseTo(intro + loop);
++      expect(poses(last)).toEqual(poses(first));
++      const beforeLast = poses(keys.at(-2)!);
++      const steps = poses(last).map((pose, index) => distance(beforeLast[index]!, pose));
++      expect(Math.max(...steps)).toBeLessThan(6);
++    }
++  });
++
++  it("starts a change from the pose the figure had", () => {
++    const working = captainTrack({ ...look, mood: "work" });
++    const shown = working.keys[45]!;
++    const { keys } = captainTrack({ ...look, mood: "think" }, { mood: "work", seconds: shown.at });
++    expect(distance(keys[0]!.body, shown.body)).toBeLessThan(0.01);
++    expect(keys[0]!.body.rotate).toBeCloseTo(shown.body.rotate);
++    keys[0]!.eyes.forEach((eye, index) =>
++      expect(distance(eye, shown.eyes[index]!)).toBeLessThan(0.01),
++    );
++  });
++
++  it("turns into three dots while the captain loads, and back", () => {
++    const opacities = (key: CaptainKey) => [
++      key.body.opacity,
++      ...key.dots.map((dot) => dot.opacity),
++    ];
++    const loading = captainTrack({ ...look, mood: "loading" }, { mood: "idle", seconds: 0 });
++    expect(opacities(loading.keys[0]!)).toEqual([1, 0, 0, 0]);
++    expect(opacities(loading.keys.at(-1)!)).toEqual([0, 1, 1, 1]);
++    const back = captainTrack({ ...look, mood: "work" }, { mood: "loading", seconds: 1 });
++    expect(opacities(back.keys[0]!)).toEqual([0, 1, 1, 1]);
++    expect(opacities(back.keys.at(-1)!)).toEqual([1, 0, 0, 0]);
++  });
++
++  it("nods once when the work is done, then stays still", () => {
++    const { intro, loop } = captainTrack({ ...look, mood: "idle" }, { mood: "work", seconds: 1 });
++    expect(intro).toBeGreaterThan(0.5);
++    expect(loop).toBe(0);
++    expect(captainTrack({ ...look, mood: "idle" }).keys).toHaveLength(1);
++  });
++
++  it("places every shape in every mood", () => {
++    for (const { id: shape } of SHAPES) {
++      for (const mood of [
++        "loading",
++        "work",
++        "think",
++        "listen",
++        "sleep",
++        "failed",
++        "idle",
++      ] as const) {
++        const track = captainTrack({ shape, mood, size: 34 });
++        expect(track.body + track.eyes.join("")).not.toMatch(/NaN|Infinity/);
++        expect(track.keys.flatMap(poses).flatMap(Object.values).every(Number.isFinite)).toBe(true);
++      }
++    }
++  });
++});
+diff --git a/packages/client-runtime/src/state/captainLayers.ts b/packages/client-runtime/src/state/captainLayers.ts
+new file mode 100644
+index 00000000000..d0277283848
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainLayers.ts
+@@ -0,0 +1,194 @@
++import { createEngine, type Frame, type ShapeId } from "@meowsora/bloub-core";
++
++import {
++  DOT,
++  dotLift,
++  engineState,
++  geometryOf,
++  gestureFor,
++  gestureSeconds,
++  LIVE_MOODS,
++  LOADING_SECONDS,
++  loopSeconds,
++  mix,
++  OUTLINE_STEP,
++  REST_SECONDS,
++  smooth,
++  stateOf,
++  UNIT,
++  type CaptainMood,
++} from "./captainMotion.ts";
++
++const KEYS_PER_SECOND = 30;
++
++export interface CaptainPose {
++  readonly x: number;
++  readonly y: number;
++  readonly rotate: number;
++  readonly skewX: number;
++  readonly scaleX: number;
++  readonly scaleY: number;
++  readonly opacity: number;
++}
++
++export interface CaptainKey {
++  readonly at: number;
++  readonly body: CaptainPose;
++  readonly eyes: ReadonlyArray<CaptainPose>;
++  readonly dots: ReadonlyArray<CaptainPose>;
++}
++
++export interface CaptainTrack {
++  readonly body: string;
++  readonly eyes: ReadonlyArray<string>;
++  readonly dotRadius: number;
++  readonly showsDots: boolean;
++  readonly intro: number;
++  readonly loop: number;
++  readonly keys: ReadonlyArray<CaptainKey>;
++}
++
++type RenderedEye = Frame["eyes"][number];
++type Size = Pick<RenderedEye, "width" | "height">;
++
++const REST: CaptainPose = {
++  x: 0,
++  y: 0,
++  rotate: 0,
++  skewX: 0,
++  scaleX: 1,
++  scaleY: 1,
++  opacity: 1,
++};
++
++const closedPath = (points: ReadonlyArray<{ readonly x: number; readonly y: number }>) =>
++  `M${points.map(({ x, y }) => `${(x * UNIT).toFixed(2)} ${(y * UNIT).toFixed(2)}`).join("L")}Z`;
++
++function bodyPath({ body: { radii } }: Frame) {
++  return closedPath(
++    Array.from({ length: Math.ceil(radii.length / OUTLINE_STEP) }, (_, index) => {
++      const radius = radii[index * OUTLINE_STEP]!;
++      const angle = ((index * OUTLINE_STEP) / radii.length) * 2 * Math.PI;
++      return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
++    }),
++  );
++}
++
++function eyePath({ matrix: [a, b, c, d], points, x: left, y: top }: RenderedEye) {
++  const area = a * d - b * c;
++  return closedPath(
++    points.map((point) => {
++      const x = point.x - left;
++      const y = point.y - top;
++      return { x: (d * x - c * y) / area, y: (a * y - b * x) / area };
++    }),
++  );
++}
++
++function eyePose(eye: RenderedEye, drawn: Size, opacity: number): CaptainPose {
++  const [a, b, c, d] = eye.matrix;
++  const acrossLength = Math.hypot(a, b);
++  const height = (a * d - b * c) / acrossLength;
++  return {
++    x: eye.x * UNIT,
++    y: eye.y * UNIT,
++    rotate: Math.atan2(b, a),
++    skewX: Math.atan2((a * c + b * d) / acrossLength, height),
++    scaleX: (acrossLength * eye.width) / drawn.width,
++    scaleY: (height * eye.height) / drawn.height,
++    opacity,
++  };
++}
++
++const ramp = (from: number, to: number, value: number) =>
++  Math.min(1, Math.max(0, (value - from) / (to - from)));
++
++function keyOf(
++  at: number,
++  frame: Frame,
++  drawn: ReadonlyArray<Size>,
++  loading: number,
++  time: number,
++): CaptainKey {
++  const { transform } = frame;
++  const small = mix(1, DOT.radius, loading);
++  return {
++    at,
++    body: {
++      x: mix(transform.x, 0, loading) * UNIT,
++      y: mix(transform.y, dotLift(1, time, 1), loading) * UNIT,
++      rotate: transform.roll,
++      skewX: 0,
++      scaleX: transform.scaleX * small,
++      scaleY: transform.scaleY * small,
++      opacity: 1 - ramp(0.85, 1, loading),
++    },
++    eyes: drawn.map((size, index) => {
++      const eye = frame.eyes[index];
++      return eye ? eyePose(eye, size, 1 - ramp(0, 0.5, loading)) : { ...REST, opacity: 0 };
++    }),
++    dots: [0, 1, 2].map((index) => ({
++      ...REST,
++      x: (index - 1) * DOT.spread * loading * UNIT,
++      y: dotLift(index, time, loading) * UNIT,
++      scaleX: index === 1 ? 1 : loading,
++      scaleY: index === 1 ? 1 : loading,
++      opacity: index === 1 ? ramp(0.7, 0.85, loading) : ramp(0, 0.1, loading),
++    })),
++  };
++}
++
++export function captainTrack(
++  next: { readonly shape: ShapeId; readonly mood: CaptainMood; readonly size: number },
++  from?: { readonly mood: CaptainMood; readonly seconds: number },
++): CaptainTrack {
++  const { shape, mood, size } = next;
++  const before = from && from.mood !== mood ? from : null;
++  const first = before?.mood ?? mood;
++  const startsAt = stateOf(first).poster + (before?.seconds ?? 0);
++  const engine = createEngine({ shape: geometryOf(shape), state: engineState(first) });
++  let intro = 0;
++  if (before) {
++    engine.sample(startsAt, size);
++    const gesture = gestureFor(before.mood, mood);
++    if (engineState(before.mood) !== engineState(mood)) {
++      engine.setState(engineState(mood), startsAt);
++    }
++    if (gesture) engine.play(gesture, startsAt);
++    intro = REST_SECONDS + (gesture ? gestureSeconds(gesture) : 0);
++  }
++  const loop = LIVE_MOODS.has(mood) ? loopSeconds(mood) : 0;
++  const still = createEngine({ shape: geometryOf(shape), state: engineState(mood) }).sample(
++    stateOf(mood).poster,
++    size,
++  );
++  const drawn = still.eyes;
++  const loadingAt = (at: number) =>
++    mix(
++      first === "loading" ? 1 : 0,
++      mood === "loading" ? 1 : 0,
++      before ? smooth(Math.min(1, at / LOADING_SECONDS)) : 1,
++    );
++  const sampled = (at: number) =>
++    keyOf(at, engine.sample(startsAt + at, size), drawn, loadingAt(at), startsAt + at);
++  const introKeys = Math.ceil(intro * KEYS_PER_SECOND);
++  const loopKeys = Math.ceil(loop * KEYS_PER_SECOND);
++  const keys: CaptainKey[] = [];
++  for (let index = 0; index < introKeys; index += 1) {
++    keys.push(sampled((index / introKeys) * intro));
++  }
++  for (let index = 0; index < loopKeys; index += 1) {
++    keys.push(sampled(intro + (index / loopKeys) * loop));
++  }
++  if (loop > 0) keys.push({ ...keys[introKeys]!, at: intro + loop });
++  else keys.push(sampled(intro));
++  return {
++    body: bodyPath(still),
++    eyes: drawn.map(eyePath),
++    dotRadius: DOT.radius * UNIT,
++    showsDots: mood === "loading" || first === "loading",
++    intro,
++    loop,
++    keys,
++  };
++}
+diff --git a/packages/client-runtime/src/state/captainMotion.ts b/packages/client-runtime/src/state/captainMotion.ts
+index 3287649d219..94f8f2d5344 100644
+--- a/packages/client-runtime/src/state/captainMotion.ts
++++ b/packages/client-runtime/src/state/captainMotion.ts
+@@ -21,14 +21,14 @@ export interface CaptainFrame {
+ 
+ export const CAPTAIN_VIEW_BOX = "-130 -130 260 260";
+ 
+-const UNIT = 100;
+-const OUTLINE_STEP = 4;
++export const UNIT = 100;
++export const OUTLINE_STEP = 4;
+ const LONGEST_STEP = 0.1;
+-const REST_SECONDS = 0.5;
+-const LOADING_SECONDS = 0.36;
++export const REST_SECONDS = 0.5;
++export const LOADING_SECONDS = 0.36;
+ const LOOP_STEPS_PER_SECOND = 20;
+-const DOT = { radius: 0.25, spread: 0.72, lift: 0.3, period: 1.2, delay: 0.16 };
+-const LIVE_MOODS: ReadonlySet<CaptainMood> = new Set(["loading", "work", "think", "listen"]);
++export const DOT = { radius: 0.25, spread: 0.72, lift: 0.3, period: 1.2, delay: 0.16 };
++export const LIVE_MOODS: ReadonlySet<CaptainMood> = new Set(["loading", "work", "think", "listen"]);
+ 
+ export function captainMood(status: ThreadListStatus, own: ThreadListStatus): CaptainMood {
+   switch (status) {
+@@ -55,25 +55,26 @@ export function captainMood(status: ThreadListStatus, own: ThreadListStatus): Ca
+   }
+ }
+ 
+-const engineState = (mood: CaptainMood): StateId =>
++export const engineState = (mood: CaptainMood): StateId =>
+   mood === "loading" || mood === "failed" ? "idle" : mood;
+ 
+-const stateOf = (mood: CaptainMood) => STATES.find(({ id }) => id === engineState(mood))!;
++export const stateOf = (mood: CaptainMood) => STATES.find(({ id }) => id === engineState(mood))!;
+ 
+-const loopSeconds = (mood: CaptainMood) =>
++export const loopSeconds = (mood: CaptainMood) =>
+   mood === "loading" ? DOT.period : stateOf(mood).duration;
+ 
+-const geometryOf = (shape: ShapeId) => SHAPES.find(({ id }) => id === shape)!;
++export const geometryOf = (shape: ShapeId) => SHAPES.find(({ id }) => id === shape)!;
+ 
+-const gestureSeconds = (action: ActionId) => ACTIONS.find(({ id }) => id === action)!.duration;
++export const gestureSeconds = (action: ActionId) =>
++  ACTIONS.find(({ id }) => id === action)!.duration;
+ 
+-function gestureFor(from: CaptainMood, to: CaptainMood): ActionId | null {
++export function gestureFor(from: CaptainMood, to: CaptainMood): ActionId | null {
+   if (!LIVE_MOODS.has(from)) return null;
+   return to === "idle" ? "nod" : to === "failed" ? "shake" : null;
+ }
+ 
+-const mix = (from: number, to: number, amount: number) => from + (to - from) * amount;
+-const smooth = (amount: number) => amount * amount * (3 - 2 * amount);
++export const mix = (from: number, to: number, amount: number) => from + (to - from) * amount;
++export const smooth = (amount: number) => amount * amount * (3 - 2 * amount);
+ const point = (x: number, y: number) => `${Math.round(x * 1000) / 10} ${Math.round(y * 1000) / 10}`;
+ 
+ function placed({ transform }: Frame) {
+@@ -89,7 +90,7 @@ function placed({ transform }: Frame) {
+   };
+ }
+ 
+-function dotLift(index: number, now: number, amount: number) {
++export function dotLift(index: number, now: number, amount: number) {
+   const phase = (now / DOT.period - index * DOT.delay + 1) % 1;
+   return phase < 0.5 ? -DOT.lift * amount * Math.sin(phase * 2 * Math.PI) ** 2 : 0;
+ }
