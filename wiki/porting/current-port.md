@@ -1,12 +1,12 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2026-12-31
+> Updated: 2027-01-01
 
 Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20261231.7085 (`5a1954c53d`), the one in `covered-nightly.txt`.
+- Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20270101.7124 (`890b3d0835`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (30, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0024`, `0026`, `0028`, `0032`-`0038`, `0040`, `0043`)
   and `patches-ios/` (17, gaps at `0004`, `0008`, `0011`-`0013`, `0015`, `0017`); a port applies 2 shared + 30 + 17 = 49 commits.
@@ -20,8 +20,8 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
   better-t3 list, no badge on a closed sidebar. On top stay the Scheduled row and `0039` (project on grouped rows).
 - `patches-tt/0041`, `0042`: from better-t3, agents and side chats at work first, sliding model names.
 - Back to stock (Tim, 2026-12-30): usage and load bars, step icons, status pill, loading pictures (`0035`, `0036`, `0037`, `0043` dropped); `0012` keeps the plain context bar.
-- `patches-tt/0044` ports upstream #67294 (captains) at `4e0c2ace3b8a` while it is open; off by default (Labs, Slop). Take its new commits on every port.
-- That PR renamed captains to leads (`b0ae3f695c9`), stored field included, without a migration: we keep the captain names and map `lead` back.
+- `patches-tt/0044` ports upstream #67294 (captains) at `552d25a0f4d7` while it is open; off by default (Labs, T3 Captains, `captainsEnabled`). Take its new commits on every port.
+- That PR's rename to leads is reverted upstream: names are captains again, so its commits apply as they are.
 - `patches-tt/0045` keeps the details panel on a captain's thread, with its thread list on top (Tim, 2026-12-30), on better-t3's row edges.
 - `patches-tt/0046` lists captains under their own sidebar heading, two lines each, with a figure the user picks (Tim, 2026-12-30: options C + E); refit it on every #67294 update.
 - Not taken from better-t3 (Tim, 2026-12-30): draw tools, icon picker, Usage page, transcription table, settings redesign, comment on a region.

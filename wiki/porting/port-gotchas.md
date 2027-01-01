@@ -1,13 +1,13 @@
 # Port gotchas
 
 > Source: port history of `patches-tt/`, `patches-ios/` and `patches-port/`; upstream `pingdotgg/t3code` at the nightly named in each line
-> Updated: 2026-12-31
+> Updated: 2027-01-01
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 7124: iOS chat rows redraw when `renderItem` changes (`extraData` gone): in `HomeScreen.tsx` it may read only stable values, never `props.x` or a list sorted by activity.
+- 7124: a clean-looking merge moved `0002`'s `settledBy` from settle to archive; typecheck caught it.
 - 7085: #69686, Live Activity follows the computer filter; ios `0005` shares its listener (`ensureEnvironmentListener`).
-- 7085: #28688 borrows the weekly reset; the shared usage patch does it for both sources (`borrowWeeklyReset`).
-- 7085: #69647 moved the position rule to `positionInput`; `0044` places the captain's role items there.
 - 7085: `excludedChildIds` replaces `childShellsComplete`; `0044`'s panel reads `useExcludedSubagentIds`.
 - 7058: upstream dropped `getSubagentCount` (#69400), so `patches-tt/0044` no longer carries it; `HISTORY_ICON_LAYOUT` moved to nitro's `ThreadRowLines.tsx`.
 - 7058: #69634 made `onOpenChanges` on the details panel unconditional (multi-repo diffs); `0045` keeps that.
