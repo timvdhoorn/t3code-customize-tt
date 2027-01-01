@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2027-01-01 change | Patches ported to nightly 7124; captains at `552d25a0f4d7`: switch is now T3 Captains (`captainsEnabled`), none on phones | porting/current-port.md | patches-tt/0044, patches-ios/0023
 - 2026-12-31 change | Patches ported to nightly 7085; own push follows the computer filter for Live Activities; #67294 has no new commits | porting/current-port.md | patches-ios/0005, patches-tt/0044
 - 2026-12-31 remove | iOS chat list: Computers section gone, status at the right as on web (Tim) | porting/current-port.md | patches-ios/0023
 - 2026-12-31 verify | #287 live on all four machines (nightly 7058); iOS build 202612311015 on TestFlight | status.md | #287

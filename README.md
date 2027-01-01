@@ -20,7 +20,7 @@ throughput and subscription switch are left out (`skip-shared.json`); the iPhone
 - **[better-t3](https://github.com/paolo-auletta/better-t3) details** (MIT): agents and side chats at work first with the rest folded, long model names that slide into
   view, and context, memory and disk as percentages with Compact on hover.
 - **Captains** ([#67294](https://github.com/pingdotgg/t3code/pull/67294), still open upstream): one thread that starts, messages and stops
-  your other threads. Off by default: search the settings for `i love slop`, then turn on Captain mode under Labs.
+  your other threads. Off by default: search the settings for `i love slop`, then turn on T3 Captains under Labs.
 - **Direct push**: your own servers send notifications and Live Activity updates to your iPhone over APNs.
 
 **iOS app** (`patches-ios/`, TestFlight under your own Apple team): a stats line under the composer
