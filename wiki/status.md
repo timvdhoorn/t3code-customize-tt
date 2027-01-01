@@ -17,4 +17,4 @@ What is live, what is in progress and what is open. Finished work leaves this pa
 - Macs: the own signed app has no passkeys (Tim accepts this, 2026-11-27); watch upstream
   t3code-customize for a new macOS hook.
 - Captains (`patches-tt/0044`, upstream #67294, still open there): in daily use on devbox1 since 2026-12-30; they follow the Chief playbook through `~/.agents/rules/t3-captain.md` and `patches-tt/0050`.
-- Captains section in the sidebar (own heading, two lines, figure per captain; Tim chose C + E on 2026-12-30): `patches-tt/0046`, #275, live since 2026-12-30; on iOS `patches-ios/0023`.
+- Captains section in the sidebar (own heading, two lines, a moving bloub figure per captain; Tim chose C + E, then bloub): `patches-tt/0046`, #275, live since 2026-12-30; on iOS `patches-ios/0023`.

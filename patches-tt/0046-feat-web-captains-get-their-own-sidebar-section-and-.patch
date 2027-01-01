@@ -16,35 +16,40 @@ choice is stored on the captain, so every client shows the same one.
 The figure shapes and colors come from krl-gr/upcomputer (MIT).
 ---
  .../src/orchestration-v2/Orchestrator.ts      |   6 +-
- apps/server/stories/Captain.look.story.ts     |  61 +++++++
- apps/web/src/components/CaptainFigure.tsx     |  28 +++
- apps/web/src/components/CaptainLookDialog.tsx | 161 ++++++++++++++++++
- .../Sidebar.captains.browser.test.tsx         | 156 +++++++++++++++++
+ apps/server/stories/Captain.look.story.ts     |  61 +++++
+ apps/web/src/components/CaptainFigure.tsx     |  89 ++++++++
+ apps/web/src/components/CaptainLookDialog.tsx | 168 ++++++++++++++
+ .../Sidebar.captains.browser.test.tsx         | 170 ++++++++++++++
  apps/web/src/components/Sidebar.drag.ts       |  10 +-
- apps/web/src/components/Sidebar.logic.ts      |  30 +++-
- apps/web/src/components/Sidebar.tsx           |  93 +++++++++-
- .../components/sidebar/SidebarListMarkers.tsx |  54 ++++++
- .../components/sidebar/SidebarThreadRow.tsx   |  64 +++----
- .../src/components/threadActionMenu.logic.ts  |  10 ++
+ apps/web/src/components/Sidebar.logic.ts      |  30 ++-
+ apps/web/src/components/Sidebar.tsx           |  93 +++++++-
+ .../components/sidebar/SidebarListMarkers.tsx |  54 +++++
+ .../components/sidebar/SidebarThreadRow.tsx   |  67 +++---
+ .../src/components/threadActionMenu.logic.ts  |  10 +
  .../web/src/hooks/useThreadActionMenu.test.ts |   1 +
  apps/web/src/hooks/useThreadActionMenu.ts     |   4 +
  apps/web/src/routes/__root.tsx                |   2 +
  apps/web/test/fakeEnvironment.ts              |   2 +
  .../legacy-mock-soup-allowlist.json           |   1 +
- packages/client-runtime/package.json          |   1 +
+ packages/client-runtime/package.json          |   3 +
  .../client-runtime/src/operations/commands.ts |   4 +
- .../src/state/captainLook.test.ts             |  18 ++
- .../client-runtime/src/state/captainLook.ts   | 123 +++++++++++++
+ .../src/state/captainLook.test.ts             |  45 ++++
+ .../client-runtime/src/state/captainLook.ts   |  80 +++++++
+ .../src/state/captainMotion.test.ts           | 110 +++++++++
+ .../client-runtime/src/state/captainMotion.ts | 209 ++++++++++++++++++
  .../src/state/threadCommands.ts               |   8 +-
  .../src/state/threadShellUpdates.ts           |  11 +-
- packages/contracts/src/orchestrationV2.ts     |  40 +++++
- 23 files changed, 839 insertions(+), 49 deletions(-)
+ packages/contracts/src/orchestrationV2.ts     |  52 +++++
+ pnpm-lock.yaml                                |   8 +
+ 26 files changed, 1249 insertions(+), 49 deletions(-)
  create mode 100644 apps/server/stories/Captain.look.story.ts
  create mode 100644 apps/web/src/components/CaptainFigure.tsx
  create mode 100644 apps/web/src/components/CaptainLookDialog.tsx
  create mode 100644 apps/web/src/components/Sidebar.captains.browser.test.tsx
  create mode 100644 packages/client-runtime/src/state/captainLook.test.ts
  create mode 100644 packages/client-runtime/src/state/captainLook.ts
+ create mode 100644 packages/client-runtime/src/state/captainMotion.test.ts
+ create mode 100644 packages/client-runtime/src/state/captainMotion.ts
 
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
 index 2c1effdf6c6..f715b1f9893 100644
@@ -139,53 +144,115 @@ index 00000000000..aef2137b505
 +});
 diff --git a/apps/web/src/components/CaptainFigure.tsx b/apps/web/src/components/CaptainFigure.tsx
 new file mode 100644
-index 00000000000..ebe9489e14b
+index 00000000000..862438651c0
 --- /dev/null
 +++ b/apps/web/src/components/CaptainFigure.tsx
-@@ -0,0 +1,28 @@
-+import { captainFigure } from "@t3tools/client-runtime/state/captain-look";
-+import type { ThreadCaptainLook } from "@t3tools/contracts/orchestrationV2";
-+import { useId } from "react";
+@@ -0,0 +1,89 @@
++import { captainPaint, type CaptainFigureLook } from "@t3tools/client-runtime/state/captain-look";
++import {
++  CAPTAIN_VIEW_BOX,
++  captainStill,
++  createCaptainMotion,
++  type CaptainFrame,
++  type CaptainMood,
++  type CaptainMotion,
++} from "@t3tools/client-runtime/state/captain-motion";
++import { useRef, useState, type CSSProperties } from "react";
 +
-+export function CaptainFigure(props: { look: ThreadCaptainLook; className?: string }) {
-+  const gradient = useId();
-+  const { shape, color, eyes } = captainFigure(props.look);
++import { cn } from "~/lib/utils";
++
++const clock = () => performance.now() / 1000;
++
++export function CaptainFigure(props: {
++  look: CaptainFigureLook;
++  size: number;
++  mood?: CaptainMood;
++  className?: string;
++}) {
++  const { size, mood = "idle" } = props;
++  const { shape, color } = props.look;
++  const motion = useRef<CaptainMotion>(null);
++  const [first] = useState(() => captainStill(shape, mood, size));
++  const animate = (figure: SVGSVGElement | null) => {
++    const view = figure?.ownerDocument.defaultView;
++    if (!figure || !view) return;
++    const [body, eyes] = figure.children;
++    let shown: CaptainFrame | null = null;
++    const show = (frame: CaptainFrame) => {
++      if (frame === shown) return;
++      shown = frame;
++      body!.setAttribute("d", frame.body);
++      eyes!.setAttribute("d", frame.eyes);
++    };
++    const reduced = view.matchMedia("(prefers-reduced-motion: reduce)");
++    const current = motion.current ?? createCaptainMotion({ shape, mood, size }, clock());
++    motion.current = current;
++    current.update({ shape, mood }, clock());
++    let visible = true;
++    let request = 0;
++    const play = () => {
++      view.cancelAnimationFrame(request);
++      if (reduced.matches) return show(captainStill(shape, mood, size));
++      show(current.frame(clock()));
++      if (visible && current.moving()) request = view.requestAnimationFrame(play);
++    };
++    play();
++    const observer = new IntersectionObserver(([entry]) => {
++      if (visible === entry!.isIntersecting) return;
++      visible = entry!.isIntersecting;
++      play();
++    });
++    observer.observe(figure);
++    reduced.addEventListener("change", play);
++    return () => {
++      view.cancelAnimationFrame(request);
++      observer.disconnect();
++      reduced.removeEventListener("change", play);
++    };
++  };
++
++  const light = captainPaint(color, "light");
++  const dark = captainPaint(color, "dark");
 +  return (
 +    <svg
++      ref={animate}
 +      aria-hidden
-+      data-captain-figure={`${shape.id}-${color.id}`}
-+      viewBox={`6 ${shape.centerY - 58} 116 116`}
-+      className={props.className}
++      data-captain-figure={`${shape}-${color}`}
++      data-captain-mood={mood}
++      viewBox={CAPTAIN_VIEW_BOX}
++      width={size}
++      height={size}
++      className={cn("shrink-0", props.className)}
++      style={
++        {
++          "--captain-body": light.body,
++          "--captain-eyes": light.eyes,
++          "--captain-body-dark": dark.body,
++          "--captain-eyes-dark": dark.eyes,
++        } as CSSProperties
++      }
 +    >
-+      <defs>
-+        <linearGradient id={gradient} x2=".85" y2="1">
-+          <stop stopColor={color.fill} />
-+          <stop offset="1" stopColor={color.shade} />
-+        </linearGradient>
-+      </defs>
-+      <path d={shape.path} fill={`url(#${gradient})`} />
-+      <g transform={`translate(${eyes.x} ${eyes.y})`}>
-+        <rect x="47" y="60" width="12" height="26" rx="6" className="fill-white" />
-+        <rect x="70" y="60" width="12" height="26" rx="6" className="fill-white" />
-+      </g>
++      <path d={first.body} className="fill-(--captain-body) dark:fill-(--captain-body-dark)" />
++      <path d={first.eyes} className="fill-(--captain-eyes) dark:fill-(--captain-eyes-dark)" />
 +    </svg>
 +  );
 +}
 diff --git a/apps/web/src/components/CaptainLookDialog.tsx b/apps/web/src/components/CaptainLookDialog.tsx
 new file mode 100644
-index 00000000000..0f46ab53b74
+index 00000000000..f745ebfdbaf
 --- /dev/null
 +++ b/apps/web/src/components/CaptainLookDialog.tsx
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,168 @@
 +import {
 +  CAPTAIN_COLORS,
 +  CAPTAIN_SHAPES,
 +  captainLook,
++  captainPaint,
++  type CaptainFigureLook,
 +} from "@t3tools/client-runtime/state/captain-look";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-+import type { ThreadCaptainLook } from "@t3tools/contracts/orchestrationV2";
 +import { T, useGT, useMessages } from "gt-react";
-+import { useState } from "react";
++import { useState, type CSSProperties } from "react";
 +import { create } from "zustand";
 +
 +import { threadEnvironment } from "../state/threads";
@@ -230,7 +297,7 @@ index 00000000000..0f46ab53b74
 +  const m = useMessages();
 +  const updateMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata);
 +  const [name, setName] = useState(captain.title);
-+  const [look, setLook] = useState<ThreadCaptainLook>(() => captainLook(captain));
++  const [look, setLook] = useState<CaptainFigureLook>(() => captainLook(captain));
 +  const title = name.trim();
 +  const save = () => {
 +    if (title === "") return;
@@ -267,7 +334,7 @@ index 00000000000..0f46ab53b74
 +          <DialogPanel>
 +            <div className="flex flex-col gap-5">
 +              <div className="flex items-center gap-4">
-+                <CaptainFigure look={look} className="size-16 shrink-0" />
++                <CaptainFigure look={look} size={64} />
 +                <Input
 +                  aria-label={gt`Name`}
 +                  value={name}
@@ -281,7 +348,7 @@ index 00000000000..0f46ab53b74
 +                <ToggleGroup
 +                  aria-label={gt`Shape`}
 +                  variant="default"
-+                  className="grid w-full grid-cols-6"
++                  className="grid w-full grid-cols-7"
 +                  value={[look.shape]}
 +                  onValueChange={([shape]) => {
 +                    const next = CAPTAIN_SHAPES.find(({ id }) => id === shape);
@@ -292,6 +359,7 @@ index 00000000000..0f46ab53b74
 +                    <Toggle key={id} value={id} aria-label={m(label)} className="h-12 w-full">
 +                      <CaptainFigure
 +                        look={{ shape: id, color: look.color }}
++                        size={32}
 +                        className="size-8 opacity-100!"
 +                      />
 +                    </Toggle>
@@ -312,12 +380,17 @@ index 00000000000..0f46ab53b74
 +                    if (next) setLook({ ...look, color: next.id });
 +                  }}
 +                >
-+                  {CAPTAIN_COLORS.map(({ id, label, fill }) => (
++                  {CAPTAIN_COLORS.map(({ id, label }) => (
 +                    <Toggle key={id} value={id} aria-label={m(label)} className="h-10 w-full">
 +                      <span
 +                        aria-hidden
-+                        className="size-5 rounded-full ring-1 ring-foreground/15"
-+                        style={{ backgroundColor: fill }}
++                        className="size-5 rounded-full bg-(--swatch) ring-1 ring-foreground/15 dark:bg-(--swatch-dark)"
++                        style={
++                          {
++                            "--swatch": captainPaint(id, "light").body,
++                            "--swatch-dark": captainPaint(id, "dark").body,
++                          } as CSSProperties
++                        }
 +                      />
 +                    </Toggle>
 +                  ))}
@@ -340,10 +413,10 @@ index 00000000000..0f46ab53b74
 +}
 diff --git a/apps/web/src/components/Sidebar.captains.browser.test.tsx b/apps/web/src/components/Sidebar.captains.browser.test.tsx
 new file mode 100644
-index 00000000000..803681d5d5a
+index 00000000000..88e1b796460
 --- /dev/null
 +++ b/apps/web/src/components/Sidebar.captains.browser.test.tsx
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,170 @@
 +import { createMemoryHistory } from "@tanstack/react-router";
 +import type { ThreadCaptain } from "@t3tools/contracts/orchestrationV2";
 +import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -429,7 +502,7 @@ index 00000000000..803681d5d5a
 +  await expect.element(heading).toHaveAttribute("aria-expanded", "true");
 +  await expect.element(page.getByText("Three threads on the checkout")).toBeVisible();
 +  expect(row("webshop").querySelector("[data-captain-figure='cloud-orange']")).not.toBeNull();
-+  expect(row("private").querySelector("[data-captain-figure='star-yellow']")).not.toBeNull();
++  expect(row("private").querySelector("[data-captain-figure='spark-amber']")).not.toBeNull();
 +
 +  const top = (element: Element) => element.getBoundingClientRect().top;
 +  const threads = document.querySelector("[data-testid=sidebar-threads-header]")!;
@@ -461,44 +534,58 @@ index 00000000000..803681d5d5a
 +  await userEvent.click(page.getByText("Thread private", { exact: true }), { button: "right" });
 +  await userEvent.click(page.getByRole("menuitem", { name: "Edit captain…" }));
 +  await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Home");
-+  await userEvent.click(page.getByRole("button", { name: "Dome" }));
-+  await userEvent.click(page.getByRole("button", { name: "Teal" }));
++  await userEvent.click(page.getByRole("button", { name: "Ghost" }));
++  await userEvent.click(page.getByRole("button", { name: "Turquoise" }));
 +  await userEvent.click(page.getByRole("button", { name: "Save" }));
 +
 +  await expect
 +    .poll(() => dispatchedCommands().find((command) => command.type === "thread.metadata.update"))
-+    .toMatchObject({ title: "Home", captainLook: { shape: "dome", color: "teal" } });
++    .toMatchObject({ title: "Home", captainLook: { shape: "ghost", color: "turquoise" } });
 +  await expect.element(page.getByText("Home", { exact: true })).toBeVisible();
-+  expect(document.querySelector("[data-captain-figure='dome-teal']")).not.toBeNull();
++  expect(document.querySelector("[data-captain-figure='ghost-turquoise']")).not.toBeNull();
 +});
 +
 +it("keeps the eyes inside every figure", async () => {
 +  await using _screen = await render(
 +    <div>
 +      {CAPTAIN_SHAPES.map(({ id }) => (
-+        <CaptainFigure key={id} look={{ shape: id, color: "navy" }} className="size-24" />
++        <CaptainFigure key={id} look={{ shape: id, color: "blue" }} size={96} />
 +      ))}
 +    </div>,
 +  );
 +  for (const { id } of CAPTAIN_SHAPES) {
-+    const figure = document.querySelector<SVGSVGElement>(`[data-captain-figure="${id}-navy"]`)!;
-+    const body = figure.querySelector("path")!;
-+    const { e: x, f: y } = figure.querySelector("g")!.transform.baseVal.getItem(0).matrix;
-+    for (const eye of figure.querySelectorAll("rect")) {
-+      const { x: left, y: top, width, height } = eye.getBBox();
-+      const middle = left + width / 2;
-+      for (const [px, py] of [
-+        [middle, top - 4],
-+        [middle, top + height + 4],
-+        [left - 4, top + 6],
-+        [left - 4, top + height - 6],
-+        [left + width + 4, top + 6],
-+        [left + width + 4, top + height - 6],
-+      ] as const) {
-+        expect(body.isPointInFill(new DOMPoint(px + x, py + y)), id).toBe(true);
-+      }
++    const [body, eyes] = document.querySelectorAll<SVGPathElement>(
++      `[data-captain-figure="${id}-blue"] path`,
++    );
++    const length = eyes!.getTotalLength();
++    for (let at = 0; at < length; at += length / 40) {
++      expect(body!.isPointInFill(eyes!.getPointAtLength(at)), id).toBe(true);
 +    }
 +  }
++});
++
++const MOODS = ["loading", "work", "think", "listen", "sleep", "failed", "idle"] as const;
++
++it("moves only while the captain is busy or asks", async () => {
++  await using _screen = await render(
++    <div>
++      {MOODS.map((mood) => (
++        <CaptainFigure key={mood} look={{ shape: "cloud", color: "blue" }} mood={mood} size={24} />
++      ))}
++    </div>,
++  );
++  const changes = new Map<string, number>();
++  const observer = new MutationObserver((records) => {
++    for (const { target } of records) {
++      const mood = (target as Element).closest("svg")!.dataset.captainMood!;
++      changes.set(mood, (changes.get(mood) ?? 0) + 1);
++    }
++  });
++  observer.observe(document.body, { subtree: true, attributeFilter: ["d"] });
++  await expect
++    .poll(() => [...changes.keys()].sort())
++    .toEqual(["listen", "loading", "think", "work"]);
++  observer.disconnect();
 +});
 diff --git a/apps/web/src/components/Sidebar.drag.ts b/apps/web/src/components/Sidebar.drag.ts
 index 89b2eac9269..aba3a271edc 100644
@@ -888,17 +975,18 @@ index 8d1c448a724..4f3d44efc67 100644
    marker: "working-header" | "snoozed-header" | "settled-header";
    label: string;
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index d0510f04807..d32a84978aa 100644
+index d0510f04807..98b5442d908 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,7 @@
  import { formatModelSlugName } from "@t3tools/shared/model";
 +import { captainLook } from "@t3tools/client-runtime/state/captain-look";
++import { captainMood } from "@t3tools/client-runtime/state/captain-motion";
 +import { CaptainFigure } from "../CaptainFigure";
  import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
  import { useAtomMount, useAtomValue } from "@effect/atom-react";
  import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-@@ -662,9 +664,10 @@ export function sidebarCardHeightRem(input: {
+@@ -662,9 +665,10 @@ export function sidebarCardHeightRem(input: {
    titleLine: Exclude<SidebarRowLine, "hidden">;
    reservesWrappedTitle: boolean;
    captainLine?: boolean;
@@ -910,7 +998,7 @@ index d0510f04807..d32a84978aa 100644
        20 +
        (input.middleFolds ? 0 : 24) +
        (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
-@@ -1084,17 +1087,15 @@ const NO_INTENT_PREFETCH = {
+@@ -1084,17 +1088,15 @@ const NO_INTENT_PREFETCH = {
  const rowToken = (id: SidebarRowItemId): SidebarRowToken => ({ id, form: null, key: id });
  
  const CAPTAIN_CARD_LAYOUT: SidebarRowLayout = {
@@ -935,7 +1023,7 @@ index d0510f04807..d32a84978aa 100644
    keepLines: ["bottom"],
  };
  
-@@ -1126,7 +1127,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1126,7 +1128,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    } = props;
    const isCaptain = !!thread.captain;
    const isCaptainCard = isCaptain && variant === "card";
@@ -943,7 +1031,7 @@ index d0510f04807..d32a84978aa 100644
    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
    const threadKey = scopedThreadKey(threadRef);
    const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
-@@ -1235,6 +1235,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1235,6 +1236,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      isCaptainCard || (isCaptain && (variant === "folder-multiline" || variant === "outline"))
        ? captainRowLine(thread, captainNeeds, messages)
        : null;
@@ -955,7 +1043,7 @@ index d0510f04807..d32a84978aa 100644
    const captainThreads = isCaptain ? captainCounts(thread, captainNeeds) : null;
    const captainCountsLabel = captainThreads ? captainCountsText(captainThreads, messages) : null;
    const captainBadgeCount = (captainLine ?? captainThreads)?.working ?? 0;
-@@ -1459,12 +1464,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1459,12 +1465,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
      thread.captain &&
        "data-thread-move-over:ring-2 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
@@ -968,7 +1056,7 @@ index d0510f04807..d32a84978aa 100644
      props.sortable?.isDragging &&
        "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
    );
-@@ -2056,6 +2055,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2056,6 +2056,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    // Summed in px at the 16px default, then set in rem so the card grows with the interface font
    // size like its contents do.
    const cardHeight = `${sidebarCardHeightRem({
@@ -976,7 +1064,7 @@ index d0510f04807..d32a84978aa 100644
      middleFolds,
      bottomFolds,
      titleLine,
-@@ -2370,24 +2370,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2370,24 +2371,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
        className={cn(
          "list-none py-0.5 [content-visibility:auto]",
@@ -1002,7 +1090,7 @@ index d0510f04807..d32a84978aa 100644
        <ThreadHoverCardTrigger
          card={detailsTooltip}
          disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
-@@ -2420,10 +2408,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2420,10 +2409,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
          <div
            className={cn(
              "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
@@ -1022,6 +1110,8 @@ index d0510f04807..d32a84978aa 100644
 +          {isCaptainCard ? (
 +            <CaptainFigure
 +              look={captainLook(thread)}
++              mood={captainMood(status, resolvedStatus.status)}
++              size={24}
 +              className="absolute start-(--sidebar-row-content-inset) top-1/2 size-6 -translate-y-1/2"
 +            />
 +          ) : null}
@@ -1143,17 +1233,26 @@ index d96bc733ca1..f8203de0612 100644
    "apps/web/src/components/Sidebar.shortcuts.browser.test.tsx",
    "apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts",
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index 3a974daef5e..9eb5b9ee4f8 100644
+index 3a974daef5e..ff8cc9ef531 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
-@@ -249,6 +249,7 @@
+@@ -249,6 +249,8 @@
      "./icon-search": "./src/iconSearch.ts",
      "./thread-group-editor": "./src/threadGroupEditor.ts",
      "./state/captain": "./src/state/captain.ts",
 +    "./state/captain-look": "./src/state/captainLook.ts",
++    "./state/captain-motion": "./src/state/captainMotion.ts",
      "./state/thread-groups": "./src/state/threadGroups.ts",
      "./state/thread-list": "./src/state/threadList.ts",
      "./state/thread-selection": "./src/state/threadSelection.ts",
+@@ -360,6 +362,7 @@
+     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts"
+   },
+   "dependencies": {
++    "@meowsora/bloub-core": "3.0.1",
+     "@pierre/diffs": "catalog:",
+     "@t3tools/contracts": "workspace:*",
+     "@t3tools/issue-tracker-linear": "workspace:*",
 diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
 index 5c55fe29859..f4f9957e9d4 100644
 --- a/packages/client-runtime/src/operations/commands.ts
@@ -1192,18 +1291,25 @@ index 5c55fe29859..f4f9957e9d4 100644
          ...(input.expectedBranch === undefined ? {} : { expectedBranch: input.expectedBranch }),
 diff --git a/packages/client-runtime/src/state/captainLook.test.ts b/packages/client-runtime/src/state/captainLook.test.ts
 new file mode 100644
-index 00000000000..56760e4ca8a
+index 00000000000..6e444ba61fe
 --- /dev/null
 +++ b/packages/client-runtime/src/state/captainLook.test.ts
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,45 @@
++import { COLORS, SHAPES } from "@meowsora/bloub-core";
 +import { ThreadCaptainColor, ThreadCaptainShape } from "@t3tools/contracts/orchestrationV2";
 +import { expect, it } from "vite-plus/test";
 +
-+import { CAPTAIN_COLORS, CAPTAIN_SHAPES, captainLook } from "./captainLook.ts";
++import { CAPTAIN_COLORS, CAPTAIN_SHAPES, captainLook, captainPaint } from "./captainLook.ts";
 +
-+it("draws every shape and color the server accepts", () => {
-+  expect(CAPTAIN_SHAPES.map(({ id }) => id)).toEqual(ThreadCaptainShape.literals);
-+  expect(CAPTAIN_COLORS.map(({ id }) => id)).toEqual(ThreadCaptainColor.literals);
++it("offers every bloub shape and color, and the server accepts them", () => {
++  expect(CAPTAIN_SHAPES.map(({ id }) => id)).toEqual(SHAPES.map(({ id }) => id));
++  expect(CAPTAIN_COLORS.map(({ id }) => id)).toEqual(COLORS.map(({ id }) => id));
++  expect(ThreadCaptainShape.literals).toEqual(
++    expect.arrayContaining(CAPTAIN_SHAPES.map(({ id }) => id)),
++  );
++  expect(ThreadCaptainColor.literals).toEqual(
++    expect.arrayContaining(CAPTAIN_COLORS.map(({ id }) => id)),
++  );
 +});
 +
 +it("keeps one figure per captain until the user picks another", () => {
@@ -1211,117 +1317,102 @@ index 00000000000..56760e4ca8a
 +  const looks = Array.from({ length: 40 }, (_, index) => captainLook({ id: `thread-${index}` }));
 +  expect(new Set(looks.map(({ shape }) => shape)).size).toBeGreaterThan(6);
 +  expect(new Set(looks.map(({ color }) => color)).size).toBeGreaterThan(6);
-+  const look = { shape: "star", color: "navy" } as const;
++  const look = { shape: "ghost", color: "turquoise" } as const;
 +  expect(captainLook({ id: "thread-a", captain: { look } })).toEqual(look);
++});
++
++it("draws a look saved before the bloub figures as its closest bloub figure", () => {
++  const drawn = (look: { shape: "dome" | "star"; color: "teal" | "navy" }) =>
++    captainLook({ id: "thread-a", captain: { look } });
++  expect(drawn({ shape: "dome", color: "teal" })).toEqual({ shape: "ghost", color: "turquoise" });
++  expect(drawn({ shape: "star", color: "navy" })).toEqual({ shape: "spark", color: "blue" });
++  const shapes = new Set<string>(CAPTAIN_SHAPES.map(({ id }) => id));
++  const colors = new Set<string>(CAPTAIN_COLORS.map(({ id }) => id));
++  for (const shape of ThreadCaptainShape.literals) {
++    for (const color of ThreadCaptainColor.literals) {
++      const look = captainLook({ id: "thread-a", captain: { look: { shape, color } } });
++      expect(shapes.has(look.shape) && colors.has(look.color)).toBe(true);
++    }
++  }
++});
++
++it("keeps the eyes visible on a white body", () => {
++  expect(captainPaint("ink", "dark")).toEqual({ body: "#ffffff", eyes: "#000000" });
++  expect(captainPaint("ink", "light")).toEqual({ body: "#000000", eyes: "#ffffff" });
 +});
 diff --git a/packages/client-runtime/src/state/captainLook.ts b/packages/client-runtime/src/state/captainLook.ts
 new file mode 100644
-index 00000000000..6eff8113384
+index 00000000000..aa43687a429
 --- /dev/null
 +++ b/packages/client-runtime/src/state/captainLook.ts
-@@ -0,0 +1,123 @@
-+/**
-+ * Figures from up.computer (https://github.com/krl-gr/upcomputer).
-+ * MIT License, Copyright (c) 2026 T3 Tools Inc., Copyright (c) 2026 Kirill Gurianov
-+ */
+@@ -0,0 +1,80 @@
++import { COLORS, type ColorId, type ShapeId } from "@meowsora/bloub-core";
 +import type { ThreadCaptain, ThreadCaptainLook } from "@t3tools/contracts/orchestrationV2";
 +import { msg } from "gt-i18n";
 +
 +export const CAPTAIN_SHAPES = [
-+  {
-+    id: "drop",
-+    centerY: 73,
-+    label: msg({ context: "captain figure shape" })`Drop`,
-+    path: "M64 34C72 34 79 48 90 61C103 76 104 88 96 99C83 117 46 117 32 99C19 82 26 65 39 52L54 37Q59 32 64 34Z",
-+  },
-+  {
-+    id: "triangle",
-+    centerY: 71,
-+    label: msg("Triangle"),
-+    path: "M53 40Q64 24 76 41L106 89Q117 109 93 110H35Q12 110 23 89Z",
-+  },
-+  {
-+    id: "cloud",
-+    centerY: 74,
-+    label: msg("Cloud"),
-+    path: "M39 54C44 31 76 29 86 51C112 49 122 81 104 95Q94 104 81 101C71 118 48 114 42 102C15 107 8 78 24 62Q30 56 39 54Z",
-+  },
-+  {
-+    id: "circle",
-+    centerY: 74,
-+    label: msg("Circle"),
-+    path: "M107 74A43 40 0 1 1 21 74A43 40 0 1 1 107 74Z",
-+  },
-+  {
-+    id: "capsule",
-+    centerY: 79,
-+    label: msg("Capsule"),
-+    path: "M44 49H84A30 30 0 0 1 84 109H44A30 30 0 0 1 44 49Z",
-+  },
-+  {
-+    id: "peanut",
-+    centerY: 73,
-+    label: msg("Peanut"),
-+    path: "M60 34C84 27 106 46 99 67C95 79 83 82 82 94C80 119 45 120 32 101C20 84 33 75 38 66C44 55 35 42 60 34Z",
-+  },
-+  {
-+    id: "diamond",
-+    centerY: 74,
-+    label: msg("Diamond"),
-+    path: "M53 37Q64 26 76 38L104 66Q118 79 104 91L76 113Q64 122 52 110L24 86Q12 75 24 63Z",
-+  },
-+  {
-+    id: "bean",
-+    centerY: 73,
-+    label: msg("Bean"),
-+    path: "M76 35C103 29 116 53 107 77C99 100 78 115 50 112C22 109 14 88 28 75C38 65 48 67 56 58C65 48 61 39 76 35Z",
-+  },
-+  {
-+    id: "dome",
-+    centerY: 75,
-+    label: msg("Dome"),
-+    path: "M17 100C17 62 37 40 64 40S111 62 111 100Q111 109 101 109H27Q17 109 17 100Z",
-+  },
-+  {
-+    id: "squircle",
-+    centerY: 74,
-+    label: msg("Squircle"),
-+    path: "M64 36C99 36 107 44 107 75S99 112 64 112S21 104 21 75S29 36 64 36Z",
-+  },
-+  {
-+    id: "star",
-+    centerY: 73,
-+    label: msg("Star"),
-+    path: "M55 36Q64 23 73 38L83 53Q85 56 94 57Q120 60 106 80L96 92L98 107Q99 121 82 116L65 110L47 116Q29 122 30 105L31 92L21 79Q7 60 33 57L46 54Z",
-+  },
-+  {
-+    id: "blob",
-+    centerY: 73,
-+    label: msg("Blob"),
-+    path: "M55 34C74 27 78 47 95 53C121 63 120 85 100 95C83 102 77 120 58 114C45 110 47 102 32 100C11 97 14 78 25 66C37 53 29 43 55 34Z",
-+  },
-+] as const;
++  { id: "circle", label: msg("Circle") },
++  { id: "triangle", label: msg("Triangle") },
++  { id: "diamond", label: msg("Diamond") },
++  { id: "squircle", label: msg("Squircle") },
++  { id: "capsule", label: msg("Capsule") },
++  { id: "hexagon", label: msg("Hexagon") },
++  { id: "pebble", label: msg("Pebble") },
++  { id: "cloud", label: msg("Cloud") },
++  { id: "droplet", label: msg("Droplet") },
++  { id: "ghost", label: msg("Ghost") },
++  { id: "spark", label: msg({ context: "captain figure shape" })`Spark` },
++  { id: "pentagon", label: msg("Pentagon") },
++  { id: "octopus", label: msg("Octopus") },
++  { id: "flower", label: msg("Flower") },
++] as const satisfies ReadonlyArray<{ id: ShapeId; label: unknown }>;
 +
 +export const CAPTAIN_COLORS = [
-+  { id: "gray", label: msg("Gray"), fill: "#7d8085", shade: "#686c72" },
-+  { id: "blue", label: msg("Blue"), fill: "#1687fb", shade: "#0870e2" },
-+  { id: "orange", label: msg("Orange"), fill: "#ff8518", shade: "#ef6505" },
-+  { id: "black", label: msg("Black"), fill: "#292c32", shade: "#171a20" },
-+  { id: "green", label: msg("Green"), fill: "#07c68d", shade: "#00ae79" },
-+  { id: "brown", label: msg("Brown"), fill: "#a57442", shade: "#8c5c30" },
-+  { id: "purple", label: msg("Purple"), fill: "#9b84bb", shade: "#8068a4" },
-+  { id: "red", label: msg("Red"), fill: "#ed6266", shade: "#d74c56" },
-+  { id: "teal", label: msg("Teal"), fill: "#19b4ba", shade: "#089aa3" },
-+  { id: "yellow", label: msg("Yellow"), fill: "#e8b51b", shade: "#d19b08" },
-+  { id: "coral", label: msg("Coral"), fill: "#ff806c", shade: "#f36358" },
-+  { id: "navy", label: msg("Navy"), fill: "#334976", shade: "#24355c" },
-+] as const;
++  { id: "ink", label: msg({ context: "captain figure color" })`Ink` },
++  { id: "brown", label: msg("Brown") },
++  { id: "red", label: msg("Red") },
++  { id: "orange", label: msg("Orange") },
++  { id: "amber", label: msg("Amber") },
++  { id: "green", label: msg("Green") },
++  { id: "turquoise", label: msg("Turquoise") },
++  { id: "blue", label: msg("Blue") },
++  { id: "purple", label: msg("Purple") },
++  { id: "pink", label: msg("Pink") },
++  { id: "gray", label: msg("Gray") },
++] as const satisfies ReadonlyArray<{ id: ColorId; label: unknown }>;
++
++export interface CaptainFigureLook {
++  readonly shape: ShapeId;
++  readonly color: ColorId;
++}
++
++const REPLACED_SHAPES: Partial<Record<ThreadCaptainLook["shape"], ShapeId>> = {
++  drop: "droplet",
++  peanut: "pebble",
++  bean: "pebble",
++  dome: "ghost",
++  star: "spark",
++  blob: "octopus",
++};
++
++const REPLACED_COLORS: Partial<Record<ThreadCaptainLook["color"], ColorId>> = {
++  black: "ink",
++  teal: "turquoise",
++  yellow: "amber",
++  coral: "pink",
++  navy: "blue",
++};
++
++const currentLook = ({ shape, color }: ThreadCaptainLook): CaptainFigureLook => ({
++  shape: CAPTAIN_SHAPES.find(({ id }) => id === shape)?.id ?? REPLACED_SHAPES[shape] ?? "circle",
++  color: CAPTAIN_COLORS.find(({ id }) => id === color)?.id ?? REPLACED_COLORS[color] ?? "gray",
++});
 +
 +export function captainLook(thread: {
 +  readonly id: string;
 +  readonly captain?: Pick<ThreadCaptain, "look"> | null | undefined;
-+}): ThreadCaptainLook {
-+  if (thread.captain?.look) return thread.captain.look;
++}): CaptainFigureLook {
++  if (thread.captain?.look) return currentLook(thread.captain.look);
 +  let hash = 0;
 +  for (const char of thread.id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
 +  hash = Math.imul(hash, 0x9e3779b1) >>> 0;
@@ -1331,17 +1422,340 @@ index 00000000000..6eff8113384
 +  };
 +}
 +
-+const EYES_MOVED: Partial<Record<ThreadCaptainLook["shape"], { x: number; y: number }>> = {
-+  bean: { x: 5, y: 10 },
-+  peanut: { x: 3, y: -11 },
-+};
++export function captainPaint(color: ColorId, theme: "light" | "dark") {
++  const body = COLORS.find(({ id }) => id === color)![theme];
++  return { body, eyes: body === "#ffffff" ? "#000000" : "#ffffff" };
++}
+diff --git a/packages/client-runtime/src/state/captainMotion.test.ts b/packages/client-runtime/src/state/captainMotion.test.ts
+new file mode 100644
+index 00000000000..c07f256a203
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainMotion.test.ts
+@@ -0,0 +1,110 @@
++import { SHAPES } from "@meowsora/bloub-core";
++import { describe, expect, it } from "vite-plus/test";
 +
-+export function captainFigure(look: ThreadCaptainLook) {
-+  return {
-+    eyes: EYES_MOVED[look.shape] ?? { x: 0, y: 0 },
-+    shape: CAPTAIN_SHAPES.find(({ id }) => id === look.shape) ?? CAPTAIN_SHAPES[0],
-+    color: CAPTAIN_COLORS.find(({ id }) => id === look.color) ?? CAPTAIN_COLORS[0],
++import {
++  captainMood,
++  captainStill,
++  createCaptainMotion,
++  type CaptainMood,
++} from "./captainMotion.ts";
++
++const play = (motion: ReturnType<typeof createCaptainMotion>, from: number, seconds: number) => {
++  let frame = motion.frame(from);
++  for (let now = from; now <= from + seconds; now += 1 / 60) frame = motion.frame(now);
++  return frame;
++};
++const outlines = (body: string) => body.split("M").length - 1;
++
++describe("captain moods", () => {
++  it("follow bloub's states", () => {
++    expect(captainMood("preparing", "preparing")).toBe("loading");
++    expect(captainMood("working", "working")).toBe("work");
++    expect(captainMood("working", "ready")).toBe("think");
++    expect(captainMood("input", "input")).toBe("listen");
++    expect(captainMood("approval", "approval")).toBe("listen");
++    expect(captainMood("offline", "offline")).toBe("sleep");
++    expect(captainMood("ready", "ready")).toBe("idle");
++  });
++});
++
++describe("captain motion", () => {
++  it("moves while the captain is busy or asks, and rests otherwise", () => {
++    const moving = (mood: CaptainMood) =>
++      createCaptainMotion({ shape: "cloud", mood, size: 24 }, 0).moving();
++    expect((["loading", "work", "think", "listen"] as const).map(moving)).toEqual(
++      Array.from({ length: 4 }, () => true),
++    );
++    expect((["idle", "failed", "sleep"] as const).map(moving)).toEqual([false, false, false]);
++  });
++
++  it("turns into three dots while the captain loads, and back", () => {
++    const motion = createCaptainMotion({ shape: "cloud", mood: "idle", size: 24 }, 0);
++    const avatar = motion.frame(0);
++    expect(outlines(avatar.body)).toBe(1);
++    motion.update({ shape: "cloud", mood: "loading" }, 1);
++    const dots = play(motion, 1, 1);
++    expect(outlines(dots.body)).toBe(3);
++    expect(dots.eyes).toBe("");
++    motion.update({ shape: "cloud", mood: "work" }, 2);
++    const back = play(motion, 2, 1);
++    expect(outlines(back.body)).toBe(1);
++    expect(outlines(back.eyes)).toBe(2);
++  });
++
++  it("nods once when the work is done, then stays still", () => {
++    const motion = createCaptainMotion({ shape: "ghost", mood: "work", size: 24 }, 0);
++    play(motion, 0, 1);
++    motion.update({ shape: "ghost", mood: "idle" }, 1);
++    expect(motion.moving()).toBe(true);
++    play(motion, 1, 2);
++    expect(motion.moving()).toBe(false);
++  });
++
++  it("repeats its loop instead of drawing it again", () => {
++    for (const [mood, seconds] of [
++      ["work", 3.2],
++      ["think", 5.6],
++      ["listen", 4.8],
++      ["loading", 1.2],
++    ] as const) {
++      const motion = createCaptainMotion({ shape: "cloud", mood, size: 24 }, 0);
++      const first = new Set<unknown>();
++      const second = new Set<unknown>();
++      for (let now = 0; now < seconds; now += 1 / 60) first.add(motion.frame(now));
++      for (let now = seconds; now < 2 * seconds; now += 1 / 60) second.add(motion.frame(now));
++      expect(first.size).toBeGreaterThan(10);
++      expect([...second].filter((frame) => !first.has(frame)).length).toBeLessThanOrEqual(1);
++    }
++  });
++
++  it("does not catch up on time it was not drawn", () => {
++    const motion = createCaptainMotion({ shape: "ghost", mood: "idle", size: 24 }, 0);
++    const before = motion.frame(0);
++    motion.update({ shape: "ghost", mood: "work" }, 0);
++    expect(motion.frame(0)).toEqual(before);
++    expect(motion.frame(3600)).toEqual(
++      (() => {
++        const other = createCaptainMotion({ shape: "ghost", mood: "idle", size: 24 }, 0);
++        other.update({ shape: "ghost", mood: "work" }, 0);
++        return other.frame(0.1);
++      })(),
++    );
++  });
++
++  it("draws every shape in every mood", () => {
++    for (const { id } of SHAPES) {
++      for (const mood of [
++        "loading",
++        "work",
++        "think",
++        "listen",
++        "sleep",
++        "failed",
++        "idle",
++      ] as const) {
++        const frame = captainStill(id, mood, 24);
++        expect(frame.body + frame.eyes).not.toMatch(/NaN|Infinity/);
++      }
++    }
++  });
++});
+diff --git a/packages/client-runtime/src/state/captainMotion.ts b/packages/client-runtime/src/state/captainMotion.ts
+new file mode 100644
+index 00000000000..52ee98eda99
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainMotion.ts
+@@ -0,0 +1,209 @@
++import {
++  ACTIONS,
++  createEngine,
++  SHAPES,
++  STATES,
++  type ActionId,
++  type Frame,
++  type Point,
++  type ShapeId,
++  type StateId,
++} from "@meowsora/bloub-core";
++
++import type { ThreadListStatus } from "./threadStatus.ts";
++
++export type CaptainMood = "loading" | "work" | "think" | "listen" | "sleep" | "failed" | "idle";
++
++export interface CaptainFrame {
++  readonly body: string;
++  readonly eyes: string;
++}
++
++export const CAPTAIN_VIEW_BOX = "-130 -130 260 260";
++
++const UNIT = 100;
++const OUTLINE_STEP = 4;
++const LONGEST_STEP = 0.1;
++const REST_SECONDS = 0.5;
++const LOADING_SECONDS = 0.36;
++const LOOP_STEPS_PER_SECOND = 20;
++const DOT = { radius: 0.25, spread: 0.72, lift: 0.3, period: 1.2, delay: 0.16 };
++const LIVE_MOODS: ReadonlySet<CaptainMood> = new Set(["loading", "work", "think", "listen"]);
++
++export function captainMood(status: ThreadListStatus, own: ThreadListStatus): CaptainMood {
++  switch (status) {
++    case "connecting":
++    case "reconnecting":
++    case "preparing":
++      return "loading";
++    case "working":
++      return own === "working" ? "work" : "think";
++    case "waiting":
++      return "think";
++    case "approval":
++    case "input":
++    case "action":
++    case "request":
++      return "listen";
++    case "failed":
++    case "limited":
++      return "failed";
++    case "offline":
++      return "sleep";
++    case "ready":
++      return "idle";
++  }
++}
++
++const engineState = (mood: CaptainMood): StateId =>
++  mood === "loading" || mood === "failed" ? "idle" : mood;
++
++const stateOf = (mood: CaptainMood) => STATES.find(({ id }) => id === engineState(mood))!;
++
++const loopSeconds = (mood: CaptainMood) =>
++  mood === "loading" ? DOT.period : stateOf(mood).duration;
++
++const geometryOf = (shape: ShapeId) => SHAPES.find(({ id }) => id === shape)!;
++
++const gestureSeconds = (action: ActionId) => ACTIONS.find(({ id }) => id === action)!.duration;
++
++function gestureFor(from: CaptainMood, to: CaptainMood): ActionId | null {
++  if (!LIVE_MOODS.has(from)) return null;
++  return to === "idle" ? "nod" : to === "failed" ? "shake" : null;
++}
++
++const mix = (from: number, to: number, amount: number) => from + (to - from) * amount;
++const smooth = (amount: number) => amount * amount * (3 - 2 * amount);
++const point = (x: number, y: number) => `${Math.round(x * 1000) / 10} ${Math.round(y * 1000) / 10}`;
++
++function placed({ transform }: Frame) {
++  const cos = Math.cos(transform.roll);
++  const sin = Math.sin(transform.roll);
++  return ({ x, y }: Point): Point => {
++    const scaledX = x * transform.scaleX;
++    const scaledY = y * transform.scaleY;
++    return {
++      x: scaledX * cos - scaledY * sin + transform.x,
++      y: scaledX * sin + scaledY * cos + transform.y,
++    };
 +  };
++}
++
++function dotLift(index: number, now: number, amount: number) {
++  const phase = (now / DOT.period - index * DOT.delay) % 1;
++  return phase < 0.5 ? -DOT.lift * amount * Math.sin(phase * 2 * Math.PI) ** 2 : 0;
++}
++
++function sideDot(x: number, y: number, radius: number) {
++  const r = Math.round(radius * UNIT * 10) / 10;
++  return `M${point(x - radius, y)}a${r} ${r} 0 0 1 ${2 * r} 0a${r} ${r} 0 0 1 ${-2 * r} 0Z`;
++}
++
++function drawFrame(frame: Frame, loading: number, now: number): CaptainFrame {
++  const place = placed(frame);
++  const { radii } = frame.body;
++  const middle = loading === 0 ? 0 : dotLift(1, now, loading);
++  const outline: string[] = [];
++  for (let index = 0; index < radii.length; index += OUTLINE_STEP) {
++    const angle = (index / radii.length) * 2 * Math.PI;
++    const cos = Math.cos(angle);
++    const sin = Math.sin(angle);
++    const edge = place({ x: radii[index]! * cos, y: radii[index]! * sin });
++    outline.push(
++      point(
++        mix(edge.x, DOT.radius * cos, loading),
++        mix(edge.y, DOT.radius * sin + middle, loading),
++      ),
++    );
++  }
++  const body = `M${outline.join("L")}Z`;
++  if (loading === 0) {
++    const eyes = frame.eyes.map(
++      (eye) =>
++        `M${eye.points
++          .map((at) => place(at))
++          .map(({ x, y }) => point(x, y))
++          .join("L")}Z`,
++    );
++    return { body, eyes: eyes.join("") };
++  }
++  const dots = [0, 2].map((index) =>
++    sideDot((index - 1) * DOT.spread * loading, dotLift(index, now, loading), DOT.radius * loading),
++  );
++  const open = Math.max(0, 1 - 2 * loading);
++  const eyes = frame.eyes.map((eye) => {
++    const points = eye.points.map(place);
++    const center = {
++      x: points.reduce((sum, { x }) => sum + x, 0) / points.length,
++      y: points.reduce((sum, { y }) => sum + y, 0) / points.length,
++    };
++    return `M${points
++      .map(({ x, y }) => point(mix(center.x, x, open) * open, mix(center.y, y, open) * open))
++      .join("L")}Z`;
++  });
++  return { body: body + dots.join(""), eyes: open === 0 ? "" : eyes.join("") };
++}
++
++export function createCaptainMotion(
++  initial: { readonly shape: ShapeId; readonly mood: CaptainMood; readonly size: number },
++  startedAt: number,
++) {
++  const { size } = initial;
++  let { shape, mood } = initial;
++  let seenAt = startedAt;
++  let time = stateOf(mood).poster;
++  let restsAt = time;
++  let loading = { from: mood === "loading" ? 1 : 0, changedAt: -LOADING_SECONDS };
++  const engine = createEngine({ shape: geometryOf(shape), state: engineState(mood) });
++  const advance = (now: number) => {
++    time += Math.min(LONGEST_STEP, Math.max(0, now - seenAt));
++    seenAt = now;
++  };
++  const loadingNow = () => {
++    const amount = Math.min(1, (time - loading.changedAt) / LOADING_SECONDS);
++    return mix(loading.from, mood === "loading" ? 1 : 0, smooth(amount));
++  };
++  const loop = new Map<number, CaptainFrame>();
++  let shown: CaptainFrame = { body: "", eyes: "" };
++  const draw = () => {
++    const next = drawFrame(engine.sample(time, size), loadingNow(), time);
++    if (next.body !== shown.body || next.eyes !== shown.eyes) shown = next;
++    return shown;
++  };
++  return {
++    moving: () => LIVE_MOODS.has(mood) || time < restsAt,
++    frame(now: number) {
++      advance(now);
++      if (time < restsAt) return draw();
++      const step = Math.floor((time % loopSeconds(mood)) * LOOP_STEPS_PER_SECOND);
++      shown = loop.get(step) ?? draw();
++      loop.set(step, shown);
++      return shown;
++    },
++    update(next: { readonly shape: ShapeId; readonly mood: CaptainMood }, now: number) {
++      advance(now);
++      if (next.shape !== shape) {
++        loop.clear();
++        shape = next.shape;
++        engine.setShape(geometryOf(shape), time);
++        restsAt = time + REST_SECONDS;
++      }
++      if (next.mood === mood) return;
++      loop.clear();
++      loading = { from: loadingNow(), changedAt: time };
++      const gesture = gestureFor(mood, next.mood);
++      if (engineState(next.mood) !== engineState(mood)) {
++        engine.setState(engineState(next.mood), time);
++      }
++      mood = next.mood;
++      if (gesture) engine.play(gesture, time);
++      restsAt = time + REST_SECONDS + (gesture ? gestureSeconds(gesture) : 0);
++    },
++  };
++}
++
++export type CaptainMotion = ReturnType<typeof createCaptainMotion>;
++
++export function captainStill(shape: ShapeId, mood: CaptainMood, size: number): CaptainFrame {
++  return createCaptainMotion({ shape, mood, size }, 0).frame(0);
 +}
 diff --git a/packages/client-runtime/src/state/threadCommands.ts b/packages/client-runtime/src/state/threadCommands.ts
 index 064d8618676..e89d4e587cd 100644
@@ -1385,38 +1799,50 @@ index f29b98942a2..46f7a743c3d 100644
  // As the server does it: seen just before the latest result, and a snooze that is over ends,
  // or the row would say "Woke" again.
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 99485ce1233..debc52bf6e8 100644
+index 99485ce1233..62a15305506 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
-@@ -630,9 +630,48 @@ export const sameThreadGroup = (
+@@ -630,9 +630,60 @@ export const sameThreadGroup = (
    b: ThreadGroup | null | undefined,
  ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
  
 +export const ThreadCaptainShape = Schema.Literals([
-+  "drop",
-+  "triangle",
-+  "cloud",
 +  "circle",
-+  "capsule",
-+  "peanut",
++  "triangle",
 +  "diamond",
++  "squircle",
++  "capsule",
++  "hexagon",
++  "pebble",
++  "cloud",
++  "droplet",
++  "ghost",
++  "spark",
++  "pentagon",
++  "octopus",
++  "flower",
++  "drop",
++  "peanut",
 +  "bean",
 +  "dome",
-+  "squircle",
 +  "star",
 +  "blob",
 +]);
 +export type ThreadCaptainShape = typeof ThreadCaptainShape.Type;
 +
 +export const ThreadCaptainColor = Schema.Literals([
-+  "gray",
-+  "blue",
-+  "orange",
-+  "black",
-+  "green",
++  "ink",
 +  "brown",
-+  "purple",
 +  "red",
++  "orange",
++  "amber",
++  "green",
++  "turquoise",
++  "blue",
++  "purple",
++  "pink",
++  "gray",
++  "black",
 +  "teal",
 +  "yellow",
 +  "coral",
@@ -1437,7 +1863,7 @@ index 99485ce1233..debc52bf6e8 100644
  });
  export type ThreadCaptain = typeof ThreadCaptain.Type;
  
-@@ -4014,6 +4053,7 @@ export const OrchestrationV2Command = Schema.Union([
+@@ -4014,6 +4065,7 @@ export const OrchestrationV2Command = Schema.Union([
      threadId: ThreadId,
      title: Schema.optional(TrimmedNonEmptyString),
      regenerateTitle: Schema.optional(Schema.Boolean),
@@ -1445,3 +1871,36 @@ index 99485ce1233..debc52bf6e8 100644
      branch: Schema.optional(Schema.NullOr(GitRefName)),
      worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
      expectedWorktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 53bb2179e6d..5a8530988f2 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -1890,6 +1890,9 @@ importers:
+ 
+   packages/client-runtime:
+     dependencies:
++      '@meowsora/bloub-core':
++        specifier: 3.0.1
++        version: 3.0.1
+       '@pierre/diffs':
+         specifier: 1.7.0-beta.4
+         version: 1.7.0-beta.4(patch_hash=21a4f72f70993a93812c8a2b4f53f6a0bf983fe04a35d599a445931e58833929)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+@@ -5990,6 +5993,9 @@ packages:
+   '@material/material-color-utilities@0.3.0':
+     resolution: {integrity: sha512-ztmtTd6xwnuh2/xu+Vb01btgV8SQWYCaK56CkRK8gEkWe5TuDyBcYJ0wgkMRn+2VcE9KUmhvkz+N9GHrqw/C0g==}
+ 
++  '@meowsora/bloub-core@3.0.1':
++    resolution: {integrity: sha512-Pgk8ihNs57HMXMUhlTBk2RMzrXKZVdQG/byY4eLRu3B6JWpIa63V0LTWbwp0no8+IUoyCZQm40iNbOQ6svNG3g==}
++
+   '@mermaid-js/parser@2.0.1':
+     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
+     engines: {node: '>=22.12.0'}
+@@ -19345,6 +19351,8 @@ snapshots:
+ 
+   '@material/material-color-utilities@0.3.0': {}
+ 
++  '@meowsora/bloub-core@3.0.1': {}
++
+   '@mermaid-js/parser@2.0.1':
+     dependencies:
+       '@chevrotain/types': 13.2.0
