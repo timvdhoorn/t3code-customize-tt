@@ -13,10 +13,9 @@ can do. [docs/machines.md](../../docs/machines.md) holds the rules (ports, the i
    (`ssh <alias> 'exec "$SHELL" -lc "python3 ~/<repo path>/t3code-customize status"'`, aliases in
    `machines.json`). Compare with the newest nightly: `gh release list --repo pingdotgg/t3code
    --limit 5` (desktop) and `npm view t3@nightly version` (devbox1). Note the ported-PR lines
-   `status` prints and act on them per "Checking an update" in `docs/fork-changes.md`. Every update
-   takes the newest captains commits from upstream #67294 (`patches-tt/0044`) along (Tim, 2026-12-30):
-   `head moved` means refresh the patch in the same port, also when the nightly itself still fits, then
-   refit `patches-tt/0045` and later captain patches on top. `status` also
+   `status` prints and act on them per "Checking an update" in `docs/fork-changes.md`. Captains
+   are upstream's since 7157 (#67294 merged): every port lists upstream's new captain commits for
+   Tim and refits `patches-tt/0045`, `0046`, `0049` and `0050` on them. `status` also
    lists the repo's open PRs: report each one, a port or feature waiting there has not shipped.
 2. Nothing newer, nothing behind and no ported PR with a moved head: report that per machine and stop.
 3. A Mac whose app is older than the newest nightly gets it from T3's own updater: the customized

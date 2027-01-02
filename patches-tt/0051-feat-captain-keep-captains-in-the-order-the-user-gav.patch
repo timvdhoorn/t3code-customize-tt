@@ -1,0 +1,329 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sat, 2 Jan 2027 11:47:42 +0100
+Subject: [PATCH 30/30] feat(captain): keep captains in the order the user gave
+ them
+
+---
+ .../Orchestrator.captainOrder.test.ts         | 80 ++++++++++++++++
+ .../src/orchestration-v2/Orchestrator.ts      |  3 +-
+ .../src/state/captainOrder.test.ts            | 95 +++++++++++++++++++
+ .../client-runtime/src/state/captainOrder.ts  | 22 +++++
+ .../client-runtime/src/state/threadInbox.ts   |  1 +
+ .../client-runtime/src/state/threadList.ts    |  6 +-
+ .../src/state/threadShellUpdates.ts           |  3 +-
+ .../client-runtime/src/state/threadSort.ts    |  4 +
+ 8 files changed, 209 insertions(+), 5 deletions(-)
+ create mode 100644 apps/server/src/orchestration-v2/Orchestrator.captainOrder.test.ts
+ create mode 100644 packages/client-runtime/src/state/captainOrder.test.ts
+ create mode 100644 packages/client-runtime/src/state/captainOrder.ts
+
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.captainOrder.test.ts b/apps/server/src/orchestration-v2/Orchestrator.captainOrder.test.ts
+new file mode 100644
+index 00000000000..0371c2c82fd
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/Orchestrator.captainOrder.test.ts
+@@ -0,0 +1,80 @@
++import { assert, it } from "@effect/vitest";
++import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
++import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++
++import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
++import * as SqlitePersistence from "../persistence/Sqlite.ts";
++import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
++import * as Orchestrator from "./Orchestrator.ts";
++import * as ProjectionStore from "./ProjectionStore.ts";
++import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
++
++const instanceId = ProviderInstanceId.make("codex");
++const adapter = {
++  instanceId,
++  driver: ProviderDriverKind.make("codex"),
++  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
++  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
++  openSession: () => Effect.die("No provider process needed for the order of captains"),
++} as ProviderAdapter.ProviderAdapter["Service"];
++const layerDatabase = SqlitePersistence.layerMemory;
++const layerTest = Layer.mergeAll(
++  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
++  ProviderReplayHarness.layerWithRegistry(
++    { name: "captain-order" },
++    ProviderAdapterRegistry.layerFromAdapters([adapter]),
++    { databaseLayer: layerDatabase, runEffectWorker: false, settings: { captainsEnabled: true } },
++  ),
++);
++
++it.effect("a captain keeps its dragged place when it settles and returns", () =>
++  Effect.gen(function* () {
++    const orchestrator = yield* Orchestrator.OrchestratorV2;
++    const projections = yield* ProjectionStore.ProjectionStoreV2;
++    const keyAfterReturn = Effect.fnUntraced(function* (name: string, captain: boolean) {
++      const threadId = ThreadId.make(`thread:${name}`);
++      const command = (step: string) => ({
++        commandId: CommandId.make(`${step}:${name}`),
++        threadId,
++      });
++      yield* orchestrator.dispatch({
++        type: "thread.create",
++        ...command("create"),
++        projectId: ProjectId.make("project:captain-order"),
++        title: name,
++        modelSelection: { instanceId, model: "gpt-5.1-codex" },
++        runtimeMode: "full-access",
++        interactionMode: "default",
++        branch: null,
++        worktreePath: null,
++        createdBy: "user",
++        creationSource: "web",
++      });
++      if (captain) {
++        yield* orchestrator.dispatch({
++          type: "thread.captain.set",
++          ...command("promote"),
++          captain: true,
++        });
++      }
++      yield* orchestrator.dispatch({
++        type: "thread.active.reorder",
++        ...command("drag"),
++        orderKey: "m",
++      });
++      yield* orchestrator.dispatch({ type: "thread.settle", ...command("settle") });
++      yield* orchestrator.dispatch({
++        type: "thread.unsettle",
++        ...command("return"),
++        reason: "user",
++      });
++      return (yield* projections.getThreadShell(threadId))?.activeOrderKey ?? null;
++    });
++    assert.equal(yield* keyAfterReturn("captain", true), "m");
++    assert.isNull(yield* keyAfterReturn("thread", false));
++  }).pipe(Effect.provide(layerTest)),
++);
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index 0a7173897e9..5b7a0eff82b 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -7173,8 +7173,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+             unsettledAt: thread.activeOrderKey == null ? (thread.unsettledAt ?? null) : null,
+             pinnedAt: null,
+             pinOrderKey: null,
+-            activeOrderKey: null,
+-            activeOrderAt: null,
++            ...(thread.captain ? {} : { activeOrderKey: null, activeOrderAt: null }),
+             snoozedUntil: null,
+             snoozedAt: null,
+             updatedAt:
+diff --git a/packages/client-runtime/src/state/captainOrder.test.ts b/packages/client-runtime/src/state/captainOrder.test.ts
+new file mode 100644
+index 00000000000..07d99284b6d
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainOrder.test.ts
+@@ -0,0 +1,95 @@
++import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
++import { describe, expect, it } from "vite-plus/test";
++
++import type { EnvironmentThreadShell } from "./models.ts";
++import { partitionThreadList, type PartitionThreadListInput } from "./threadList.ts";
++import { activeOrderKeyAt } from "./threadSort.ts";
++
++const at = (hour: number) => `2026-04-10T${String(hour).padStart(2, "0")}:00:00.000Z`;
++
++const thread = (
++  id: string,
++  createdAt: string,
++  overrides: Partial<EnvironmentThreadShell> = {},
++): EnvironmentThreadShell =>
++  ({
++    id: ThreadId.make(id),
++    environmentId: EnvironmentId.make("local"),
++    createdAt,
++    unsettledAt: null,
++    archivedAt: null,
++    settledOverride: null,
++    settledAt: null,
++    snoozedUntil: null,
++    snoozedAt: null,
++    pinnedAt: null,
++    pinOrderKey: null,
++    activeOrderKey: null,
++    activeOrderAt: null,
++    group: null,
++    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
++    captain: { promotedAt: createdAt },
++    runtime: null,
++    latestRun: null,
++    hasPendingApprovals: false,
++    hasPendingUserInput: false,
++    ...overrides,
++  }) as unknown as EnvironmentThreadShell;
++
++const modes: ReadonlyArray<
++  [
++    string,
++    Pick<
++      PartitionThreadListInput<EnvironmentThreadShell>,
++      "workingShelfEnabled" | "sortActiveBySend"
++    >,
++  ]
++> = [
++  ["with the Working section", { workingShelfEnabled: true }],
++  ["without the Working section", { workingShelfEnabled: false }],
++  ["in project folders", { sortActiveBySend: true }],
++];
++
++describe.each(modes)("captain order %s", (_name, mode) => {
++  const order = (threads: readonly EnvironmentThreadShell[]) =>
++    partitionThreadList({ threads, now: at(20), ...mode }).activeThreads.map(({ id }) => id);
++  const newer = thread("newer", at(3));
++  const older = thread("older", at(2));
++
++  it("lists captains newest first until the user moves one", () => {
++    expect(order([older, newer])).toEqual(["newer", "older"]);
++  });
++
++  it.each<[string, Partial<EnvironmentThreadShell>]>([
++    ["asks something", { hasPendingUserInput: true }],
++    ["waits for approval", { hasPendingApprovals: true }],
++    ["came back from Settled", { settledOverride: "active", unsettledAt: at(12) }],
++    ["got a message", { latestUserAuthoredMessageAt: at(12) }],
++    [
++      "finished a run",
++      {
++        latestRun: {
++          runId: "run",
++          status: "completed",
++          requestedAt: at(12),
++          startedAt: at(12),
++          completedAt: at(13),
++        } as unknown as EnvironmentThreadShell["latestRun"],
++      },
++    ],
++  ])("keeps a captain in place when it %s", (_reason, change) => {
++    expect(order([{ ...older, ...change }, newer])).toEqual(["newer", "older"]);
++  });
++
++  it("keeps a dragged place through a later return", () => {
++    const back = { settledOverride: "active", unsettledAt: at(12) } as const;
++    const last = { ...newer, activeOrderKey: "m", activeOrderAt: at(4), ...back };
++    expect(order([last, older])).toEqual(["older", "newer"]);
++    const first = {
++      ...older,
++      activeOrderKey: activeOrderKeyAt(Date.parse(at(4))),
++      activeOrderAt: at(4),
++    };
++    expect(order([{ ...newer, ...back }, first])).toEqual(["older", "newer"]);
++  });
++});
+diff --git a/packages/client-runtime/src/state/captainOrder.ts b/packages/client-runtime/src/state/captainOrder.ts
+new file mode 100644
+index 00000000000..6c62b01f365
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainOrder.ts
+@@ -0,0 +1,22 @@
++import type { EnvironmentThreadShell } from "./models.ts";
++import { activeThreadSortKey } from "./threadSort.ts";
++
++type CaptainOrderInput = Pick<
++  EnvironmentThreadShell,
++  "id" | "environmentId" | "createdAt" | "unsettledAt" | "captain"
++> &
++  Partial<Pick<EnvironmentThreadShell, "activeOrderKey">>;
++
++/** Captains where the user put them, else newest first, whatever they or their threads do. */
++export function sortCaptainsByPlace<T extends CaptainOrderInput>(captains: readonly T[]): T[] {
++  const keys = new Map(captains.map((captain) => [captain, activeThreadSortKey(captain)]));
++  return [...captains].sort((left, right) => {
++    const leftKey = keys.get(left)!;
++    const rightKey = keys.get(right)!;
++    return (
++      (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0) ||
++      left.id.localeCompare(right.id) ||
++      left.environmentId.localeCompare(right.environmentId)
++    );
++  });
++}
+diff --git a/packages/client-runtime/src/state/threadInbox.ts b/packages/client-runtime/src/state/threadInbox.ts
+index 5bd91a1ad4e..87cd0e995d4 100644
+--- a/packages/client-runtime/src/state/threadInbox.ts
++++ b/packages/client-runtime/src/state/threadInbox.ts
+@@ -122,6 +122,7 @@ function computeInboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?:
+ }
+ 
+ function arrangedInboxKey(thread: InboxThreadInput, returnedAt: number): string | null {
++  if (thread.captain) return thread.activeOrderKey ?? null;
+   const orderedAt = toSortableTimestamp(thread.activeOrderAt ?? undefined);
+   // No stamp: saved before Working allowed moves, or by a server too old to stamp. Sort by return.
+   if (thread.activeOrderKey == null || orderedAt === null || returnedAt > orderedAt) return null;
+diff --git a/packages/client-runtime/src/state/threadList.ts b/packages/client-runtime/src/state/threadList.ts
+index 7e65cf956bc..46fa4761ad3 100644
+--- a/packages/client-runtime/src/state/threadList.ts
++++ b/packages/client-runtime/src/state/threadList.ts
+@@ -8,6 +8,7 @@ import {
+ } from "@t3tools/shared/paletteSearch";
+ 
+ import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
++import { sortCaptainsByPlace } from "./captainOrder.ts";
+ import { threadKey as threadEntityKey } from "./entities.ts";
+ import type { EnvironmentThreadShell } from "./models.ts";
+ import type { OlderSettledScope } from "./olderSettledThreads.ts";
+@@ -259,7 +260,10 @@ const captainsFirst = <T extends PartitionableThread>(
+ ): readonly T[] => {
+   const captains = threads.filter((thread) => thread.captain);
+   if (captains.length === 0) return threads;
+-  const groupIds = new Set(showsGroups ? captains.flatMap(({ group }) => group?.id ?? []) : []);
++  if (!showsGroups) {
++    return [...sortCaptainsByPlace(captains), ...threads.filter((thread) => !thread.captain)];
++  }
++  const groupIds = new Set(captains.flatMap(({ group }) => group?.id ?? []));
+   const leads = (thread: T) =>
+     Boolean(thread.captain) || (thread.group != null && groupIds.has(thread.group.id));
+   return [...threads.filter(leads), ...threads.filter((thread) => !leads(thread))];
+diff --git a/packages/client-runtime/src/state/threadShellUpdates.ts b/packages/client-runtime/src/state/threadShellUpdates.ts
+index 46f7a743c3d..61a2ef3b4a0 100644
+--- a/packages/client-runtime/src/state/threadShellUpdates.ts
++++ b/packages/client-runtime/src/state/threadShellUpdates.ts
+@@ -44,8 +44,7 @@ export const settle: ThreadShellUpdate = (thread, now, accepted) =>
+         settledOverride: "settled",
+         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
+         unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
+-        activeOrderKey: null,
+-        activeOrderAt: null,
++        ...(thread.captain ? {} : { activeOrderKey: null, activeOrderAt: null }),
+         pinnedAt: null,
+         pinOrderKey: null,
+         snoozedAt: null,
+diff --git a/packages/client-runtime/src/state/threadSort.ts b/packages/client-runtime/src/state/threadSort.ts
+index 217b76eeaec..29971cbc0a0 100644
+--- a/packages/client-runtime/src/state/threadSort.ts
++++ b/packages/client-runtime/src/state/threadSort.ts
+@@ -174,7 +174,9 @@ export function getThreadSortTimestamp(
+ export function activeThreadAnchorTimestampMs(thread: {
+   readonly createdAt: string;
+   readonly unsettledAt?: string | null | undefined;
++  readonly captain?: unknown;
+ }): number {
++  if (thread.captain) return toSortableTimestamp(thread.createdAt) ?? 0;
+   return Math.max(
+     toSortableTimestamp(thread.createdAt) ?? 0,
+     toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
+@@ -462,6 +464,7 @@ export function activeThreadSortKey(thread: {
+   readonly createdAt: string;
+   readonly unsettledAt?: string | null | undefined;
+   readonly activeOrderKey?: string | null | undefined;
++  readonly captain?: unknown;
+ }): string {
+   if (thread.activeOrderKey != null) return thread.activeOrderKey;
+   return activeOrderKeyAt(activeThreadAnchorTimestampMs(thread));
+@@ -496,6 +499,7 @@ type ActiveOrderRow = GroupedOrderRow & {
+   readonly unsettledAt?: string | null | undefined;
+   readonly activeOrderKey?: string | null | undefined;
+   readonly activeOrderAt?: string | null | undefined;
++  readonly captain?: unknown;
+ };
+ 
+ /** How a shelf mode places Active threads. */

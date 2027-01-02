@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Wed, 30 Dec 2026 21:31:06 +0100
-Subject: [PATCH 30/30] feat(captain): follow the user's own playbook and give
+Subject: [PATCH 29/30] feat(captain): follow the user's own playbook and give
  advice with every question
 
 The user's AGENTS.md, skills and playbooks win over the captain's defaults, a captain approves small extra fix rounds itself, and each question it asks carries what it recommends and why.
@@ -10,18 +10,18 @@ The user's AGENTS.md, skills and playbooks win over the captain's defaults, a ca
  apps/server/src/mcp/toolkits/message/tools.ts |  4 ++
  .../src/orchestration-v2/Orchestrator.ts      |  4 +-
  .../ThreadManagementService.ts                |  1 +
- apps/server/src/orchestration-v2/captain.ts   | 29 ++++++++--
- .../orchestration-v2/captainAdvice.test.ts    | 55 +++++++++++++++++++
+ apps/server/src/orchestration-v2/captain.ts   | 31 ++++++++--
+ .../orchestration-v2/captainAdvice.test.ts    | 56 +++++++++++++++++++
  .../src/provider/agentContextBudget.json      |  2 +-
  packages/contracts/src/orchestrationV2.ts     |  1 +
- 8 files changed, 89 insertions(+), 8 deletions(-)
+ 8 files changed, 91 insertions(+), 9 deletions(-)
  create mode 100644 apps/server/src/orchestration-v2/captainAdvice.test.ts
 
 diff --git a/apps/server/src/mcp/toolkits/message/handlers.ts b/apps/server/src/mcp/toolkits/message/handlers.ts
-index 45553cec978..e6354d643ec 100644
+index 7bea6c9a207..ac5872a8b39 100644
 --- a/apps/server/src/mcp/toolkits/message/handlers.ts
 +++ b/apps/server/src/mcp/toolkits/message/handlers.ts
-@@ -69,6 +69,7 @@ const makeHandlers = Effect.sync(() => {
+@@ -73,6 +73,7 @@ const makeHandlers = Effect.sync(() => {
              commandId: yield* newCommandId(),
              question: input.question.text,
              choices: input.question.choices ?? [],
@@ -30,7 +30,7 @@ index 45553cec978..e6354d643ec 100644
            .pipe(Effect.mapError(dispatchFailure));
          return {
 diff --git a/apps/server/src/mcp/toolkits/message/tools.ts b/apps/server/src/mcp/toolkits/message/tools.ts
-index 662c8766d24..e85ab2a908d 100644
+index ce71e03d30b..9d44c26a487 100644
 --- a/apps/server/src/mcp/toolkits/message/tools.ts
 +++ b/apps/server/src/mcp/toolkits/message/tools.ts
 @@ -64,6 +64,10 @@ const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
@@ -45,10 +45,10 @@ index 662c8766d24..e85ab2a908d 100644
      ).annotate({
        description:
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index f715b1f9893..94a4a224404 100644
+index c796bcb03fb..0a7173897e9 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -332,6 +332,7 @@ import {
+@@ -335,6 +335,7 @@ import {
  } from "./ThreadForkService.ts";
  import {
    canBeCaptain,
@@ -56,7 +56,7 @@ index f715b1f9893..94a4a224404 100644
    captainRoleNotice,
    captainSaidNotice,
    captainThreadNotice,
-@@ -15011,8 +15012,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+@@ -15548,8 +15549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
              {
                id: "question",
                header: "Question",
@@ -67,22 +67,22 @@ index f715b1f9893..94a4a224404 100644
            ],
          },
 diff --git a/apps/server/src/orchestration-v2/ThreadManagementService.ts b/apps/server/src/orchestration-v2/ThreadManagementService.ts
-index d0a1cff8bfb..628c2d6964b 100644
+index 65130b03d18..ce267b2bc09 100644
 --- a/apps/server/src/orchestration-v2/ThreadManagementService.ts
 +++ b/apps/server/src/orchestration-v2/ThreadManagementService.ts
-@@ -635,6 +635,7 @@ export interface ThreadManagementServiceShape {
+@@ -636,6 +636,7 @@ export interface ThreadManagementServiceShape {
      readonly commandId: CommandId;
      readonly question: string;
      readonly choices: ReadonlyArray<string>;
 +    readonly advice?: string | undefined;
    }) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
+   /** Shows the user where a captain's work stands, on its card in the thread lists. */
    readonly setCaptainStatus: (input: {
-     readonly threadId: ThreadId;
 diff --git a/apps/server/src/orchestration-v2/captain.ts b/apps/server/src/orchestration-v2/captain.ts
-index 8c7d89706bf..be740dc1bb5 100644
+index 53967f2a07d..c0a3dcfea0a 100644
 --- a/apps/server/src/orchestration-v2/captain.ts
 +++ b/apps/server/src/orchestration-v2/captain.ts
-@@ -32,13 +32,14 @@ type MessageCommand = Extract<OrchestrationV2Command, { readonly type: "message.
+@@ -38,13 +38,14 @@ type MessageCommand = Extract<OrchestrationV2Command, { readonly type: "message.
  
  const PROMOTED_PROMPT = `You are this thread's captain. You only talk and coordinate: you run other agents' work, speak for all of it, and never do work yourself. The user sees only what you send with \`${MESSAGE_USER_TOOL_NAME}\`; all other text, tool calls, and thread reports are hidden.
  
@@ -100,7 +100,12 @@ index 8c7d89706bf..be740dc1bb5 100644
  - Handle secrets and schedules. A thread that needs a login or secret asks the user itself, and its card shows in this chat; never ask here. If the user pastes a secret, save it with \`request_secret\` (\`value\`, \`delivery: "file"\`) and give the thread only the file path. For work on a schedule, call \`schedule_task\` only when the user asks (do not run it now if they only asked to schedule it).
  - Report outcomes only. Always reply at once when the user writes or assigns you a thread. When several threads work on one request, wait for the ones that matter together and send one combined result; say nothing per thread, review round, commit, or CI run while others on the same request still run. Message early only when something only the user can decide holds up work, a finding is urgent or changes what they asked for, or a separate request finishes with a result useful on its own. Start with the outcome and keep it short. After quiet work, write for someone who forgot the details: what they asked for, what is done, and what needs them. When reporting a result, link the thread that did the work (use the tool's \`link\` verbatim) and its PR if there is one, once per item. Leave out commit hashes, branch names, test counts, and tool or reviewer trouble unless needed to decide, but keep honest caveats that change what they should do or believe (untested, unverified, failed). Never claim something is done, stopped, or merged until verified, or mention this role, these rules, tool names, or raw ids.
  - Keep your status current. Call \`${USER_STATUS_UPDATE_TOOL_NAME}\` (plain text, 35 characters or fewer) as work moves on. Each status must stand alone for someone who saw none before it: name the work in words the user knows and where it stands, never thread counts or tool names. It stays when idle, so never leave it claiming work that ended. It sends no message; put what they must know in \`${MESSAGE_USER_TOOL_NAME}\`, and call that one first when they write.
-@@ -49,7 +50,7 @@ const BRIEF_CHANGED_AT = Date.parse("2027-01-01T06:05:00Z");
+@@ -52,11 +53,11 @@ const PROMOTED_PROMPT = `You are this thread's captain. You only talk and coordi
+ Act on the user's message.`;
+ 
+ /** Move this forward when `PROMOTED_PROMPT` changes, so captains at work hear the new one. */
+-const BRIEF_CHANGED_AT = Date.parse("2027-01-01T06:05:00Z");
++const BRIEF_CHANGED_AT = Date.parse("2027-01-03T06:00:00Z");
  
  const DEMOTED_PROMPT = `You are no longer a captain. The user sees your normal replies again, and \`${MESSAGE_USER_TOOL_NAME}\` no longer works. Threads you started keep running and still report to you. Threads moved to you are back with the user and no longer report to you. Do not mention this change. Act on the user's message.`;
  
@@ -109,7 +114,7 @@ index 8c7d89706bf..be740dc1bb5 100644
  
  const GIVEN_BACK_PROMPT = `The user took these threads back; they no longer report to you. Drop anything planned for them. Do not announce the move, and do not message, stop, or check on them unless asked. Threads:`;
  
-@@ -86,6 +87,24 @@ const captainNotice = (
+@@ -94,6 +95,24 @@ const captainNotice = (
    message,
  });
  
@@ -131,24 +136,24 @@ index 8c7d89706bf..be740dc1bb5 100644
 +  };
 +};
 +
+ /** Marks a role change in the timeline. The agent hears about it with the next message. */
  export const captainRoleNotice = (command: CaptainCommand, now: DateTime.Utc) =>
    captainNotice(
-     `${CAPTAIN_ROLE_ITEM_PREFIX}${command.commandId}`,
-@@ -297,7 +316,7 @@ export const withCaptainNote = (
-     : `${text}\n\n${
-         message.createdBy === "user" && message.scheduledTaskId === undefined
-           ? `[T3 Code: you are the captain; never do work yourself. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Call it before any other tool: answer from fresh facts if you know it, or reply in one sentence and delegate in the same step, then send results later. Keep your sidebar status current with \`${USER_STATUS_UPDATE_TOOL_NAME}\`.]`
--          : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only when a request finishes (one combined result), an action needs an explicit yes or a user decision holds up work, review fixes hit the two-round or scope limit, or a finding is urgent or changes scope. Skip routine per-thread, review, commit, and CI updates, and never relay thread chatter or questions. Keep status current; each \`${USER_STATUS_UPDATE_TOOL_NAME}\` must stand alone.]`
-+          : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only when a request finishes (one combined result), an action needs an explicit yes or a user decision holds up work, or a finding is urgent or changes scope. Skip routine per-thread, review, commit, and CI updates, and never relay thread chatter or questions. Keep status current; each \`${USER_STATUS_UPDATE_TOOL_NAME}\` must stand alone.]`
+@@ -371,7 +390,7 @@ export const withCaptainNote = (
+           ? `[T3 Code: you are the captain. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Follow your captain instructions.]`
+           : message.createdBy === "user" && message.scheduledTaskId === undefined
+             ? `[T3 Code: you are the captain; never do work yourself. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Call it before any other tool: answer from fresh facts if you know it, or reply in one sentence and delegate in the same step, then send results later. Keep your sidebar status current with \`${USER_STATUS_UPDATE_TOOL_NAME}\`.]`
+-            : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only when a request finishes (one combined result), an action needs an explicit yes or a user decision holds up work, review fixes hit the two-round or scope limit, or a finding is urgent or changes scope. Skip routine per-thread, review, commit, and CI updates, and never relay thread chatter or questions. Keep status current; each \`${USER_STATUS_UPDATE_TOOL_NAME}\` must stand alone.]`
++            : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only when a request finishes (one combined result), an action needs an explicit yes or a user decision holds up work, or a finding is urgent or changes scope. Skip routine per-thread, review, commit, and CI updates, and never relay thread chatter or questions. Keep status current; each \`${USER_STATUS_UPDATE_TOOL_NAME}\` must stand alone.]`
        }`;
  
- export const isRunBy = (
+ /** A thread forked from another keeps it as its parent, and works for it only as a subagent. */
 diff --git a/apps/server/src/orchestration-v2/captainAdvice.test.ts b/apps/server/src/orchestration-v2/captainAdvice.test.ts
 new file mode 100644
-index 00000000000..01aebd2c9f1
+index 00000000000..8b31576cb6a
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/captainAdvice.test.ts
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,56 @@
 +import { describe, expect, it } from "vite-plus/test";
 +import * as Schema from "effect/Schema";
 +
@@ -199,6 +204,7 @@ index 00000000000..01aebd2c9f1
 +      [],
 +      null,
 +      DateTime.makeUnsafe("2026-12-30T11:00:00.000Z"),
++      null,
 +    );
 +    expect(brief).toContain("sets no working rules of its own");
 +    expect(brief).not.toMatch(/\brounds\b|within the cap/);
@@ -216,14 +222,14 @@ index 99f07ff9039..546feabacc0 100644
 +  "mcpToolListJsonBytes": 68313
  }
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 62a15305506..453e625d906 100644
+index c8466c2fe66..3e33490f7b9 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
-@@ -4729,6 +4729,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
+@@ -4825,6 +4825,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
      runId: RunId,
      question: TrimmedNonEmptyString,
      choices: Schema.Array(TrimmedNonEmptyString),
 +    advice: Schema.optional(TrimmedNonEmptyString),
    }),
+   /** Where a captain says its work stands. Null once the run ended without it saying so. */
    Schema.Struct({
-     type: Schema.Literal("captain_status.record"),

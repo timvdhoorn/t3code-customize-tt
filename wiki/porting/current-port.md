@@ -1,14 +1,14 @@
 # Current port
 
 > Source: `patches-port/base.txt`, `covered-nightly.txt`, `skip-shared.json`; `./t3code-customize status`
-> Updated: 2027-01-01
+> Updated: 2027-01-02
 
 Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20270101.7124 (`890b3d0835`), the one in `covered-nightly.txt`.
+- Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20270102.7157 (`03895970524b`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
-- Own patches: `patches-tt/` (30, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0024`, `0026`, `0028`, `0032`-`0038`, `0040`, `0043`)
+- Own patches: `patches-tt/` (30, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0024`, `0026`, `0028`, `0032`-`0038`, `0040`, `0043`, `0044`)
   and `patches-ios/` (17, gaps at `0004`, `0008`, `0011`-`0013`, `0015`, `0017`); a port applies 2 shared + 30 + 17 = 49 commits.
 - Dropped on 2026-12-27 (Tim): per-core CPU, folder drag (#47233), pin inside folder, Activity heatmap, tok/s, and the iOS Claude and Merino themes. ios `0006` is now the Sable Matte ChatGPT theme.
 - `patches-ios/0022`: the Up theme on iOS (Tim, 2026-12-30), a palette plus a gradient behind the thread list.
@@ -20,13 +20,13 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
   better-t3 list, no badge on a closed sidebar. On top stay the Scheduled row and `0039` (project on grouped rows).
 - `patches-tt/0041`, `0042`: from better-t3, agents and side chats at work first, sliding model names.
 - Back to stock (Tim, 2026-12-30): usage and load bars, step icons, status pill, loading pictures (`0035`, `0036`, `0037`, `0043` dropped); `0012` keeps the plain context bar.
-- `patches-tt/0044` ports upstream #67294 (captains) at `552d25a0f4d7` while it is open; off by default (Labs, T3 Captains, `captainsEnabled`). Take its new commits on every port.
-- That PR's rename to leads is reverted upstream: names are captains again, so its commits apply as they are.
+- Captains are upstream's since 7157 (#67294 merged 2027-01-01), so `patches-tt/0044` is gone; off by default (Labs, T3 Captains, `captainsEnabled`).
 - `patches-tt/0045` keeps the details panel on a captain's thread, with its thread list on top (Tim, 2026-12-30), on better-t3's row edges.
-- `patches-tt/0046` lists captains under their own sidebar heading, two lines each, with a figure the user picks (Tim, 2026-12-30: options C + E); refit it on every #67294 update.
+- `patches-tt/0046` lists captains under their own sidebar heading, two lines each, with a figure the user picks (Tim, 2026-12-30: options C + E); refit it on upstream's captain changes.
 - Not taken from better-t3 (Tim, 2026-12-30): draw tools, icon picker, Usage page, transcription table, settings redesign, comment on a region.
 - `patches-tt/0047`: the composer after up.computer (Tim, 2026-12-30), instead of the better-t3 one (`0038`, dropped); CSS on `data-chat-composer-*`.
 - `patches-tt/0050`: upstream's captain prompt sets no working rules, Tim's own rules (ttmode) do; a captain gives advice with each question (Tim, 2026-12-30).
+- `patches-tt/0051`: a captain keeps its place whatever it does (Tim, 2027-01-02); the key is the dragged one, else creation time, and settling keeps it.
 - Colored references are CSS in the Sable Matte ChatGPT theme file, not a patch.
 - `patches-tt/0048`: foldable Automations in the details panel; `0049`: account tag on a captain's threads.
 - `0027`: ttmode pill, text only, in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.

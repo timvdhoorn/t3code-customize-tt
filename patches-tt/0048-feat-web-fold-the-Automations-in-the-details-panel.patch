@@ -1,30 +1,30 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Wed, 30 Dec 2026 20:16:44 +0100
-Subject: [PATCH 28/30] feat(web): fold the Automations in the details panel
+Subject: [PATCH 27/30] feat(web): fold the Automations in the details panel
 
 The heading opens and closes the list; the choice is kept on this device.
 ---
- ...readAutomationsPanel.fold.browser.test.tsx | 88 +++++++++++++++++++
- .../chat/ThreadAutomationsPanel.tsx           |  6 +-
- .../chat/ThreadAutomationsSection.tsx         | 45 ++++++++++
- .../components/chat/ThreadDetailsSection.tsx  |  4 +-
- .../legacy-mock-soup-allowlist.json           |  1 +
- 5 files changed, 140 insertions(+), 4 deletions(-)
+ ...readAutomationsPanel.fold.browser.test.tsx | 111 ++++++++++++++++++
+ .../chat/ThreadAutomationsPanel.tsx           |   7 +-
+ .../chat/ThreadAutomationsSection.tsx         |  52 ++++++++
+ .../components/chat/ThreadDetailsSection.tsx  |   9 +-
+ .../legacy-mock-soup-allowlist.json           |   1 +
+ 5 files changed, 175 insertions(+), 5 deletions(-)
  create mode 100644 apps/web/src/components/chat/ThreadAutomationsPanel.fold.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadAutomationsSection.tsx
 
 diff --git a/apps/web/src/components/chat/ThreadAutomationsPanel.fold.browser.test.tsx b/apps/web/src/components/chat/ThreadAutomationsPanel.fold.browser.test.tsx
 new file mode 100644
-index 00000000000..6253bb4d6b7
+index 00000000000..f55192228cf
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadAutomationsPanel.fold.browser.test.tsx
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,111 @@
 +import { EnvironmentId, ThreadId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 +import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 +import { expect, it, vi } from "vite-plus/test";
 +
-+const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
++const state = vi.hoisted(() => ({ allowed: true, failed: false, toggle: vi.fn(), run: vi.fn() }));
 +vi.mock(import("../../state/session"), async (importOriginal) => ({
 +  ...(await importOriginal()),
 +  useEnvironmentScope: () => state.allowed,
@@ -48,7 +48,10 @@ index 00000000000..6253bb4d6b7
 +});
 +vi.mock(import("../../state/query"), async (importOriginal) => ({
 +  ...(await importOriginal()),
-+  useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
++  useEnvironmentQuery: (() =>
++    state.failed
++      ? { data: null, error: "Offline" }
++      : { data: { tasks: [task] }, error: null }) as never,
 +}));
 +
 +import { act, render as renderUi } from "../../../test/render";
@@ -96,9 +99,12 @@ index 00000000000..6253bb4d6b7
 +    await using fixture = await setup();
 +    await fixture.renderPanel();
 +    expect(fixture.byLabel("Run Daily review now")).not.toBeNull();
++    expect(heading().textContent).toBe("Automations");
++    expect(getComputedStyle(heading().parentElement!).overflow).toBe("visible");
 +    await act(async () => heading().click());
 +    await vi.waitFor(() => expect(fixture.byLabel("Run Daily review now")).toBeNull());
 +    expect(heading().getAttribute("aria-expanded")).toBe("false");
++    expect(heading().textContent).toBe("Automations1");
 +    expect(heading().getBoundingClientRect().height).toBeGreaterThan(0);
 +    expect(fixture.byLabel("Manage scheduled tasks")).not.toBeNull();
 +  }
@@ -108,8 +114,25 @@ index 00000000000..6253bb4d6b7
 +  await act(async () => heading().click());
 +  await vi.waitFor(() => expect(fixture.byLabel("Run Daily review now")).not.toBeNull());
 +});
++
++it("names no number when the automations did not load", async () => {
++  localStorage.clear();
++  state.failed = true;
++  try {
++    await using fixture = await setup();
++    await fixture.renderPanel();
++    const heading = document.querySelector<HTMLElement>(
++      "#thread-details-automations-heading button",
++    )!;
++    await act(async () => heading.click());
++    await vi.waitFor(() => expect(heading.getAttribute("aria-expanded")).toBe("false"));
++    expect(heading.textContent).toBe("Automations");
++  } finally {
++    state.failed = false;
++  }
++});
 diff --git a/apps/web/src/components/chat/ThreadAutomationsPanel.tsx b/apps/web/src/components/chat/ThreadAutomationsPanel.tsx
-index b87728f03d0..0721a3aec8b 100644
+index b87728f03d0..e9fbc31900e 100644
 --- a/apps/web/src/components/chat/ThreadAutomationsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadAutomationsPanel.tsx
 @@ -16,7 +16,7 @@ import {
@@ -121,7 +144,7 @@ index b87728f03d0..0721a3aec8b 100644
  import { useClientSettings } from "../../hooks/useSettings";
  import { cn } from "../../lib/utils";
  import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
-@@ -146,7 +146,7 @@ export function ThreadAutomationsPanel(props: {
+@@ -146,9 +146,10 @@ export function ThreadAutomationsPanel(props: {
    };
  
    return (
@@ -129,8 +152,11 @@ index b87728f03d0..0721a3aec8b 100644
 +    <ThreadAutomationsSection
        headingId="thread-details-automations-heading"
        title={gt`Automations`}
++      count={boundTasks.length || null}
        data-thread-automations-panel
-@@ -287,6 +287,6 @@ export function ThreadAutomationsPanel(props: {
+       actions={
+         <SharedTooltipTrigger
+@@ -287,6 +288,6 @@ export function ThreadAutomationsPanel(props: {
            </T>
          </p>
        ) : null}
@@ -140,10 +166,10 @@ index b87728f03d0..0721a3aec8b 100644
  }
 diff --git a/apps/web/src/components/chat/ThreadAutomationsSection.tsx b/apps/web/src/components/chat/ThreadAutomationsSection.tsx
 new file mode 100644
-index 00000000000..cca1d0b7138
+index 00000000000..e11193ffed0
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadAutomationsSection.tsx
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,52 @@
 +import * as Schema from "effect/Schema";
 +import { T } from "gt-react";
 +import { ChevronDownIcon } from "lucide-react";
@@ -157,8 +183,9 @@ index 00000000000..cca1d0b7138
 +
 +export function ThreadAutomationsSection({
 +  children,
++  count,
 +  ...props
-+}: ComponentProps<typeof ThreadDetailsSection>) {
++}: ComponentProps<typeof ThreadDetailsSection> & { count: number | null }) {
 +  const [collapsed, setCollapsed] = useLocalStorage(
 +    "t3code:thread-details:automations-collapsed",
 +    false,
@@ -168,17 +195,23 @@ index 00000000000..cca1d0b7138
 +    <Collapsible
 +      open={!collapsed}
 +      onOpenChange={(open) => setCollapsed(!open)}
-+      render={<ThreadDetailsSection {...props} heading={<AutomationsHeading />} />}
++      render={
++        <ThreadDetailsSection
++          {...props}
++          heading={<AutomationsHeading count={collapsed ? count : null} />}
++        />
++      }
 +    >
 +      <CollapsiblePanel>{children}</CollapsiblePanel>
 +    </Collapsible>
 +  );
 +}
 +
-+function AutomationsHeading() {
++function AutomationsHeading({ count }: { count: number | null }) {
 +  return (
 +    <CollapsibleTrigger className="group/automations -mx-1 flex min-h-6 items-center gap-1 rounded-md px-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-8">
 +      <T>Automations</T>
++      {count === null ? null : <span className="tabular-nums">{count}</span>}
 +      <ChevronDownIcon
 +        aria-hidden
 +        className={cn(
@@ -190,7 +223,7 @@ index 00000000000..cca1d0b7138
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ThreadDetailsSection.tsx b/apps/web/src/components/chat/ThreadDetailsSection.tsx
-index de5ce6c6382..75ac55bca5f 100644
+index de5ce6c6382..f5690d7c6dd 100644
 --- a/apps/web/src/components/chat/ThreadDetailsSection.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsSection.tsx
 @@ -5,6 +5,7 @@ import { cn } from "../../lib/utils";
@@ -209,9 +242,15 @@ index de5ce6c6382..75ac55bca5f 100644
    actions?: ReactNode;
    separated?: boolean;
    showHeading?: boolean;
-@@ -39,7 +41,7 @@ export function ThreadDetailsSection({
+@@ -37,9 +39,12 @@ export function ThreadDetailsSection({
+       >
+         <h3
            id={headingId}
-           className="min-w-0 truncate text-2xs font-medium text-muted-foreground select-none"
+-          className="min-w-0 truncate text-2xs font-medium text-muted-foreground select-none"
++          className={cn(
++            "min-w-0 text-2xs font-medium text-muted-foreground select-none",
++            heading === undefined && "truncate",
++          )}
          >
 -          {title}
 +          {heading ?? title}
