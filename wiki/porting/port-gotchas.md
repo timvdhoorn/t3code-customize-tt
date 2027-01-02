@@ -5,13 +5,13 @@
 
 What upstream changed per nightly that a port had to resolve, newest first, and habits of the port loop. Nightly now covered: [Current port](current-port.md).
 
+- 7171: #68789 tones down account tags (`accentTagStyle`) in `ProviderInstanceIcon.tsx`; `0010` keeps its opaque surface beside it.
 - 7157: captains (#67294) merged, `patches-tt/0044` dropped; its one own extra (`showAll`, a captain's threads never fold under Earlier) moved into `0025`'s `threadSubagentsEarlier.ts`.
 - 7157: #71131, captains on other machines: `captain.ts` has a `custom` brief from `captain-instructions.md` beside the settings; `0050` edits the built-in one and moves `BRIEF_CHANGED_AT`.
 - 7157: #63842, offline projects say Offline in pickers; ios `0023` has its own project menu and adds the subtitle there.
 - 7124: the captains switch went from `captainModeEnabled` to `captainsEnabled` without migration: coming from 7085 or older, set the new key in `settings.json`.
 - 7124: iOS chat rows redraw when `renderItem` changes (`extraData` gone): in `HomeScreen.tsx` it may read only stable values, never `props.x` or a list sorted by activity.
 - 7124: a clean-looking merge moved `0002`'s `settledBy` from settle to archive; typecheck caught it.
-- 7085: #69686, Live Activity follows the computer filter; ios `0005` shares its listener (`ensureEnvironmentListener`).
 - 7058: #69634 made `onOpenChanges` on the details panel unconditional (multi-repo diffs); `0045` keeps that.
 - 7058: #69393 deleted the internals glossary and shortened `03_providers.md`; the captain rule is one bullet there.
 - 7019: #67905 shows Claude's context window itself; `patches-tt/0001` is deleted.
