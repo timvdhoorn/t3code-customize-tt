@@ -24,6 +24,7 @@ The Linux T3 server (`"kind": "server"` in `machines.json`). It runs the customi
 - The web client and the executable must hold a marker from `skip-shared.json` (`server_build_markers`).
 - The default marker `statsForNerds` comes from a left-out shared patch, so it alone would fail the build.
 - A restart waits until no thread works on this server (`busy_threads`); the journal lists the busy threads each minute.
+- `t3 update` runs with the `gh` login (`gh auth token` in `GH_TOKEN`); without one GitHub answers 403 once the 60 anonymous requests an hour are used, a limit devbox1 and devbox3 share.
 - A version `t3 update` staged that no service process runs yet (`running_versions`, from the unit's cgroup) is installed right after the build; only the restart waits for idle.
 - Why: on 2026-12-03 oomd killed `t3code.service` mid-wait and it came up on stock 5651 for hours.
 - A patch-only rebuild (the service runs that version's folder) still installs after the idle wait, since the swap replaces `client/` under a serving process.

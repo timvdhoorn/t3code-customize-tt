@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import json
+import os
 import plistlib
 import importlib.machinery
 import importlib.util
@@ -129,6 +130,26 @@ class StageT3UpdateTest(unittest.TestCase):
         argv = run.call_args.args[0]
         self.assertEqual(argv, ['/x/t3', 'update'])
         self.assertIs(run.call_args.kwargs['stdin'], customize.subprocess.DEVNULL)
+
+    def update_env(self, login):
+        def run(argv, **kwargs):
+            if argv[0] == 'gh':
+                return login
+            self.env = kwargs['env']
+            return customize.subprocess.CompletedProcess(argv, 0, '', '')
+        environment = {k: v for k, v in os.environ.items() if k not in ('GH_TOKEN', 'GITHUB_TOKEN')}
+        with patch.object(customize, 'server_runtime', return_value=('1.0-nightly', Path('/x'))), \
+                patch.dict(customize.os.environ, environment, clear=True), \
+                patch.object(customize.shutil, 'which', return_value='/usr/bin/gh'), \
+                patch.object(customize.subprocess, 'run', run), patch.object(customize, 'say'), \
+                patch.object(customize, 'step'):
+            customize.stage_t3_update()
+        return self.env
+
+    def test_t3_update_uses_the_gh_login_against_the_anonymous_rate_limit(self):
+        done = customize.subprocess.CompletedProcess
+        self.assertEqual(self.update_env(done([], 0, 'login-of-gh\n', '')).get('GH_TOKEN'), 'login-of-gh')
+        self.assertNotIn('GH_TOKEN', self.update_env(done([], 1, '', 'not logged in')))
 
     def test_reports_no_change_when_already_newest(self):
         with patch.object(customize, 'server_runtime', return_value=('1.0-nightly', Path('/x'))), \

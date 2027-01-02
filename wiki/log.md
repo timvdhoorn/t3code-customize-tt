@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2027-01-02 fix | `t3 update` on the devboxes failed with GitHub 403: 60 anonymous requests an hour, shared behind one address; it now uses the `gh` login | machines/devbox1.md | t3code-customize
 - 2027-01-02 fix | The checks rerun a whole test file alone when one of its tests timed out, also a story step over its real-time limit | porting/current-port.md | t3code-customize
 - 2027-01-02 change | Captain figures 32 px on web and 48 pt on iOS; flat list and page in theme Up, web and iOS, macOS window glass stays (Tim) | porting/current-port.md | patches-tt/0046, patches-ios/0022, 0023
 - 2027-01-02 change | Agent steps are text that rolls to the next step, like Grok Build, web and iOS (Tim) | porting/current-port.md | patches-tt/0055, patches-ios/0026
