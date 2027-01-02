@@ -1019,7 +1019,7 @@ def check_lists_hash():
     digest = hashlib.sha256()
     for path in [RECIPE / 'checks.json', RECIPE / SKIP_SHARED] + own_checks():
         digest.update(path.name.encode() + (path.read_bytes() if path.exists() else b''))
-    if not ALL_OWN and (RECIPE / SKIP_OWN).exists():
+    if not ALL_OWN and (own_skips().get('patches') or own_skips().get('checks')):
         digest.update(SKIP_OWN.encode() + (RECIPE / SKIP_OWN).read_bytes())
     return digest.hexdigest()[:12]
 
@@ -1042,7 +1042,7 @@ def checks_stamped(target):
 
 # A test that only times out is often the machine, not the patch (the MacBook Pro under swap timed out
 # 28 tests in one night). Such a file runs once more on its own before it counts as failed.
-TIMED_OUT = re.compile(r'\b(Test|Hook) timed out in \d+ ?ms')
+TIMED_OUT = re.compile(r'\b(Test|Hook) timed out in \d+ ?ms|the step did not finish within \d+ seconds? of real time')
 # vitest exits non-zero on an error outside any test without failing a file in its report.
 UNHANDLED = re.compile(r'Unhandled (Error|Rejection)')
 # file(line,col): error (tsc) or file:line:col - error (tsc-rs).
@@ -1050,7 +1050,9 @@ TYPE_ERROR = re.compile(r'^(\S+?\.[cm]?[jt]sx?)(?:\(\d+,\d+\)|:\d+:\d+)\s*[:-]\s
 
 
 def failed_test_files(report, root):
-    """{file relative to SOURCE: True when it failed only by timeouts} from a vitest JSON report."""
+    """{file relative to SOURCE: True when a timeout is among its failures} from a vitest JSON report.
+    A test that times out leaves its page mounted, so the tests after it in that file fail too; the
+    whole file must then pass on its own."""
     failed = {}
     for result in report.get('testResults', []):
         if result.get('status') != 'failed':
@@ -1060,7 +1062,7 @@ def failed_test_files(report, root):
         messages = [m for a in result.get('assertionResults', []) if a.get('status') == 'failed'
                     for m in a.get('failureMessages', []) or ['']]
         failed[name] = (bool(messages) and not result.get('message')
-                        and all(TIMED_OUT.search(m or '') for m in messages))
+                        and any(TIMED_OUT.search(m or '') for m in messages))
     return failed
 
 
@@ -1268,7 +1270,7 @@ def report_known_failures():
 
 
 def run_test_step(args, cwd, env, log, report_dir, target=None):
-    """Run a vitest step; (passed, failing files). A file that failed only by timeout is rerun alone.
+    """Run a vitest step; (passed, failing files). A file that failed by timeout is rerun alone.
     A file whose every failure is a known upstream failure (known-upstream-failures.json) passes."""
     report = Path(tempfile.mkstemp(prefix='vitest-', suffix='.json', dir=str(report_dir))[1])
     root = Path(cwd).relative_to(SOURCE)
@@ -1294,11 +1296,11 @@ def run_test_step(args, cwd, env, log, report_dir, target=None):
                     log.write(f'\n{name}: {full} is a known upstream failure ({KNOWN_FAILURES.name}).\n')
     failing = []
     prefix = Path(cwd).relative_to(SOURCE)
-    for name, timeout_only in sorted(failed.items()):
-        if not timeout_only:
+    for name, timed_out in sorted(failed.items()):
+        if not timed_out:
             failing.append(name)
             continue
-        log.write(f'\n{name} failed only by timeout; running it once more on its own.\n')
+        log.write(f'\n{name} failed by timeout; running it once more on its own.\n')
         own = str(Path(name).relative_to(prefix)) if prefix != Path('.') else name
         rerun, _ = run_bounded([*[a for a in args if not a.endswith(('.ts', '.tsx', '.js', '.mts'))], own],
                                env, log, STEP_TIMEOUT, cwd=cwd, merge=True)
@@ -5424,9 +5426,14 @@ def xcode_auth(config):
 
 # The iOS app's fonts (patches-ios/0002). JetBrains does not license JetBrains Sans for
 # redistribution, so this public repo pins the files by checksum instead of committing them.
+# XVF has no download at all: its files are put in the cache by hand (docs/fork-changes.md).
 IOS_FONT_SANS = 'https://resources.jetbrains.com/storage/jetbrains-sans/google-fonts/v1.309/ttf/'
 IOS_FONT_MONO = 'https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/ttf/'
 IOS_FONTS = {
+    'XVF-Regular': (None, '253707df55d062dacb608b544dd532acd7f20ba2c3a1b18511488d6e0c5dfec3'),
+    'XVF-Medium': (None, '00b112a4e578381feace8a7c2094fbaa5308c5767bae488a1f11c5ef0749c398'),
+    'XVF-SemiBold': (None, '4bca324c70d0c17fd513bb662d88f3775824b398bcc0d6495787feba2d29dddc'),
+    'XVF-Bold': (None, 'dfa8836fb30c29338c4cab7e175cb310ce680324532d3eec8d8d42ffa569f165'),
     'JetBrainsSans-Regular': (IOS_FONT_SANS, '43f01ca524655299996e80d0b35671f142e648897cb99868d5d72e4b313209a9'),
     'JetBrainsSans-Medium': (IOS_FONT_SANS, 'd1f57bb85382b87a2999cb7ae492214dbb918a4d8e9d41acdb06d2dd28aa84c4'),
     'JetBrainsSans-SemiBold': (IOS_FONT_SANS, '7c62ff4bba4357360afb80210a177b5b7e33484d76b66e7e2ec24575baae9888'),
@@ -5446,7 +5453,8 @@ def sha256_file(path):
 
 
 def install_ios_fonts(mobile, log):
-    """Download the pinned fonts once into the cache and copy them into apps/mobile/assets/fonts."""
+    """Download the pinned fonts once into the cache and copy them into apps/mobile/assets/fonts.
+    A font without a download address must already be in the cache."""
     cache = CACHE / 'ios-fonts'
     cache.mkdir(parents=True, exist_ok=True)
     target = mobile / 'assets/fonts'
@@ -5454,6 +5462,8 @@ def install_ios_fonts(mobile, log):
     for name, (base, digest) in IOS_FONTS.items():
         cached = cache / f'{name}.ttf'
         if not cached.is_file() or sha256_file(cached) != digest:
+            if base is None:
+                raise Stop(f'The iOS font {name} is private: put the pinned {name}.ttf in {cache}.')
             url = base + f'{name}.ttf'
             log.write(f'Downloading {url}\n')
             log.flush()
@@ -5470,11 +5480,21 @@ def install_ios_fonts(mobile, log):
         shutil.copyfile(cached, target / f'{name}.ttf')
 
 
+def ios_icon_outlines():
+    """The environment for private icon outlines: name to path data on a 16px grid, kept out of this
+    public repo like the XVF font. Without the file the app shows Lucide's own shapes."""
+    outlines = CACHE / 'ios-icons/outlines.json'
+    if outlines.is_file():
+        return {'T3CODE_IOS_ICON_OUTLINES': json.dumps(json.loads(outlines.read_text(encoding='utf-8')))}
+    step(f'No private icon outlines in {outlines}; the app shows the Lucide icons.')
+    return {}
+
+
 def build_ios(env, config, public, build_number, job, log):
     mobile = SOURCE / 'apps/mobile'
     # public: T3 Connect's public config from the installed app, as the official build has it.
     # Xcode's IPA step needs the system rsync; Homebrew's rsync 3.x fails it with "Copy failed".
-    env = dict(env, **public, PATH=os.pathsep.join(['/usr/bin', env.get('PATH', os.environ['PATH'])]),
+    env = dict(env, **public, **ios_icon_outlines(), PATH=os.pathsep.join(['/usr/bin', env.get('PATH', os.environ['PATH'])]),
                APP_VARIANT='production', EXPO_NO_GIT_STATUS='1', CI='1',
                T3CODE_IOS_BUNDLE_ID=config['bundleId'], T3CODE_IOS_TEAM_ID=config['teamId'],
                T3CODE_IOS_APP_NAME=config['appName'])

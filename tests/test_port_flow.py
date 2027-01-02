@@ -373,12 +373,29 @@ class TimeoutRerunTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             return customize.run_test_step(['vp', 'test', 'run', *files], self.root, self.env, self.log, self.root)
 
+    def test_a_story_step_over_its_real_time_limit_counts_as_a_timeout(self):
+        def report(message):
+            return dict(testResults=[dict(name='a.story.ts', status='failed', message='',
+                                          assertionResults=[dict(status='failed', failureMessages=[message])])])
+        late = 'StoryFailure: step 2: the step did not finish within 5 seconds of real time\n  1 When'
+        self.assertEqual(customize.failed_test_files(report(late), '.'), {'a.story.ts': True})
+        self.assertEqual(customize.failed_test_files(report('StoryFailure: step 2: expected a run'), '.'), {'a.story.ts': False})
+
+    def test_failures_after_a_timeout_in_the_same_file_count_as_one(self):
+        def report(*messages):
+            return dict(testResults=[dict(name='a.test.tsx', status='failed', message='', assertionResults=[
+                dict(status='failed', failureMessages=[m]) for m in messages])])
+        leftover = 'Error: strict mode violation: resolved to 2 elements'
+        timeout = 'TestTimeoutError: Test timed out in 15000ms.'
+        self.assertEqual(customize.failed_test_files(report(timeout, leftover), '.'), {'a.test.tsx': True})
+        self.assertEqual(customize.failed_test_files(report(leftover), '.'), {'a.test.tsx': False})
+
     def test_a_file_that_only_timed_out_passes_when_it_passes_alone(self):
         self.assertEqual(self.step(['ok.test.ts', 'slow.test.ts'], 'pass'), (True, []))
         self.assertEqual(self.calls.read_text().splitlines(), ['ok.test.ts slow.test.ts', 'slow.test.ts'])
         self.log.seek(0)
         log = self.log.read()
-        self.assertIn('slow.test.ts failed only by timeout', log)
+        self.assertIn('slow.test.ts failed by timeout', log)
         self.assertIn('slow.test.ts passed on its own', log)
 
     def test_an_unhandled_error_still_fails_after_the_timeouts_passed_alone(self):

@@ -98,6 +98,12 @@ class SkipOwnTest(unittest.TestCase):
         self.skip([SIDEBAR])
         self.assertNotEqual(customize.check_lists_hash(), before)
 
+    def test_an_empty_skip_file_lets_a_port_reuse_the_checks(self):
+        self.skip([])
+        by_checks = customize.check_lists_hash()
+        with patch.object(customize, 'ALL_OWN', True):
+            self.assertEqual(customize.check_lists_hash(), by_checks)
+
 
     def test_status_names_a_build_older_than_the_covered_nightly(self):
         (self.root / 'covered-nightly.txt').write_text('0.1.14-nightly.20261203.5651\n')

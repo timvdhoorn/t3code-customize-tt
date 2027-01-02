@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: t3code-customize <t3code-customize@localhost>
 Date: Wed, 30 Dec 2026 22:30:04 +0100
-Subject: [PATCH 16/17] feat(mobile): lay out the chat list after up.computer
+Subject: [PATCH 16/19] feat(mobile): lay out the chat list after up.computer
 
 The iOS chat list gets a Captains and a Threads section that fold,
 instead of the filter bar. The project filter is a button in the Threads
@@ -11,25 +11,27 @@ and a captain two, after its figure: its title and what it is doing.
 
 Look after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov)
 ---
- apps/mobile/src/features/home/HomeScreen.tsx  | 128 +++++++++---
+ apps/mobile/src/features/home/HomeScreen.tsx  |  99 ++++-----
  .../src/features/home/ThreadListFilters.tsx   | 124 -----------
- .../src/features/home/ThreadListPicks.tsx     | 178 ++++++++++++++++
+ .../src/features/home/ThreadListPicks.tsx     | 140 +++++++++++++
  .../features/home/threadListSections.test.ts  | 120 +++++++++++
  .../src/features/home/threadListSections.ts   |  73 +++++++
  .../features/home/threadListSectionsOpen.ts   |  41 ++++
  .../keyboard/threadKeyboardShortcuts.ts       |   4 +-
  .../SettingsThreadRowsRouteScreen.tsx         |  10 +-
- .../src/features/threads/CaptainFigure.tsx    | 182 ++++++++++++++++
+ .../src/features/threads/CaptainFigure.tsx    | 191 +++++++++++++++++
+ .../features/threads/ThreadDetailScreen.tsx   |   4 +
  .../features/threads/phoneRowLayout.test.ts   |  32 +++
  .../src/features/threads/phoneRowLayout.ts    |  41 ++++
- .../features/threads/thread-list-items.tsx    |  90 ++++++--
+ .../threads/thread-context-divider.tsx        |  19 +-
+ .../features/threads/thread-list-items.tsx    | 122 ++++++++---
  .../threads/thread-list-scroll-anchor.ts      |   3 +
  .../src/features/threads/thread-row-layout.ts |   4 +-
  packages/client-runtime/package.json          |   1 +
- .../src/state/captainLayers.test.ts           |  74 +++++++
- .../client-runtime/src/state/captainLayers.ts | 194 ++++++++++++++++++
- .../client-runtime/src/state/captainMotion.ts |  31 +--
- 18 files changed, 1140 insertions(+), 190 deletions(-)
+ .../src/state/captainLayers.test.ts           |  85 ++++++++
+ .../client-runtime/src/state/captainLayers.ts | 195 ++++++++++++++++++
+ .../client-runtime/src/state/captainMotion.ts |  33 +--
+ 20 files changed, 1113 insertions(+), 228 deletions(-)
  delete mode 100644 apps/mobile/src/features/home/ThreadListFilters.tsx
  create mode 100644 apps/mobile/src/features/home/ThreadListPicks.tsx
  create mode 100644 apps/mobile/src/features/home/threadListSections.test.ts
@@ -42,10 +44,18 @@ Look after krl-gr/upcomputer (MIT, Copyright (c) 2026 Kirill Gurianov)
  create mode 100644 packages/client-runtime/src/state/captainLayers.ts
 
 diff --git a/apps/mobile/src/features/home/HomeScreen.tsx b/apps/mobile/src/features/home/HomeScreen.tsx
-index 41b6ad5c74f..8ed0e803050 100644
+index 18447ac44e7..d5194fdfe8d 100644
 --- a/apps/mobile/src/features/home/HomeScreen.tsx
 +++ b/apps/mobile/src/features/home/HomeScreen.tsx
-@@ -131,7 +131,9 @@ import {
+@@ -119,7 +119,6 @@ import {
+   findHomeProjectScope,
+   type HomeProjectScope,
+   type HomeProjectSortOrder,
+-  sortHomeProjectScopes,
+ } from "./homeThreadList";
+ import { createSwipeRowActivation } from "./swipe-row-activation";
+ import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
+@@ -130,7 +129,9 @@ import {
    useWorkspaceTabControls,
    useWorkspaceTabsSelector,
  } from "../layout/workspace/WorkspaceTabsContext";
@@ -56,44 +66,29 @@ index 41b6ad5c74f..8ed0e803050 100644
  import { deriveHomeEmptyState } from "./home-empty-state";
  import type { OpenThread } from "./HostPressurePill";
  import { ThreadUndoNotice } from "./ThreadUndoNotice";
-@@ -202,7 +204,10 @@ interface HomeScreenProps {
+@@ -201,7 +202,8 @@ interface HomeScreenProps {
  
  const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
  
 -type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
 +type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem | ThreadListSectionItem;
 +
-+const chosenProjectScopes = (scopes: ReadonlyArray<HomeProjectScope>, keys: string) =>
-+  keys.split("\n").flatMap((key) => scopes.find((scope) => scope.key === key) ?? []);
  // Rows away from the viewport skip their swipe actions (see
  // swipe-row-activation), so render further ahead: a fast fling then reaches
  // rows that are already built instead of rows still being rebuilt.
-@@ -592,9 +597,23 @@ export function HomeScreen(props: HomeScreenProps) {
+@@ -588,6 +590,11 @@ export function HomeScreen(props: HomeScreenProps) {
      selectedThreadKey,
      toggledGroupKeys,
    });
 +  const sectionsOpen = useThreadListSectionsOpen();
-+  const projectChoices = pickableProjectGroups(
-+    sortHomeProjectScopes({
-+      scopes: projectScopes,
-+      threads: props.threads,
-+      pendingTasks: [],
-+      projectSortOrder: "updated_at",
-+    }),
-+  );
-+  const projectChoiceKeys = projectChoices.map((scope) => scope.key).join("\n");
 +  const sectionedItems =
 +    Platform.OS === "ios" && !hasSearchQuery
 +      ? withThreadListSections(threadListItems, sectionsOpen)
 +      : threadListItems;
    // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
    // props object, which is new on every render of Home's parent.
--  const { onSelectThread, onNewThreadInProject } = props;
-+  const { onSelectThread, onNewThreadInProject, onProjectChange, onStartNewTask } = props;
-   // A row listed for a message match opens the thread at that message, by
-   // tap or by shortcut.
-   const selectThread = (thread: EnvironmentThreadShell) => {
-@@ -607,7 +626,7 @@ export function HomeScreen(props: HomeScreenProps) {
+   const { onSelectThread, onNewThreadInProject } = props;
+@@ -603,7 +610,7 @@ export function HomeScreen(props: HomeScreenProps) {
      }
      onSelectThread(thread);
    };
@@ -102,9 +97,44 @@ index 41b6ad5c74f..8ed0e803050 100644
      item.type === "list-thread" ? [item.item.thread] : [],
    );
    const hasVisibleThreads = visibleThreads.length > 0;
-@@ -637,8 +656,8 @@ export function HomeScreen(props: HomeScreenProps) {
-     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
-   });
+@@ -612,29 +619,23 @@ export function HomeScreen(props: HomeScreenProps) {
+   useEffect(() => {
+     onHasSelectableThreadsChange?.(hasVisibleThreads);
+   }, [hasVisibleThreads, onHasSelectableThreadsChange]);
+-  const {
+-    selectionMode,
+-    selectedThreadKeys,
+-    startSelection,
+-    toggleSelection,
+-    cancelSelection,
+-    selectionBar,
+-  } = useThreadListSelection({
+-    selection: props.selection,
+-    onSelectionChange: props.onSelectionChange,
+-    visibleThreads,
+-    active: props.visible,
+-    now,
+-    listEnvironments,
+-    rowPermissionsByEnvironmentId,
+-    resolvedSnoozePresets,
+-    queuedThreadKeys,
+-    actions: props.bulkActions,
+-    onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
+-  });
++  const { selectionMode, selectedThreadKeys, startSelection, toggleSelection, selectionBar } =
++    useThreadListSelection({
++      selection: props.selection,
++      onSelectionChange: props.onSelectionChange,
++      visibleThreads,
++      active: props.visible,
++      now,
++      listEnvironments,
++      rowPermissionsByEnvironmentId,
++      resolvedSnoozePresets,
++      queuedThreadKeys,
++      actions: props.bulkActions,
++      onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
++    });
    const homeListItems = useMemo(
 -    () => insertThreadListShelfSpacer(threadListItems),
 -    [threadListItems],
@@ -113,7 +143,7 @@ index 41b6ad5c74f..8ed0e803050 100644
    );
    const hasAnyThreads =
      props.threads.some((thread) => thread.archivedAt === null) ||
-@@ -675,7 +694,7 @@ export function HomeScreen(props: HomeScreenProps) {
+@@ -671,7 +672,7 @@ export function HomeScreen(props: HomeScreenProps) {
      estimatedItemSize: ESTIMATED_THREAD_LIST_ROW_HEIGHT,
      nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
      paddingBottom: listPaddingBottom,
@@ -122,7 +152,7 @@ index 41b6ad5c74f..8ed0e803050 100644
    });
    const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
      homeListItems,
-@@ -690,7 +709,7 @@ export function HomeScreen(props: HomeScreenProps) {
+@@ -686,7 +687,7 @@ export function HomeScreen(props: HomeScreenProps) {
      () => listRef.current?.getState(),
    );
    const jumpHintByKey = useThreadJumpShortcuts(
@@ -131,7 +161,7 @@ index 41b6ad5c74f..8ed0e803050 100644
      props.visible && tabActive,
      selectThread,
      props.onSelectPendingTask,
-@@ -704,6 +723,9 @@ export function HomeScreen(props: HomeScreenProps) {
+@@ -700,6 +701,9 @@ export function HomeScreen(props: HomeScreenProps) {
      if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
        return true;
      }
@@ -141,7 +171,7 @@ index 41b6ad5c74f..8ed0e803050 100644
      if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
        return threadListRowsAreEqual(previous, item);
      }
-@@ -725,6 +747,73 @@ export function HomeScreen(props: HomeScreenProps) {
+@@ -721,6 +725,22 @@ export function HomeScreen(props: HomeScreenProps) {
      if (item.type === "list-shelf-spacer") {
        return <ThreadListShelfSpacer store={shelfAnchor.store} />;
      }
@@ -158,64 +188,13 @@ index 41b6ad5c74f..8ed0e803050 100644
 +          open={item.expanded}
 +          sidebar={sidebarSurface}
 +          onToggle={() => toggleThreadListSection(item.section)}
-+          actions={
-+            item.section === "threads"
-+              ? [
-+                  ...(sidebarSurface
-+                    ? []
-+                    : [
-+                        {
-+                          icon: "line.3.horizontal.decrease" as const,
-+                          label: gt`Filter threads by project`,
-+                          menu: {
-+                            actions: [
-+                              {
-+                                id: "all",
-+                                title: gt`All projects`,
-+                                state:
-+                                  projectScopeKey === null ? ("on" as const) : ("off" as const),
-+                              },
-+                              ...chosenProjectScopes(projectScopes, projectChoiceKeys).map(
-+                                (scope) => ({
-+                                  id: `project:${scope.key}`,
-+                                  title: scope.title,
-+                                  ...(scope.offline
-+                                    ? {
-+                                        subtitle: gt({ context: "connection status" })`Offline`,
-+                                      }
-+                                    : {}),
-+                                  state:
-+                                    scope.key === projectScopeKey
-+                                      ? ("on" as const)
-+                                      : ("off" as const),
-+                                }),
-+                              ),
-+                            ],
-+                            onSelect: (id: string) =>
-+                              onProjectChange(id === "all" ? null : id.slice("project:".length)),
-+                          },
-+                        },
-+                      ]),
-+                  {
-+                    icon: selectionMode ? "xmark.circle" : "checkmark.circle",
-+                    label: selectionMode ? gt`Cancel selection` : gt`Select threads`,
-+                    onPress: () => (selectionMode ? cancelSelection() : startSelection()),
-+                  },
-+                  {
-+                    icon: "square.and.pencil",
-+                    label: gt`New thread`,
-+                    onPress: onStartNewTask,
-+                  },
-+                ]
-+              : undefined
-+          }
 +        />
 +      );
 +    }
      if (item.type === "list-pending") {
        const pendingScopeKey = scopedProjectKey(
          item.pendingTask.environmentId,
-@@ -1038,31 +1127,14 @@ export function HomeScreen(props: HomeScreenProps) {
+@@ -1033,31 +1053,14 @@ export function HomeScreen(props: HomeScreenProps) {
      <>
        {topSpacer}
        {Platform.OS === "ios" && workspace ? (
@@ -236,7 +215,7 @@ index 41b6ad5c74f..8ed0e803050 100644
 -            label: scope.title,
 -            offline: scope.offline,
 -          }))}
-+          projects={projectChoices}
++          projects={projectScopes}
            selectedEnvironmentId={props.selectedEnvironmentId}
            selectedProjectKey={props.selectedProjectKey}
            onEnvironmentChange={props.onEnvironmentChange}
@@ -382,10 +361,10 @@ index a4f96dfc3b0..00000000000
 -}
 diff --git a/apps/mobile/src/features/home/ThreadListPicks.tsx b/apps/mobile/src/features/home/ThreadListPicks.tsx
 new file mode 100644
-index 00000000000..ce12899a5b1
+index 00000000000..7b63dac6f0e
 --- /dev/null
 +++ b/apps/mobile/src/features/home/ThreadListPicks.tsx
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,140 @@
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 +import { useGT } from "gt-react-native";
@@ -395,50 +374,15 @@ index 00000000000..ce12899a5b1
 +import { ProjectFavicon } from "../../components/ProjectFavicon";
 +import { SymbolView } from "../../components/ui/AppSymbol";
 +import { AppText as Text } from "../../components/ui/AppText";
-+import { Menu } from "../../components/ui/Menu";
 +import { cn } from "../../lib/cn";
 +import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 +import type { HomeProjectScope } from "./homeThreadList";
 +
 +type SymbolName = ComponentProps<typeof SymbolView>["name"];
 +
-+export interface ThreadListSectionAction {
-+  readonly icon: SymbolName;
-+  readonly label: string;
-+  readonly onPress?: () => void;
-+  readonly menu?: Pick<ComponentProps<typeof Menu>, "actions"> & {
-+    readonly onSelect: (id: string) => void;
-+  };
-+}
-+
-+function SectionActionButton(props: { readonly action: ThreadListSectionAction }) {
-+  const { icon, label, menu, onPress } = props.action;
-+  const button = (
-+    <Pressable
-+      accessibilityRole="button"
-+      accessibilityLabel={label}
-+      onPress={onPress}
-+      className="size-11 items-center justify-center active:opacity-60"
-+    >
-+      <SymbolView name={icon} size={19} tintColorClassName="accent-icon" type="monochrome" />
-+    </Pressable>
-+  );
-+  if (!menu) return button;
-+  return (
-+    <Menu
-+      title={label}
-+      actions={menu.actions}
-+      onPressAction={({ nativeEvent }) => menu.onSelect(nativeEvent.event)}
-+    >
-+      {button}
-+    </Menu>
-+  );
-+}
-+
 +export function ThreadListSectionHeader(props: {
 +  readonly title: string;
 +  readonly open: boolean;
-+  readonly actions?: ReadonlyArray<ThreadListSectionAction>;
 +  readonly sidebar: boolean;
 +  readonly onToggle: () => void;
 +}) {
@@ -476,9 +420,6 @@ index 00000000000..ce12899a5b1
 +          type="monochrome"
 +        />
 +      </Pressable>
-+      {props.actions?.map((action) => (
-+        <SectionActionButton key={action.label} action={action} />
-+      ))}
 +    </View>
 +  );
 +}
@@ -883,10 +824,10 @@ index ca46781fd3a..8576d79fb6b 100644
                  transform: (current) => ({
 diff --git a/apps/mobile/src/features/threads/CaptainFigure.tsx b/apps/mobile/src/features/threads/CaptainFigure.tsx
 new file mode 100644
-index 00000000000..ba630a75e64
+index 00000000000..85a000ea69c
 --- /dev/null
 +++ b/apps/mobile/src/features/threads/CaptainFigure.tsx
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,191 @@
 +import {
 +  captainTrack,
 +  type CaptainKey,
@@ -895,6 +836,7 @@ index 00000000000..ba630a75e64
 +} from "@t3tools/client-runtime/state/captain-layers";
 +import { captainLook, captainPaint } from "@t3tools/client-runtime/state/captain-look";
 +import { CAPTAIN_VIEW_BOX, type CaptainMood } from "@t3tools/client-runtime/state/captain-motion";
++import { useIsFocused } from "@react-navigation/native";
 +import { useState } from "react";
 +import { Animated, Easing, StyleSheet, useColorScheme, View } from "react-native";
 +import { useReducedMotion } from "react-native-reanimated";
@@ -1066,9 +1008,39 @@ index 00000000000..ba630a75e64
 +  );
 +}
 +
++export function CaptainWorkingDots(props: Pick<Parameters<typeof CaptainFigure>[0], "thread">) {
++  return (
++    <View className="-mx-1 -my-2">
++      <CaptainFigure {...props} mood="loading" size={32} visible={useIsFocused()} />
++    </View>
++  );
++}
++
 +export function CaptainRowFigure(props: Omit<Parameters<typeof CaptainFigure>[0], "visible">) {
 +  return <CaptainFigure {...props} visible={useHomeRouteVisible()} />;
 +}
+diff --git a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
+index bf4c5f838a0..53378633db6 100644
+--- a/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
++++ b/apps/mobile/src/features/threads/ThreadDetailScreen.tsx
+@@ -246,6 +246,7 @@ import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
+ import { CaptainDraftNotice } from "./CaptainDraftNotice";
+ import { CaptainRequests } from "./CaptainRequests";
+ import { CaptainUndoToast } from "./CaptainUndoToast";
++import { CaptainWorkingDots } from "./CaptainFigure";
+ import { CaptainWorkerBar } from "./CaptainWorkerBar";
+ import { FreshSessionNotice } from "./FreshSessionNotice";
+ import { moveThreadToCaptain, setThreadCaptain } from "./threadCaptainActions";
+@@ -636,6 +637,9 @@ function ThreadTimelineFeed(
+                       : ("circle.dashed" as const),
+                 label: captainStatusText(status, resolve),
+                 active: status.kind === "working",
++                ...(status.kind === "working"
++                  ? { figure: <CaptainWorkingDots thread={{ id: feedProps.threadId, captain }} /> }
++                  : {}),
+                 attention: status.kind === "threads" && status.needsYou,
+                 ...(feedProps.onOpenAgents ? { onOpen: feedProps.onOpenAgents } : {}),
+               },
 diff --git a/apps/mobile/src/features/threads/phoneRowLayout.test.ts b/apps/mobile/src/features/threads/phoneRowLayout.test.ts
 new file mode 100644
 index 00000000000..e05856a4b5c
@@ -1154,11 +1126,48 @@ index 00000000000..788e1be2116
 +  captainLayouts.set(layout, captain);
 +  return captain;
 +}
+diff --git a/apps/mobile/src/features/threads/thread-context-divider.tsx b/apps/mobile/src/features/threads/thread-context-divider.tsx
+index 4c6253c0c8c..71de6f0e45a 100644
+--- a/apps/mobile/src/features/threads/thread-context-divider.tsx
++++ b/apps/mobile/src/features/threads/thread-context-divider.tsx
+@@ -54,6 +54,7 @@ export function ThreadContextDivider(props: {
+ export interface ThreadStatusLineModel {
+   readonly key: string;
+   readonly icon: AppSymbolName;
++  readonly figure?: ReactNode;
+   readonly label: string;
+   /** The state is live, so its label shimmers like running work. */
+   readonly active?: boolean;
+@@ -81,14 +82,16 @@ export function ThreadStatusLine(props: {
+   const { action } = line;
+   const body = (
+     <>
+-      <SymbolView
+-        name={line.icon}
+-        size={13}
+-        type="monochrome"
+-        {...(line.attention
+-          ? { tintColorClassName: "accent-warning-foreground" }
+-          : { tintColor: props.iconColor })}
+-      />
++      {line.figure ?? (
++        <SymbolView
++          name={line.icon}
++          size={13}
++          type="monochrome"
++          {...(line.attention
++            ? { tintColorClassName: "accent-warning-foreground" }
++            : { tintColor: props.iconColor })}
++        />
++      )}
+       {line.active ? (
+         <ShimmeringWorkContent
+           className="flex-none"
 diff --git a/apps/mobile/src/features/threads/thread-list-items.tsx b/apps/mobile/src/features/threads/thread-list-items.tsx
-index 3fa0671fb06..8b7aed35fb5 100644
+index c06bf8548b1..fe5f6e576e3 100644
 --- a/apps/mobile/src/features/threads/thread-list-items.tsx
 +++ b/apps/mobile/src/features/threads/thread-list-items.tsx
-@@ -157,6 +157,7 @@ import {
+@@ -156,6 +156,7 @@ import {
    type CaptainWorker,
    withCaptainRequests,
  } from "@t3tools/client-runtime/state/captain";
@@ -1166,16 +1175,39 @@ index 3fa0671fb06..8b7aed35fb5 100644
  import {
    captainClaimEnvironmentsAtom,
    moveThreadToCaptain,
-@@ -200,6 +201,8 @@ import {
+@@ -199,6 +200,8 @@ import {
  } from "./ThreadHostPressureIcon";
  import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
  import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 +import { CaptainRowFigure } from "./CaptainFigure";
 +import { captainRowLayout } from "./phoneRowLayout";
  import { threadGroupOutlineLayout } from "./threadGroupOutlineLayout";
- import { useThreadListGlass } from "./useThreadListGlass";
  import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
-@@ -301,6 +304,8 @@ const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
+ import {
+@@ -210,6 +213,7 @@ import {
+ interface StatusLabel {
+   // Null when the icon and timer carry the status on their own.
+   readonly label: string | Msg | null;
++  readonly timerOnly?: boolean;
+   readonly icon: AppSymbolName;
+   readonly className: string;
+   readonly iconTintClassName: string;
+@@ -267,12 +271,14 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
+   },
+   working: {
+     label: msg({ context: "thread status" })`Working`,
++    timerOnly: true,
+     icon: "circle.dashed",
+     className: "text-adaptive-sky-600-400",
+     iconTintClassName: "accent-adaptive-sky-600-400",
+   },
+   waiting: {
+     label: msg({ context: "thread status" })`Waiting`,
++    timerOnly: true,
+     icon: "circle.dashed.inset.filled",
+     className: "text-foreground-muted",
+     iconTintClassName: "accent-foreground-muted",
+@@ -299,6 +305,8 @@ const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
  /** A row whose environment is checking in, so its content can be out of date. */
  const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
  const FADED_CARD_STYLE = { opacity: 0.55 } as const;
@@ -1184,7 +1216,43 @@ index 3fa0671fb06..8b7aed35fb5 100644
  const DONE_STATUS_LABEL: StatusLabel = {
    label: msg({ context: "thread status, turn finished" })`Done`,
    icon: "checkmark.circle.fill",
-@@ -1492,7 +1497,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
+@@ -342,7 +350,11 @@ export function threadRowStatusLabel(
+ ): StatusLabel | undefined {
+   const label = STATUS_LABEL_BY_STATUS[status];
+   if (label && status === "working" && options.goalActive) {
+-    return { ...label, label: msg({ context: "thread status, working toward a goal" })`Goal` };
++    return {
++      ...label,
++      label: msg({ context: "thread status, working toward a goal" })`Goal`,
++      timerOnly: false,
++    };
+   }
+   return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);
+ }
+@@ -396,6 +408,7 @@ export function ThreadRowStatus(props: {
+     );
+   }
+   const { label } = value;
++  const text = label.timerOnly && value.timerStartedAt !== null ? null : label.label;
+   return (
+     <View className="flex-row items-center gap-1">
+       <SymbolView
+@@ -413,12 +426,12 @@ export function ThreadRowStatus(props: {
+           selected ? selectedThreadRowColors.foregroundClassName : label.className,
+         )}
+       >
+-        {label.label === null ? null : m(label.label)}
++        {text === null ? null : m(text)}
+         {value.timerStartedAt === null ? null : (
+           <ThreadListDuration
+             environmentId={props.environmentId}
+             startedAt={value.timerStartedAt}
+-            leadingSpace={label.label !== null}
++            leadingSpace={text !== null}
+           />
+         )}
+       </Text>
+@@ -1484,7 +1497,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                  ) : (
                    <View>
                      <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
@@ -1195,7 +1263,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
                        <View className="ml-5 h-px bg-border-subtle" />
                      ) : null}
                    </View>
-@@ -2558,6 +2565,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2544,6 +2559,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
    const showsError =
      (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
    const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
@@ -1203,7 +1271,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
    const statusNode = pendingSync ? (
      <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
    ) : showsWoke ? (
-@@ -2587,7 +2595,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2573,7 +2589,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
      selectionMode &&
      !grouped &&
      Boolean(props.project) &&
@@ -1215,7 +1283,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
    const checkboxSize =
      replacesProjectIcon ||
      (selectionMode && variant !== "card" && !inFolder && Boolean(props.project))
-@@ -2627,11 +2638,23 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2613,11 +2632,23 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
      </View>
    ) : null;
  
@@ -1242,7 +1310,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
        error={
          showsError
            ? {
-@@ -2680,15 +2703,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2666,28 +2697,49 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
              query={props.searchQuery ?? ""}
              selected={selected}
            />
@@ -1259,9 +1327,10 @@ index 3fa0671fb06..8b7aed35fb5 100644
 -            {captainLine.working > 0 ? (
 +            {captainLine && captainLine.working > 0 ? (
                <View className="flex-row items-center gap-1">
-                 <SymbolView name="robot" size={12} tintColorClassName={rowItemContent.tone.icon} />
+-                <SymbolView name="robot" size={12} tintColorClassName={rowItemContent.tone.icon} />
++                <SymbolView name="robot" size={14} tintColorClassName={rowItemContent.tone.icon} />
                  <Text className={cn("text-xs tabular-nums", rowItemContent.tone.text)}>
-@@ -2696,12 +2719,33 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+                   {captainLine.working}
                  </Text>
                </View>
              ) : null}
@@ -1272,7 +1341,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
      />
    );
  
-+  const figureSize = metrics.projectIconSize * 2;
++  const figureSize = Math.round(metrics.projectIconSize * 2.4);
 +  const cardContent = thread.captain ? (
 +    <View className="flex-row items-center gap-3">
 +      <View className="items-center" style={{ width: figureSize }}>
@@ -1295,7 +1364,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
    // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
    // Not collapsable: without an opacity Android drops the native view, and a quick change back can
    // leave the row's old status text on screen under the new one.
-@@ -2842,6 +2886,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2828,6 +2880,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
            <View>
              <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
              {THREAD_LIST_ROW_DIVIDERS &&
@@ -1303,7 +1372,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
              props.showTrailingDivider !== false &&
              (!grouped || props.groupEnd) ? (
                <View className="ml-5 h-px bg-border-subtle" />
-@@ -2869,7 +2914,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2855,7 +2908,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
            collapsable={false}
            style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
            className={cn(
@@ -1313,7 +1382,26 @@ index 3fa0671fb06..8b7aed35fb5 100644
              inFolder
                ? cn(
                    "min-h-[38px] py-1.5",
-@@ -2913,7 +2959,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+@@ -2871,9 +2925,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
+           ) : (
+             <>
+               {selectionCheckbox}
+-              {!inFolder &&
+-              props.project &&
+-              !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
++              {!inFolder && thread.captain ? (
++                <CaptainRowFigure
++                  thread={thread}
++                  mood={snoozedRow ? "sleep" : captainMood(status, ownStatus)}
++                  size={Math.round(metrics.projectIconSize * 1.25)}
++                />
++              ) : !inFolder &&
++                props.project &&
++                !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
+                 <View className={selected && snoozedRow ? undefined : "opacity-40"}>
+                   <ProjectFavicon
+                     environmentId={thread.environmentId}
+@@ -2899,7 +2959,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
              >
                {thread.title}
              </Text>
@@ -1324,7 +1412,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
                <Text
                  className={cn(
                    "text-xs",
-@@ -3338,7 +3386,7 @@ export function threadRowItemNode(
+@@ -3324,7 +3386,7 @@ export function threadRowItemNode(
            <ProviderInstanceIcon
              iconUrl={agents.iconUrl}
              provider={agents.instance.driverKind}
@@ -1333,7 +1421,18 @@ index 3fa0671fb06..8b7aed35fb5 100644
              displayName={agents.instance.displayName}
              accentColor={agents.instance.accentColor}
              badgeText={agents.instance.initials}
-@@ -3382,6 +3430,12 @@ const isTextItem = (token: SidebarRowToken) =>
+@@ -3346,8 +3408,8 @@ export function threadRowItemNode(
+     case "subagents":
+       return content.subagents > 0 ? (
+         <View className="flex-row items-center gap-1">
+-          <SymbolView name="robot" size={12} tintColorClassName={tone.icon} />
+-          <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
++          <SymbolView name="robot" size={14} tintColorClassName={tone.icon} />
++          <Text className={cn("text-xs tabular-nums", tone.text)}>{content.subagents}</Text>
+         </View>
+       ) : null;
+     case "time":
+@@ -3368,6 +3430,12 @@ const isTextItem = (token: SidebarRowToken) =>
  
  const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
  
@@ -1346,7 +1445,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
  /** The lines of a thread card, laid out as `layout` says. */
  export function ThreadRowLines(props: {
    readonly content: ThreadRowItemContent;
-@@ -3403,6 +3457,7 @@ export function ThreadRowLines(props: {
+@@ -3389,6 +3457,7 @@ export function ThreadRowLines(props: {
      VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
    const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
    const nodes = new Map<SidebarRowToken, ReactNode>();
@@ -1354,7 +1453,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
    const itemNode = (token: SidebarRowToken) => {
      if (nodes.has(token)) return nodes.get(token);
      const node =
-@@ -3446,7 +3501,7 @@ export function ThreadRowLines(props: {
+@@ -3432,7 +3501,7 @@ export function ThreadRowLines(props: {
        layout[titleLine].findIndex((token) => token.id === "title"),
      )
      .some((token) => token.id === "projectIcon" && content.project)
@@ -1363,7 +1462,7 @@ index 3fa0671fb06..8b7aed35fb5 100644
      : 0;
    const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
      tokens.map((token) => {
-@@ -3484,13 +3539,18 @@ export function ThreadRowLines(props: {
+@@ -3470,13 +3539,18 @@ export function ThreadRowLines(props: {
            <View key={line}>
              <View
                className={cn(
@@ -1439,7 +1538,7 @@ index 0e00f41f355..29325bf2ec2 100644
        ),
      [stored],
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index a5003558307..835daacfdfd 100644
+index 12a03425aba..36c3bee138e 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
 @@ -257,6 +257,7 @@
@@ -1448,14 +1547,14 @@ index a5003558307..835daacfdfd 100644
      "./state/captain-look": "./src/state/captainLook.ts",
 +    "./state/captain-layers": "./src/state/captainLayers.ts",
      "./state/captain-motion": "./src/state/captainMotion.ts",
+     "./state/captain-thread-order": "./src/state/captainThreadOrder.ts",
      "./state/thread-groups": "./src/state/threadGroups.ts",
-     "./state/thread-list": "./src/state/threadList.ts",
 diff --git a/packages/client-runtime/src/state/captainLayers.test.ts b/packages/client-runtime/src/state/captainLayers.test.ts
 new file mode 100644
-index 00000000000..82cd1b3401e
+index 00000000000..eadf4eb75d1
 --- /dev/null
 +++ b/packages/client-runtime/src/state/captainLayers.test.ts
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,85 @@
 +import { SHAPES } from "@meowsora/bloub-core";
 +import { describe, expect, it } from "vite-plus/test";
 +
@@ -1476,7 +1575,9 @@ index 00000000000..82cd1b3401e
 +      expect(last.at).toBeCloseTo(intro + loop);
 +      expect(poses(last)).toEqual(poses(first));
 +      const beforeLast = poses(keys.at(-2)!);
-+      const steps = poses(last).map((pose, index) => distance(beforeLast[index]!, pose));
++      const steps = poses(last).map((pose, index) =>
++        pose.opacity === 0 ? 0 : distance(beforeLast[index]!, pose),
++      );
 +      expect(Math.max(...steps)).toBeLessThan(6);
 +    }
 +  });
@@ -1503,6 +1604,15 @@ index 00000000000..82cd1b3401e
 +    const back = captainTrack({ ...look, mood: "work" }, { mood: "loading", seconds: 1 });
 +    expect(opacities(back.keys[0]!)).toEqual([0, 1, 1, 1]);
 +    expect(opacities(back.keys.at(-1)!)).toEqual([1, 0, 0, 0]);
++  });
++
++  it("shows its face between the dots while the captain keeps loading", () => {
++    const { keys } = captainTrack({ ...look, mood: "loading" });
++    const near = (at: number) => keys.find((key) => key.at >= at)!;
++    const shares = (key: CaptainKey) =>
++      [key.body, key.eyes[0]!, key.dots[0]!].map((p) => p.opacity);
++    expect(shares(near(1))).toEqual([0, 0, 1]);
++    expect(shares(near(3.5))).toEqual([1, 1, 0]);
 +  });
 +
 +  it("nods once when the work is done, then stays still", () => {
@@ -1532,10 +1642,10 @@ index 00000000000..82cd1b3401e
 +});
 diff --git a/packages/client-runtime/src/state/captainLayers.ts b/packages/client-runtime/src/state/captainLayers.ts
 new file mode 100644
-index 00000000000..d0277283848
+index 00000000000..e3d01247c5a
 --- /dev/null
 +++ b/packages/client-runtime/src/state/captainLayers.ts
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,195 @@
 +import { createEngine, type Frame, type ShapeId } from "@meowsora/bloub-core";
 +
 +import {
@@ -1547,6 +1657,7 @@ index 00000000000..d0277283848
 +  gestureSeconds,
 +  LIVE_MOODS,
 +  LOADING_SECONDS,
++  loadingShare,
 +  loopSeconds,
 +  mix,
 +  OUTLINE_STEP,
@@ -1703,8 +1814,8 @@ index 00000000000..d0277283848
 +  const drawn = still.eyes;
 +  const loadingAt = (at: number) =>
 +    mix(
-+      first === "loading" ? 1 : 0,
-+      mood === "loading" ? 1 : 0,
++      first === "loading" ? loadingShare(before?.seconds ?? 0) : 0,
++      mood === "loading" ? loadingShare(at) : 0,
 +      before ? smooth(Math.min(1, at / LOADING_SECONDS)) : 1,
 +    );
 +  const sampled = (at: number) =>
@@ -1731,10 +1842,10 @@ index 00000000000..d0277283848
 +  };
 +}
 diff --git a/packages/client-runtime/src/state/captainMotion.ts b/packages/client-runtime/src/state/captainMotion.ts
-index 3287649d219..94f8f2d5344 100644
+index 833a8ae5633..ddfec48774d 100644
 --- a/packages/client-runtime/src/state/captainMotion.ts
 +++ b/packages/client-runtime/src/state/captainMotion.ts
-@@ -21,14 +21,14 @@ export interface CaptainFrame {
+@@ -21,15 +21,15 @@ export interface CaptainFrame {
  
  export const CAPTAIN_VIEW_BOX = "-130 -130 260 260";
  
@@ -1747,6 +1858,7 @@ index 3287649d219..94f8f2d5344 100644
 -const LOADING_SECONDS = 0.36;
 +export const REST_SECONDS = 0.5;
 +export const LOADING_SECONDS = 0.36;
+ const LOADING_LOOP = { dots: 2.4, seconds: 4.8 };
  const LOOP_STEPS_PER_SECOND = 20;
 -const DOT = { radius: 0.25, spread: 0.72, lift: 0.3, period: 1.2, delay: 0.16 };
 -const LIVE_MOODS: ReadonlySet<CaptainMood> = new Set(["loading", "work", "think", "listen"]);
@@ -1755,7 +1867,7 @@ index 3287649d219..94f8f2d5344 100644
  
  export function captainMood(status: ThreadListStatus, own: ThreadListStatus): CaptainMood {
    switch (status) {
-@@ -55,25 +55,26 @@ export function captainMood(status: ThreadListStatus, own: ThreadListStatus): Ca
+@@ -56,27 +56,28 @@ export function captainMood(status: ThreadListStatus, own: ThreadListStatus): Ca
    }
  }
  
@@ -1768,7 +1880,7 @@ index 3287649d219..94f8f2d5344 100644
  
 -const loopSeconds = (mood: CaptainMood) =>
 +export const loopSeconds = (mood: CaptainMood) =>
-   mood === "loading" ? DOT.period : stateOf(mood).duration;
+   mood === "loading" ? LOADING_LOOP.seconds : stateOf(mood).duration;
  
 -const geometryOf = (shape: ShapeId) => SHAPES.find(({ id }) => id === shape)!;
 +export const geometryOf = (shape: ShapeId) => SHAPES.find(({ id }) => id === shape)!;
@@ -1787,10 +1899,13 @@ index 3287649d219..94f8f2d5344 100644
 -const smooth = (amount: number) => amount * amount * (3 - 2 * amount);
 +export const mix = (from: number, to: number, amount: number) => from + (to - from) * amount;
 +export const smooth = (amount: number) => amount * amount * (3 - 2 * amount);
- const point = (x: number, y: number) => `${Math.round(x * 1000) / 10} ${Math.round(y * 1000) / 10}`;
  
- function placed({ transform }: Frame) {
-@@ -89,7 +90,7 @@ function placed({ transform }: Frame) {
+-function loadingShare(elapsed: number) {
++export function loadingShare(elapsed: number) {
+   const at = elapsed % LOADING_LOOP.seconds;
+   const face = smooth(Math.min(1, Math.max(0, at - LOADING_LOOP.dots) / LOADING_SECONDS));
+   const back = Math.max(0, at - LOADING_LOOP.seconds + LOADING_SECONDS) / LOADING_SECONDS;
+@@ -97,7 +98,7 @@ function placed({ transform }: Frame) {
    };
  }
  

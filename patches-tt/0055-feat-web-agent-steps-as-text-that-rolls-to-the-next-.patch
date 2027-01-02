@@ -1,0 +1,831 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sat, 2 Jan 2027 15:27:08 +0100
+Subject: [PATCH 34/34] feat(web): agent steps as text that rolls to the next
+ step
+
+---
+ .../src/components/chat/MessagesTimeline.tsx  |  15 +-
+ .../chat/StepLabel.browser.test.tsx           | 110 ++++++++++
+ apps/web/src/components/chat/StepLabel.tsx    |  70 +++++++
+ .../components/chat/TimelineWorkEntryRow.tsx  |  80 +++-----
+ .../components/chat/TimelineWorkGroupRows.tsx | 189 +++++-------------
+ .../src/components/chat/V2LifecycleRow.tsx    |   7 -
+ apps/web/src/components/chat/WorkLog.tsx      |   5 +-
+ 7 files changed, 271 insertions(+), 205 deletions(-)
+ create mode 100644 apps/web/src/components/chat/StepLabel.browser.test.tsx
+ create mode 100644 apps/web/src/components/chat/StepLabel.tsx
+
+diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
+index 038ffb19c91..d6583189116 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.tsx
+@@ -94,7 +94,6 @@ import {
+   CircleAlertIcon,
+   MessageSquareIcon,
+   MessagesSquareIcon,
+-  Minimize2Icon,
+   ChevronDownIcon,
+   ChevronRightIcon,
+ } from "lucide-react";
+@@ -2398,7 +2397,6 @@ function ContextCompactionTimelineRow({
+         ? gt`${{ title: row.title }} ${{ before: row.tokenCounts.before }} → ${{ after: row.tokenCounts.after }} tokens`
+         : row.title
+       : row.label;
+-  const Icon = row.failed ? CircleAlertIcon : Minimize2Icon;
+   const content = (
+     <>
+       {row.tokenCounts ? (
+@@ -2429,13 +2427,12 @@ function ContextCompactionTimelineRow({
+   const renderRow = (highlighted: boolean) => (
+     <WorkLogRow
+       icon={
+-        <Icon
+-          aria-hidden
+-          className={cn(
+-            "block size-4 shrink-0 stroke-2",
+-            row.failed ? "text-destructive" : highlighted ? "text-foreground" : "text-icon-muted",
+-          )}
+-        />
++        row.failed ? (
++          <CircleAlertIcon
++            aria-hidden
++            className="block size-4 shrink-0 stroke-2 text-destructive"
++          />
++        ) : null
+       }
+       label={
+         <span className={cn(row.failed && "text-destructive", highlighted && "text-foreground")}>
+diff --git a/apps/web/src/components/chat/StepLabel.browser.test.tsx b/apps/web/src/components/chat/StepLabel.browser.test.tsx
+new file mode 100644
+index 00000000000..eeca63098de
+--- /dev/null
++++ b/apps/web/src/components/chat/StepLabel.browser.test.tsx
+@@ -0,0 +1,110 @@
++import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
++import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
++import type { LegendListRef } from "@legendapp/list/react";
++import { createRef, type ComponentProps } from "react";
++import { expect, it, vi } from "vite-plus/test";
++
++import "~/index.css";
++import { render } from "../../../test/render";
++import { MessagesTimeline } from "./MessagesTimeline";
++
++type Entry = ComponentProps<typeof MessagesTimeline>["timelineEntries"][number];
++
++const CREATED_AT = "2026-03-17T19:12:28.000Z";
++const RUN_ID = RunId.make("run-steps");
++
++function step(id: string, command: string, toolLifecycleStatus: "inProgress" | "completed"): Entry {
++  return {
++    id,
++    kind: "work",
++    createdAt: CREATED_AT,
++    entry: {
++      id,
++      createdAt: CREATED_AT,
++      runId: RUN_ID,
++      label: "Command",
++      tone: "tool",
++      itemType: "command_execution",
++      command,
++      toolLifecycleStatus,
++    },
++  };
++}
++
++const prompt: Entry = {
++  id: "prompt",
++  kind: "message",
++  createdAt: CREATED_AT,
++  message: {
++    id: MessageId.make("prompt"),
++    role: "user",
++    text: "Check the tests",
++    runId: RUN_ID,
++    createdAt: CREATED_AT,
++    updatedAt: CREATED_AT,
++    streaming: false,
++  },
++};
++
++const noop = () => {};
++const routeThreadKey = "environment-local:thread-steps";
++const listRef = createRef<LegendListRef | null>();
++
++function timeline(timelineEntries: Entry[]) {
++  return (
++    <div className="flex h-96 w-[640px] flex-col">
++      <MessagesTimeline
++        isWorking
++        runningRunId={RUN_ID}
++        activeTurnStartedAt={CREATED_AT}
++        timelineEntries={timelineEntries}
++        listRef={listRef}
++        latestRun={null}
++        turnDiffSummaries={[]}
++        runs={[]}
++        routeThreadKey={routeThreadKey}
++        onOpenThread={noop}
++        onForkFromRun={async () => {}}
++        supportsConversationRollback={false}
++        onRevertToTurnCount={noop}
++        isRevertingCheckpoint={false}
++        onImageExpand={noop}
++        activeThreadEnvironmentId={EnvironmentId.make("environment-local")}
++        markdownCwd={undefined}
++        resolvedTheme="light"
++        timestampFormat="locale"
++        workspaceRoot={undefined}
++        anchorMessageId={null}
++        onAnchorReady={noop}
++        onAnchorSizeChanged={noop}
++        contentInsetEndAdjustment={0}
++        emptyPlaceholderInset={0}
++        liveFollowEnabled
++        onIsAtEndChange={noop}
++      />
++    </div>
++  );
++}
++
++it("shows steps as text and rolls to the next one", async () => {
++  const animate = vi.spyOn(Element.prototype, "animate");
++  await using screen = await render(timeline([prompt, step("one", "pnpm test", "inProgress")]));
++  const line = () => screen.container.querySelector("[data-slot=step-roll]");
++  await expect.poll(() => line()?.textContent).toContain("Running pnpm");
++  expect(line()!.querySelector("svg")).toBeNull();
++  const rolled = () =>
++    animate.mock.contexts.map((element) => (element as Element).textContent).join("|");
++  expect(rolled()).not.toContain("pnpm");
++
++  await screen.rerender(
++    timeline([
++      prompt,
++      step("one", "pnpm test", "completed"),
++      step("two", "git diff", "inProgress"),
++    ]),
++  );
++  await expect.poll(rolled).toContain("Running pnpm");
++  expect(rolled()).toContain("Running git");
++  await expect.poll(() => line()?.querySelector("[inert]")).toBeNull();
++  expect(line()!.textContent).toContain("Running git");
++});
+diff --git a/apps/web/src/components/chat/StepLabel.tsx b/apps/web/src/components/chat/StepLabel.tsx
+new file mode 100644
+index 00000000000..46b793a6e0a
+--- /dev/null
++++ b/apps/web/src/components/chat/StepLabel.tsx
+@@ -0,0 +1,70 @@
++import type { ReactNode } from "react";
++
++const ROLL_TIMING = {
++  duration: 300,
++  easing: "cubic-bezier(0.165, 0.84, 0.44, 1)",
++} satisfies KeyframeAnimationOptions;
++
++const leavingLines = new WeakMap<Element, HTMLElement>();
++
++export function StepLabel({ label }: { label: string }) {
++  const space = label.indexOf(" ");
++  if (space === -1) return label;
++  return (
++    <>
++      {label.slice(0, space)}
++      <span className="opacity-70">{label.slice(space)}</span>
++    </>
++  );
++}
++
++function snapshot(line: HTMLElement): HTMLElement {
++  const copy = document.createElement("div");
++  copy.append(...line.cloneNode(true).childNodes);
++  copy.inert = true;
++  copy.ariaHidden = "true";
++  copy.className = "absolute inset-x-0 top-0";
++  return copy;
++}
++
++function rollLine(line: HTMLElement | null) {
++  const host = line?.closest("[data-step-roll-host]");
++  if (!line || !host) return;
++  const leaving = leavingLines.get(host);
++  leavingLines.delete(host);
++  if (
++    leaving &&
++    leaving.textContent !== line.textContent &&
++    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
++  ) {
++    line.after(leaving);
++    leaving.animate(
++      [
++        { opacity: 1, transform: "translateY(0)" },
++        { opacity: 0, transform: "translateY(-100%)" },
++      ],
++      ROLL_TIMING,
++    ).onfinish = () => leaving.remove();
++    line.animate(
++      [
++        { opacity: 0, transform: "translateY(100%)" },
++        { opacity: 1, transform: "translateY(0)" },
++      ],
++      ROLL_TIMING,
++    );
++  }
++  return () => {
++    leavingLines.set(host, snapshot(line));
++    queueMicrotask(() => leavingLines.delete(host));
++  };
++}
++
++export function StepRoll({ step, children }: { step: string; children: ReactNode }) {
++  return (
++    <div className="relative w-full min-w-0 overflow-hidden" data-slot="step-roll">
++      <div key={step} ref={rollLine}>
++        {children}
++      </div>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
+index 2034fa43b65..79a6cb63786 100644
+--- a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
++++ b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
+@@ -1,5 +1,5 @@
+ import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+-import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
++import { StepLabel } from "./StepLabel";
+ import { WorkLogDetails, WorkLogRow } from "./WorkLog";
+ import {
+   getQuestionAnswerHistory,
+@@ -45,7 +45,6 @@ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+ import { findRevealRef } from "./markdownFindContext";
+ import { workGroupImageGallery } from "./markdownImageGallery";
+ import { McpSignInAction } from "./McpSignInAction";
+-import { useMcpServerIcon } from "./McpServerIconsContext";
+ import { McpSignInCard } from "./McpSignInCard";
+ import * as DateTime from "effect/DateTime";
+ import {
+@@ -82,13 +81,8 @@ import {
+   type TimelineWorkEntry,
+ } from "./timelineRowContext";
+ import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp } from "./TimelineRowParts";
++import { failedToolIconClassName } from "./TimelineToolActivityIcon";
+ import {
+-  failedToolIconClassName,
+-  toolIconAcceptsTint,
+-  ToolActivityIconView,
+-} from "./TimelineToolActivityIcon";
+-import {
+-  workToneIconClassName,
+   workEntryRawCommand,
+   buildToolCallExpandedBody,
+   sliceThoughtPreviewSource,
+@@ -409,7 +403,6 @@ export function ViewedImagesTimelineRow({
+ function WorkEntryLogRow(props: WorkEntryRowProps) {
+   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
+   const ctx = use(TimelineRowCtx);
+-  const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
+   const gt = useGT();
+   const m = useMessages();
+   const { threadRef, onImageExpand, timestampFormat } = ctx;
+@@ -589,7 +582,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+       </WorkLogRow>
+     );
+   }
+-  const toneIconClassName = workToneIconClassName(workEntry.tone);
+   const showWarningIndicator = workEntry.sourceActivityKind === "runtime.warning";
+   const showFailedIndicator =
+     !showWarningIndicator && workEntryDisplayIndicatesToolFailure(workEntry);
+@@ -597,12 +589,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+     !showWarningIndicator &&
+     showFailedIndicator &&
+     (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
+-  const entryIconName =
+-    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
+-  const entryToolIcon =
+-    showWarningIndicator || showDestructiveRowStyle
+-      ? undefined
+-      : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
+   const answerPreview = workEntry.questionAnswer
+     ? getQuestionAnswerHistory(
+         workEntry.questionAnswer,
+@@ -691,18 +677,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+               workEntry.detail?.trim() || (item.type === "reasoning" && item.textOmitted === true),
+             )
+           : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
+-  const iconWrapperClass = cn(
+-    "flex size-4 items-center justify-center",
+-    showWarningIndicator
+-      ? "text-warning"
+-      : showDestructiveRowStyle
+-        ? "text-destructive"
+-        : showFailedIndicator
+-          ? failedToolIconClassName
+-          : workEntry.tone === "tool"
+-            ? "text-icon-muted"
+-            : toneIconClassName,
+-  );
+   const headingClass = showWarningIndicator
+     ? "font-medium text-warning-foreground"
+     : showDestructiveRowStyle
+@@ -767,18 +741,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+       toggle={rowToggleProps}
+       wrapLabel={wrapLabel}
+       icon={
+-        <span
+-          className={iconWrapperClass}
+-          role={showFailedIndicator ? "img" : undefined}
+-          aria-label={showFailedIndicator ? gt`Tool call failed` : undefined}
+-        >
+-          <ToolActivityIconView
+-            icon={entryToolIcon}
+-            fallbackName={entryIconName}
+-            className="block size-4 shrink-0 stroke-2"
+-            muted
+-          />
+-        </span>
++        showWarningIndicator || showDestructiveRowStyle ? (
++          <span
++            className={cn(
++              "flex size-4 items-center justify-center",
++              showWarningIndicator ? "text-warning" : "text-destructive",
++            )}
++            role={showFailedIndicator ? "img" : undefined}
++            aria-label={showFailedIndicator ? gt`Tool call failed` : undefined}
++          >
++            <CircleAlertIcon aria-hidden className="block size-4 shrink-0 stroke-2" />
++          </span>
++        ) : null
+       }
+       label={
+         <div className="min-w-0 flex-1 overflow-hidden">
+@@ -786,7 +760,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+             <span
+               ref={commandNotice ? undefined : labelRef}
+               className={cn(
+-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
++                answerPreview || mcpSignIn || showFailedIndicator ? "min-w-0" : "min-w-0 flex-1",
+                 wrapLabel
+                   ? "whitespace-pre-wrap wrap-anywhere"
+                   : commandNotice
+@@ -819,8 +793,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+               ) : threadLabel ? (
+                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
+               ) : (
+-                threadNames.parts.map((part) =>
+-                  typeof part === "string" ? part : threadLink(part),
++                threadNames.parts.map((part, index) =>
++                  typeof part !== "string" ? (
++                    threadLink(part)
++                  ) : index === 0 && workLogEntryIsToolLike(workEntry) ? (
++                    <StepLabel key="action" label={part} />
++                  ) : (
++                    part
++                  ),
+                 )
+               )}
+             </span>
+@@ -835,6 +815,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+                 {answerPreview}
+               </span>
+             ) : null}
++            {showFailedIndicator && !showDestructiveRowStyle ? (
++              <XIcon
++                role="img"
++                aria-label={gt`Tool call failed`}
++                className={cn("size-3 shrink-0 self-center", failedToolIconClassName)}
++              />
++            ) : null}
+             {mcpSignIn}
+           </p>
+         </div>
+@@ -895,11 +882,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
+               onKeyDown={stopRowToggle}
+             />
+           ) : null}
+-          {showFailedIndicator &&
+-          !showDestructiveRowStyle &&
+-          !toolIconAcceptsTint(entryToolIcon) ? (
+-            <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
+-          ) : null}
+           {canExpandProjectedItem ? (
+             <span
+               className={cn(
+@@ -1011,7 +993,7 @@ function QuestionAnswerHistory({
+     <div
+       ref={revealRef}
+       hidden={hidden}
+-      className="ms-7.5 mt-2 space-y-2"
++      className="ms-3 mt-2 space-y-2"
+       onClick={stopRowToggle}
+       data-thread-find-text="true"
+     >
+diff --git a/apps/web/src/components/chat/TimelineWorkGroupRows.tsx b/apps/web/src/components/chat/TimelineWorkGroupRows.tsx
+index f3cee9204bc..cbdd94b7e98 100644
+--- a/apps/web/src/components/chat/TimelineWorkGroupRows.tsx
++++ b/apps/web/src/components/chat/TimelineWorkGroupRows.tsx
+@@ -1,11 +1,6 @@
+ import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+-import {
+-  type WorkEntryIconName,
+-  toolGroupSummaryIconName,
+-  workEntryIconName,
+-} from "@t3tools/client-runtime/work-log/entry-icon";
++import { StepLabel, StepRoll } from "./StepLabel";
+ import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
+-import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+ import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+ import {
+   liveThoughtLine,
+@@ -25,7 +20,7 @@ import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
+ import ChatMarkdown from "../ChatMarkdown";
+ import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
+ import { assetMediaActionsSource } from "./ChatMarkdownMedia";
+-import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
++import { ChevronDownIcon, ChevronRightIcon, XIcon } from "lucide-react";
+ import { Button } from "../ui/button";
+ import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
+ import {
+@@ -51,13 +46,8 @@ import {
+   type TimelineWorkEntry,
+   type TimelineRow,
+ } from "./timelineRowContext";
+-import { ProviderStartingIcon } from "./ProviderStartingIcon";
+ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+-import {
+-  failedToolIconClassName,
+-  toolIconAcceptsTint,
+-  ToolActivityIconView,
+-} from "./TimelineToolActivityIcon";
++import { failedToolIconClassName } from "./TimelineToolActivityIcon";
+ import {
+   useThreadReadTarget,
+   threadReadLabel,
+@@ -71,7 +61,6 @@ import {
+   thoughtPreviewMarkdown,
+ } from "./TimelineWorkEntryRow.logic";
+ import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+-import { useMcpServerIcon } from "./McpServerIconsContext";
+ 
+ export const WorkGroupSection = memo(function WorkGroupSection({
+   anchorKey,
+@@ -496,14 +485,11 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
+ 
+ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
+   return (
+-    <span className="inline-flex items-center gap-1.5">
+-      <Minimize2Icon aria-hidden="true" className="size-3" />
++    <span>
+       {createdAt ? (
+-        <span>
+-          <T>
+-            Compacting for <WorkingTimer createdAt={createdAt} />
+-          </T>
+-        </span>
++        <T>
++          Compacting for <WorkingTimer createdAt={createdAt} />
++        </T>
+       ) : (
+         <T>Compacting…</T>
+       )}
+@@ -515,13 +501,8 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
+   const ctx = use(TimelineRowCtx);
+   const gt = useGT();
+   const m = useMessages();
+-  const {
+-    isCompacting,
+-    isPreparingWorktree,
+-    liveAnswerPreview,
+-    providerStartingLabel,
+-    providerStarting,
+-  } = use(TimelineRowActivityCtx);
++  const { isCompacting, isPreparingWorktree, liveAnswerPreview, providerStartingLabel } =
++    use(TimelineRowActivityCtx);
+   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
+   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
+   const live = ctx.pendingApprovals.size === 0;
+@@ -533,17 +514,8 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
+   const activity = (
+     <LiveActivityRow
+       label={label}
++      step="thinking"
+       dir={textDirection(label)}
+-      iconName={row.label === undefined ? "brain" : "bot"}
+-      iconNode={
+-        providerStarting === null ? undefined : (
+-          <ProviderStartingIcon
+-            environmentId={ctx.activeThreadEnvironmentId ?? null}
+-            instanceId={providerStarting.instanceId}
+-            driver={providerStarting.driver}
+-          />
+-        )
+-      }
+       active={live}
+       shimmer={live}
+     />
+@@ -564,21 +536,16 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
+ 
+ function LiveActivityRow({
+   label,
++  step,
+   dir,
+-  iconName,
+-  iconNode,
+-  toolIcon,
+   failed = false,
+   active = false,
+   shimmer = false,
+ }: {
+   label: ReactNode;
++  step: string;
+   /** The direction of a label the agent wrote. */
+   dir?: TextDirection | undefined;
+-  iconName?: WorkEntryIconName;
+-  /** Replaces the named icon. */
+-  iconNode?: ReactNode;
+-  toolIcon?: ToolActivityIcon | undefined;
+   failed?: boolean;
+   active?: boolean;
+   shimmer?: boolean;
+@@ -586,90 +553,44 @@ function LiveActivityRow({
+   const animated = active && !failed;
+   const showShimmer = animated && shimmer;
+   return (
+-    <div
+-      ref={animated ? observeVisibleAnimation : undefined}
+-      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
+-    >
+-      <LiveActivityContent
+-        label={label}
+-        dir={dir}
+-        iconName={iconName}
+-        iconNode={iconNode}
+-        toolIcon={toolIcon}
+-        failed={failed}
+-        announceFailure={failed}
+-        active={animated && !shimmer}
+-      />
+-      {showShimmer ? (
+-        <ActivityShimmerOverlay>
+-          <LiveActivityContent
+-            label={label}
+-            dir={dir}
+-            iconName={iconName}
+-            iconNode={iconNode}
+-            toolIcon={toolIcon}
+-            highlighted
+-          />
+-        </ActivityShimmerOverlay>
+-      ) : null}
+-    </div>
++    <StepRoll step={step}>
++      <div
++        ref={animated ? observeVisibleAnimation : undefined}
++        className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
++      >
++        <LiveActivityContent
++          label={label}
++          dir={dir}
++          failed={failed}
++          active={animated && !shimmer}
++        />
++        {showShimmer ? (
++          <ActivityShimmerOverlay>
++            <LiveActivityContent label={label} dir={dir} highlighted />
++          </ActivityShimmerOverlay>
++        ) : null}
++      </div>
++    </StepRoll>
+   );
+ }
+ 
+ function LiveActivityContent({
+   label,
+   dir,
+-  iconName,
+-  iconNode,
+-  toolIcon,
+   failed = false,
+-  announceFailure = false,
+   active = false,
+   highlighted = false,
+ }: {
+   label: ReactNode;
+   dir?: TextDirection | undefined;
+-  iconName: WorkEntryIconName | undefined;
+-  iconNode?: ReactNode;
+-  toolIcon?: ToolActivityIcon | undefined;
+   failed?: boolean;
+-  announceFailure?: boolean;
+   active?: boolean;
+   highlighted?: boolean;
+ }) {
+   const gt = useGT();
+-  const showTrailingFailureMark =
+-    failed && iconName !== undefined && !toolIconAcceptsTint(toolIcon);
+ 
+   return (
+     <WorkLogRow
+-      icon={
+-        iconName ? (
+-          <span
+-            className={cn(
+-              "flex size-4 items-center justify-center",
+-              failed
+-                ? failedToolIconClassName
+-                : highlighted
+-                  ? "text-foreground"
+-                  : "text-icon-muted",
+-            )}
+-            role={announceFailure ? "img" : undefined}
+-            aria-label={announceFailure ? gt`Tool call failed` : undefined}
+-          >
+-            {iconNode ? (
+-              <span className={cn("flex", !highlighted && "opacity-70")}>{iconNode}</span>
+-            ) : (
+-              <ToolActivityIconView
+-                icon={toolIcon}
+-                fallbackName={iconName}
+-                className="block size-4 shrink-0 stroke-2"
+-                muted={!highlighted}
+-              />
+-            )}
+-          </span>
+-        ) : null
+-      }
+       label={
+         <span
+           className={cn(
+@@ -679,15 +600,19 @@ function LiveActivityContent({
+           )}
+           dir={dir}
+         >
+-          {label}
++          {typeof label === "string" && !highlighted ? <StepLabel label={label} /> : label}
+           {active ? (
+             <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
+           ) : null}
+         </span>
+       }
+       trailing={
+-        showTrailingFailureMark ? (
+-          <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
++        failed ? (
++          <XIcon
++            role="img"
++            aria-label={gt`Tool call failed`}
++            className={cn("size-3 shrink-0", failedToolIconClassName)}
++          />
+         ) : null
+       }
+     />
+@@ -700,7 +625,6 @@ export function LiveWorkEntryTimelineRow({
+   row: Extract<TimelineRow, { kind: "work-live" }>;
+ }) {
+   const ctx = use(TimelineRowCtx);
+-  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
+   const gt = useGT();
+   const m = useMessages();
+   const threadTarget = useThreadReadTarget(
+@@ -744,16 +668,6 @@ export function LiveWorkEntryTimelineRow({
+     >
+       {thoughtLine ? (
+         <WorkLogRow
+-          icon={
+-            <span className="flex size-4 items-center justify-center text-icon-muted">
+-              <ToolActivityIconView
+-                icon={undefined}
+-                fallbackName="brain"
+-                className="block size-4 shrink-0 stroke-2"
+-                muted
+-              />
+-            </span>
+-          }
+           label={
+             <span className="line-clamp-4 w-fit text-start" dir={textDirection(thoughtLine)}>
+               <ChatMarkdown
+@@ -795,8 +709,7 @@ export function LiveWorkEntryTimelineRow({
+           )
+         }
+         dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
+-        iconName={workEntryIconName(row.entry)}
+-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
++        step={thoughtIsStatus || thoughtPreview !== null ? "thinking" : row.entry.id}
+         failed={failed}
+         active={row.active}
+       />
+@@ -810,12 +723,9 @@ export function WorkGroupToggleTimelineRow({
+   row: Extract<TimelineRow, { kind: "work-toggle" }>;
+ }) {
+   const ctx = use(TimelineRowCtx);
+-  const serverIcon = useMcpServerIcon(row.toolSourceKey);
+   return (
+     <WorkGroupHeader
+       label={row.summary}
+-      iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
+-      toolIcon={row.toolIcon ?? serverIcon}
+       failed={row.hasFailure}
+       expanded={row.expanded}
+       createdAt={row.createdAt}
+@@ -827,8 +737,6 @@ export function WorkGroupToggleTimelineRow({
+ 
+ function WorkGroupHeader(props: {
+   label: string;
+-  iconName: WorkEntryIconName;
+-  toolIcon?: ToolActivityIcon | undefined;
+   failed?: boolean | undefined;
+   expanded: boolean;
+   createdAt: string;
+@@ -841,15 +749,20 @@ function WorkGroupHeader(props: {
+       aria-label={props.failed ? gt`${{ label: props.label }}, tool call failed` : props.label}
+       aria-expanded={props.expanded}
+       onClick={props.onToggle}
+-      icon={
+-        <ToolActivityIconView
+-          icon={props.toolIcon}
+-          fallbackName={props.iconName}
+-          className="size-4 shrink-0 stroke-2 text-icon-muted"
+-          muted
+-        />
++      label={
++        <span className="flex min-w-0 items-center gap-1">
++          <span className="truncate">
++            <StepLabel label={props.label} />
++          </span>
++          <ChevronRightIcon
++            aria-hidden
++            className={cn(
++              "size-3 shrink-0 text-icon-muted opacity-0 transition-[opacity,rotate] group-hover/timeline-row:opacity-70 group-focus-visible/timeline-row:opacity-70 pointer-coarse:opacity-70",
++              props.expanded && "rotate-90 opacity-70",
++            )}
++          />
++        </span>
+       }
+-      label={<span className="block truncate">{props.label}</span>}
+       trailing={
+         <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
+       }
+diff --git a/apps/web/src/components/chat/V2LifecycleRow.tsx b/apps/web/src/components/chat/V2LifecycleRow.tsx
+index b427a13f6aa..e4357f7a636 100644
+--- a/apps/web/src/components/chat/V2LifecycleRow.tsx
++++ b/apps/web/src/components/chat/V2LifecycleRow.tsx
+@@ -88,7 +88,6 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
+ import { subagentResumedSince } from "./V2LifecycleRow.logic";
+ import { Button, InlineButton } from "../ui/button";
+ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+-import { T3Wordmark } from "../T3Wordmark";
+ 
+ export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+ 
+@@ -115,11 +114,6 @@ export function V2LifecycleRow(props: {
+     return (
+       <WorkLogRow
+         wrapLabel
+-        icon={
+-          <span className="flex size-4 items-center justify-center text-icon-muted">
+-            <CircleStopIcon aria-hidden className="block size-4 shrink-0 stroke-2" />
+-          </span>
+-        }
+         label={
+           <span className="wrap-anywhere">
+             {gt`Run interrupted`}
+@@ -205,7 +199,6 @@ export function V2LifecycleRow(props: {
+     return (
+       <WorkLogRow
+         data-v2-item-type={item.type}
+-        icon={<T3Wordmark className="size-4 text-icon-muted" aria-hidden />}
+         label={
+           item.title ? (
+             <T>
+diff --git a/apps/web/src/components/chat/WorkLog.tsx b/apps/web/src/components/chat/WorkLog.tsx
+index 10f8df836a0..94937246085 100644
+--- a/apps/web/src/components/chat/WorkLog.tsx
++++ b/apps/web/src/components/chat/WorkLog.tsx
+@@ -23,6 +23,7 @@ export function WorkLogBlock({
+ }) {
+   return (
+     <div
++      data-step-roll-host=""
+       className={
+         continues || layout === "group-header"
+           ? "pb-0"
+@@ -110,7 +111,7 @@ function WorkLogLine({
+ function useRowClassName(interactive: boolean, focusable = interactive) {
+   const grouped = use(GroupedRows);
+   return cn(
+-    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
++    "group/timeline-row relative w-full min-w-0 rounded-md px-1 text-left transition-colors",
+     grouped ? "py-0" : "py-0.5",
+     interactive && "cursor-pointer",
+     focusable && focusRingClassName,
+@@ -200,7 +201,7 @@ export function WorkLogDetails({
+       className={cn(
+         "cursor-auto",
+         kind === "text"
+-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
++          ? "ms-3 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+           : kind === "panel"
+             ? "ms-1 mt-0.5 mb-1.5 pb-2"
+             : kind === "compact-panel"

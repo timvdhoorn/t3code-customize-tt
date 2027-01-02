@@ -8,12 +8,13 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 ## Coverage
 - Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20270102.7171 (`4b9174cb5add`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
-- Own patches: `patches-tt/` (30, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0024`, `0026`, `0028`, `0032`-`0038`, `0040`, `0043`, `0044`)
-  and `patches-ios/` (17, gaps at `0004`, `0008`, `0011`-`0013`, `0015`, `0017`); a port applies 2 shared + 30 + 17 = 49 commits.
+- Own patches: `patches-tt/` (34, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0024`, `0026`, `0028`, `0032`-`0038`, `0040`, `0043`, `0044`)
+  and `patches-ios/` (19, gaps at `0004`, `0008`, `0011`-`0013`, `0015`, `0017`); a port applies 2 shared + 34 + 19 = 55 commits.
 - Dropped on 2026-12-27 (Tim): per-core CPU, folder drag (#47233), pin inside folder, Activity heatmap, tok/s, and the iOS Claude and Merino themes. ios `0006` is now the Sable Matte ChatGPT theme.
 - `patches-ios/0022`: the Up theme on iOS (Tim, 2026-12-30), a palette plus a gradient behind the thread list.
 - `patches-ios/0023`: the iOS chat list after up.computer (Tim, 2026-12-30); an agent-set `defaultSidebarRowLayout` still wins over its one-line rows.
 - `patches-ios/0024`: the thread bar's one "Open view" menu on a phone (Tim, 2026-12-30), without up.computer's side panel.
+- `patches-ios/0025`: iOS symbols drawn as Lucide icons (Tim, 2027-01-02).
 - `patches-tt/0030` / ios `0018`: quota left (`5h N% · wk M%`) on a small line under every model picker row's name; the window selection (`selectUsageLimitsForModel`, `toneOf`) sits in `usageLimitSelection.ts`.
 - `patches-tt/0020`/`0021`: clone into a full folder, copyable paths; `0023`: non-repo folders group by home path.
 - The thread list is upstream's on web and iOS (Tim, 2026-12-30): no Needs you, Pinned, Groups or Idle headings, no
@@ -27,6 +28,10 @@ Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../d
 - `patches-tt/0047`: the composer after up.computer (Tim, 2026-12-30), instead of the better-t3 one (`0038`, dropped); CSS on `data-chat-composer-*`.
 - `patches-tt/0050`: upstream's captain prompt sets no working rules, Tim's own rules (ttmode) do; a captain gives advice with each question (Tim, 2026-12-30).
 - `patches-tt/0051`: a captain keeps its place whatever it does (Tim, 2027-01-02); the key is the dragged one, else creation time, and settling keeps it.
+- `patches-tt/0052`: a busy row shows icon and time without the word (Tim, 2027-01-02).
+- `patches-tt/0053`: status lines at the end of a chat sit closer (Tim, 2027-01-02).
+- `patches-tt/0054`: a captain's hover card lists its threads, no pull requests or `main` (Tim, 2027-01-02).
+- `patches-tt/0055` / ios `0026`: agent steps are text that rolls to the next step, like Grok Build (Tim, 2027-01-02).
 - Colored references are CSS in the Sable Matte ChatGPT theme file, not a patch.
 - `patches-tt/0048`: foldable Automations in the details panel; `0049`: account tag on a captain's threads.
 - `0027`: ttmode pill, text only, in the composer; state from the hook's marker via `orchestration.getThreadTtmode`.

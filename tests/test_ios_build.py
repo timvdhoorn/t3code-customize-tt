@@ -95,6 +95,27 @@ class IosFontsTest(unittest.TestCase):
         self.assertFalse((self.mobile / 'assets/fonts/Sans-Regular.ttf').exists())
         self.assertEqual(list((self.root / 'cache/ios-fonts').iterdir()), [])
 
+    def test_takes_a_private_font_from_the_cache_only(self):
+        self.fonts['Private-Regular'] = (None, hashlib.sha256(b'private').hexdigest())
+        with self.assertRaisesRegex(customize.Stop, r'Private-Regular\.ttf in '):
+            customize.install_ios_fonts(self.mobile, self.log)
+        (self.root / 'cache/ios-fonts/Private-Regular.ttf').write_bytes(b'private')
+        customize.install_ios_fonts(self.mobile, self.log)
+        self.assertEqual((self.mobile / 'assets/fonts/Private-Regular.ttf').read_bytes(), b'private')
+        self.assertEqual(self.requests, ['https://fonts.test/Sans-Regular.ttf'])
+
+
+class IconOutlinesTest(unittest.TestCase):
+    def test_names_the_private_outlines_only_when_the_cache_has_them(self):
+        cache = Path(tempfile.mkdtemp())
+        with patch.object(customize, 'CACHE', cache), patch.object(customize, 'step') as step:
+            self.assertEqual(customize.ios_icon_outlines(), {})
+            step.assert_called_once()
+            (cache / 'ios-icons').mkdir()
+            outlines = cache / 'ios-icons/outlines.json'
+            outlines.write_text('{"bot": "M0 0h1"}\n')
+            self.assertEqual(customize.ios_icon_outlines(), {'T3CODE_IOS_ICON_OUTLINES': '{"bot": "M0 0h1"}'})
+
 
 class PodInstallErrorTest(unittest.TestCase):
     def test_names_the_first_pod_error_of_this_prebuild(self):

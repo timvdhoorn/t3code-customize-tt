@@ -1,0 +1,778 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t3code-customize <t3code-customize@localhost>
+Date: Sat, 2 Jan 2027 14:42:24 +0100
+Subject: [PATCH 33/34] feat(web): list a captain's threads in its hover card
+
+---
+ .../Sidebar.captains.browser.test.tsx         |  51 +++-
+ apps/web/src/components/ThreadHoverCard.tsx   |  26 +-
+ .../components/sidebar/SidebarThreadRow.tsx   | 283 ++++++++++--------
+ apps/web/src/components/ui/shared-tooltip.tsx |  28 +-
+ apps/web/test/fakeEnvironment.ts              |   4 +
+ packages/client-runtime/package.json          |   1 +
+ .../src/state/captainThreadOrder.test.ts      |  36 +++
+ .../src/state/captainThreadOrder.ts           |  31 ++
+ .../client-runtime/src/state/threadShell.ts   |  21 ++
+ 9 files changed, 350 insertions(+), 131 deletions(-)
+ create mode 100644 packages/client-runtime/src/state/captainThreadOrder.test.ts
+ create mode 100644 packages/client-runtime/src/state/captainThreadOrder.ts
+
+diff --git a/apps/web/src/components/Sidebar.captains.browser.test.tsx b/apps/web/src/components/Sidebar.captains.browser.test.tsx
+index 53d95b1e19e..18e5d73747c 100644
+--- a/apps/web/src/components/Sidebar.captains.browser.test.tsx
++++ b/apps/web/src/components/Sidebar.captains.browser.test.tsx
+@@ -15,11 +15,12 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
+ import { getRouter } from "~/router";
+ import {
+   dispatchedCommands,
++  ENVIRONMENT_ID,
+   installFakeEnvironment,
+   threadWithHistory,
+   type FakeDriver,
+ } from "../../test/fakeEnvironment";
+-import { render } from "../../test/render";
++import { fakeTimers, render } from "../../test/render";
+ 
+ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+   const [actual, { fakeDriver }, Layer] = await Promise.all([
+@@ -187,3 +188,51 @@ it("moves only while the captain is busy or asks", async () => {
+     .toEqual(["listen", "loading", "think", "work"]);
+   observer.disconnect();
+ });
++
++it("a captain's hover card lists its threads and opens the one pressed", async () => {
++  const child = {
++    ...threadWithHistory("child", 1),
++    delegatedFrom: {
++      environmentId: ENVIRONMENT_ID,
++      threadId: threadWithHistory("webshop", 1).id,
++      title: "Thread webshop",
++    },
++  };
++  await using app = await openApp(1280, 800, [...fixtures(), child]);
++
++  const title = page.getByText("Thread webshop", { exact: true });
++  await userEvent.hover(title);
++  await userEvent.hover(title, { position: { x: 12, y: 6 } });
++  const entry = page.getByText("Thread child", { exact: true });
++  await expect.element(entry).toBeVisible();
++  const card = entry.element().closest("[data-slot=tooltip-popup]")!;
++  expect(card.textContent).toContain("Three threads on the checkout");
++  expect(card.textContent).not.toContain("main");
++  expect(card.querySelector("[data-testid=thread-card-machine]")?.textContent).toBe(
++    "Render scenarios",
++  );
++
++  await userEvent.click(entry);
++  await expect.poll(() => app.router.state.location.pathname).toContain(child.id);
++  await expect.poll(() => card.isConnected && card.checkVisibility()).toBe(false);
++});
++
++it("pressing the robot count opens the thread card and stays on the page", async () => {
++  const [webshop, ...others] = fixtures();
++  await using app = await openApp(1280, 800, [{ ...webshop!, runningSubagentCount: 3 }, ...others]);
++  const before = app.router.state.location.pathname;
++  const count = page
++    .getByTestId("sidebar-row-card")
++    .filter({ hasText: "Thread webshop" })
++    .getByRole("button", { name: /working/ });
++  using _timers = fakeTimers();
++  await userEvent.click(count);
++  const popup = () =>
++    [...document.querySelectorAll("[data-slot=tooltip-popup]")].find((node) =>
++      node.textContent.includes("Thread webshop"),
++    );
++  await expect.poll(() => popup()?.checkVisibility() ?? false).toBe(true);
++  vi.advanceTimersByTime(300);
++  await expect.poll(() => popup()?.hasAttribute("data-open")).toBe(true);
++  expect(app.router.state.location.pathname).toBe(before);
++});
+diff --git a/apps/web/src/components/ThreadHoverCard.tsx b/apps/web/src/components/ThreadHoverCard.tsx
+index 8a5c4a338c5..7791d50c37d 100644
+--- a/apps/web/src/components/ThreadHoverCard.tsx
++++ b/apps/web/src/components/ThreadHoverCard.tsx
+@@ -37,22 +37,36 @@ export function ThreadHoverCardTrigger({
+ 
+ export function ThreadHoverCard({
+   title,
++  subtitle,
++  figure,
+   children,
+   footer,
+ }: {
+   title: string;
++  subtitle?: string | null | undefined;
++  figure?: ReactNode;
+   children: ReactNode;
+   footer?: ReactNode;
+ }) {
+   return (
+     <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
+-      <div
+-        className="min-w-0 truncate text-xs leading-tight font-medium text-foreground"
+-        dir={textDirection(title)}
+-      >
+-        {title}
++      <div className="flex min-w-0 items-center gap-2.5">
++        {figure}
++        <div className="grid min-w-0 gap-0.5">
++          <div
++            className="min-w-0 truncate text-sm leading-tight font-medium text-foreground"
++            dir={textDirection(title)}
++          >
++            {title}
++          </div>
++          {subtitle ? (
++            <div className="truncate text-xs text-foreground/75" dir={textDirection(subtitle)}>
++              {subtitle}
++            </div>
++          ) : null}
++        </div>
+       </div>
+-      <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">{children}</div>
++      <div className="grid gap-1.5 text-xs text-muted-foreground">{children}</div>
+       {footer}
+     </div>
+   );
+diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+index 949c0905b9d..636b2dee1a9 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+@@ -1,6 +1,10 @@
+ import { formatModelSlugName } from "@t3tools/shared/model";
+ import { captainLook } from "@t3tools/client-runtime/state/captain-look";
+ import { captainMood } from "@t3tools/client-runtime/state/captain-motion";
++import {
++  captainThreadActiveAt,
++  orderCaptainThreads,
++} from "@t3tools/client-runtime/state/captain-thread-order";
+ import { CaptainFigure } from "../CaptainFigure";
+ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
+ import { useAtomMount, useAtomValue } from "@effect/atom-react";
+@@ -43,7 +47,6 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
+ import {
+   AlarmClockIcon,
+   AlarmClockOffIcon,
+-  ArrowRightLeftIcon,
+   BotIcon,
+   CheckIcon,
+   CircleAlertIcon,
+@@ -51,7 +54,6 @@ import {
+   CircleDashedIcon,
+   CircleDotDashedIcon,
+   ClockIcon,
+-  FolderGit2Icon,
+   GitBranchIcon,
+   PinIcon,
+   PinOffIcon,
+@@ -74,7 +76,7 @@ import {
+   type PointerEvent as ReactPointerEvent,
+   type ReactNode,
+ } from "react";
+-import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
++import { msg, T, useGT, useMessages, plural, part, n } from "gt-react";
+ 
+ import type { MessageResolver } from "../../i18n/messages";
+ 
+@@ -163,17 +165,22 @@ import {
+   type SnoozePreset,
+ } from "../Sidebar.snooze";
+ import { useQuietThreadShell } from "../../state/entities";
+-import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
++import { ProjectFavicon } from "../ProjectFavicon";
+ import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
+ import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
+ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+ import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+ import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
++import { useEnvironmentIdentities, useEnvironmentMachine } from "../../state/environments";
+ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+ import { InlineButton } from "../ui/button";
+ import { Kbd } from "../ui/kbd";
+ import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
++import {
++  pressOpensTooltipProps,
++  SharedTooltipTrigger,
++  useDismissSharedTooltip,
++} from "../ui/shared-tooltip";
+ import {
+   SidebarThreadHostPressureIcon,
+   SidebarThreadHostPressureLine,
+@@ -341,32 +348,138 @@ export function SidebarProviderStack(props: {
+   );
+ }
+ 
++const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]);
++
++function ThreadCardFacts(props: { facts: ReadonlyArray<string | null> }) {
++  const facts = [...new Set(props.facts.filter((fact) => fact !== null))];
++  if (facts.length === 0) return null;
++  return (
++    <div className="flex min-w-0 flex-wrap gap-x-1">
++      {facts.map((fact, index) => (
++        <Fragment key={fact}>
++          {index > 0 ? <span>·</span> : null}
++          <span className="min-w-0 max-w-full truncate" dir={textDirection(fact)}>
++            {fact}
++          </span>
++        </Fragment>
++      ))}
++    </div>
++  );
++}
++
++function ThreadCardMachine(props: { environmentId: EnvironmentId; className?: string }) {
++  const label =
++    useEnvironmentIdentities().find(
++      (environment) => environment.environmentId === props.environmentId,
++    )?.label ?? null;
++  const kind = useEnvironmentMachine(props.environmentId);
++  if (label === null) return null;
++  return (
++    <span
++      className={cn("flex min-w-0 items-center gap-1.5", props.className)}
++      data-testid="thread-card-machine"
++    >
++      <EnvironmentMachineIcon
++        aria-hidden
++        kind={kind}
++        className="size-3.5 shrink-0 text-icon-muted"
++      />
++      <span className="min-w-0 truncate" dir={textDirection(label)}>
++        {label}
++      </span>
++    </span>
++  );
++}
++
++function CaptainCardThread(props: {
++  thread: EnvironmentThreadShell;
++  captainEnvironmentId: EnvironmentId;
++  onSelect: (thread: EnvironmentThreadShell) => void;
++}) {
++  const { thread } = props;
++  const gt = useGT();
++  const localLastVisitedAt = useUiStateStore(
++    (state) =>
++      state.threadLastVisitedAtById[
++        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
++      ],
++  );
++  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
++  const { status, topStatus } = resolveSidebarThreadStatus(thread, lastVisitedAt, null, gt);
++  return (
++    <li>
++      <button
++        type="button"
++        className="flex h-7 w-full min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
++        onClick={() => props.onSelect(thread)}
++      >
++        <span className="min-w-0 flex-1 truncate text-foreground" dir={textDirection(thread.title)}>
++          {thread.title}
++        </span>
++        {thread.environmentId === props.captainEnvironmentId ? null : (
++          <ThreadCardMachine
++            environmentId={thread.environmentId}
++            className="max-w-24 shrink-0 text-muted-foreground"
++          />
++        )}
++        <span className="flex shrink-0 items-center text-muted-foreground tabular-nums">
++          {topStatus ? (
++            <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
++          ) : (
++            <RelativeTimeLabel timestamp={captainThreadActiveAt(thread)} />
++          )}
++        </span>
++      </button>
++    </li>
++  );
++}
++
++function CaptainCardThreads(props: {
++  captain: ScopedThreadRef;
++  onSelect: (thread: EnvironmentThreadShell) => void;
++}) {
++  const threads = useAtomValue(environmentThreadShells.captainThreadsAtom(props.captain));
++  const dismiss = useDismissSharedTooltip();
++  if (threads.length === 0) return null;
++  const select = (thread: EnvironmentThreadShell) => {
++    dismiss();
++    props.onSelect(thread);
++  };
++  return (
++    <div className="-mx-2 border-t border-border/60 pt-2">
++      <div className="flex items-center justify-between px-2 pb-1 text-xs text-muted-foreground">
++        <T>Threads</T>
++        <span className="tabular-nums">{threads.length}</span>
++      </div>
++      <ul className="max-h-60 overflow-y-auto overscroll-contain">
++        {orderCaptainThreads(threads).map((thread) => (
++          <CaptainCardThread
++            key={`${thread.environmentId}:${thread.id}`}
++            thread={thread}
++            captainEnvironmentId={props.captain.environmentId}
++            onSelect={select}
++          />
++        ))}
++      </ul>
++    </div>
++  );
++}
++
+ function SidebarThreadTooltip({
+   thread,
+-  project,
+-  projectIconFallbacks,
+   projectDisplayName,
+-  environmentLabel,
+-  environmentMachine,
+   providerEntry,
+-  providerEntryByInstanceId,
+   showInstanceBadge,
+-  modelInstanceId,
+   modelLabel,
+   branchMismatch,
+   terminalStatus,
+   terminalProcessCount,
++  onSelectThread,
+ }: {
+   thread: SidebarThreadSummary;
+-  project: ProjectFaviconProject | null;
+-  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
+   projectDisplayName: string | null;
+-  environmentLabel: string | null;
+-  environmentMachine: EnvironmentMachineKind;
+   providerEntry: SidebarProviderEntry | null;
+-  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+   showInstanceBadge: boolean;
+-  modelInstanceId: string;
+   modelLabel: string;
+   branchMismatch: {
+     threadBranch: string;
+@@ -374,12 +487,9 @@ function SidebarThreadTooltip({
+   } | null;
+   terminalStatus: TerminalStatusIndicator | null;
+   terminalProcessCount: number;
++  onSelectThread: (thread: EnvironmentThreadShell) => void;
+ }) {
+   const driverKind = providerEntry?.driverKind ?? null;
+-  const worktreePath = thread.worktreePath?.trim();
+-  const previousProviderNames = thread.providerInstanceHistory
+-    .filter((instanceId) => instanceId !== modelInstanceId)
+-    .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
+   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
+   const gt = useGT();
+   const m = useMessages();
+@@ -387,9 +497,16 @@ function SidebarThreadTooltip({
+     <>
+       <ThreadHoverCard
+         title={thread.title}
++        figure={thread.captain ? <CaptainFigure look={captainLook(thread)} size={32} /> : undefined}
++        subtitle={thread.captain?.status}
+         footer={
+-          supportsMultiplePullRequests &&
+-          thread.pullRequests.some((link) => link.source !== "stack-dismissed") ? (
++          thread.captain ? (
++            <CaptainCardThreads
++              captain={scopeThreadRef(thread.environmentId, thread.id)}
++              onSelect={onSelectThread}
++            />
++          ) : supportsMultiplePullRequests &&
++            thread.pullRequests.some((link) => link.source !== "stack-dismissed") ? (
+             <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
+               <ThreadPullRequestsMiniList
+                 environmentId={thread.environmentId}
+@@ -400,54 +517,23 @@ function SidebarThreadTooltip({
+           ) : null
+         }
+       >
+-        {thread.captain?.status ? (
+-          <div className="text-foreground/75" dir={textDirection(thread.captain.status)}>
+-            {thread.captain.status}
+-          </div>
+-        ) : null}
+-        {projectDisplayName ? (
+-          <div className="flex min-w-0 items-center gap-2">
+-            {project ? (
+-              <ProjectFavicon
+-                project={project}
+-                fallbackProjects={projectIconFallbacks}
+-                className="size-3 shrink-0"
+-              />
+-            ) : null}
+-            <div
+-              className="min-w-0 truncate text-foreground/75"
+-              dir={textDirection(projectDisplayName)}
+-            >
+-              {projectDisplayName}
+-            </div>
+-          </div>
+-        ) : null}
+-        {environmentLabel ? (
+-          <div className="flex min-w-0 items-center gap-2">
+-            <EnvironmentMachineIcon
+-              kind={environmentMachine}
+-              className="size-3 shrink-0 stroke-muted-foreground"
+-            />
+-            <div
+-              className="min-w-0 truncate text-foreground/75"
+-              dir={textDirection(environmentLabel)}
+-            >
+-              {environmentLabel}
+-            </div>
+-          </div>
+-        ) : null}
+-        {thread.branch ? (
++        <ThreadCardFacts
++          facts={[
++            projectDisplayName,
++            driverKind
++              ? showInstanceBadge && providerEntry
++                ? `${modelLabel} · ${providerEntry.displayName}`
++                : modelLabel
++              : null,
++          ]}
++        />
++        <ThreadCardMachine environmentId={thread.environmentId} />
++        {thread.branch && !DEFAULT_BRANCHES.has(thread.branch) ? (
+           <div className="flex min-w-0 items-center gap-2">
+             <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
+             <MiddleTruncate value={thread.branch} className="flex" />
+           </div>
+         ) : null}
+-        {worktreePath ? (
+-          <div className="flex min-w-0 items-center gap-2">
+-            <FolderGit2Icon className="size-3 shrink-0 stroke-muted-foreground" />
+-            <MiddleTruncate value={formatWorktreePathForDisplay(worktreePath)} className="flex" />
+-          </div>
+-        ) : null}
+         <SidebarThreadHostPressureLine environmentId={thread.environmentId} threadId={thread.id} />
+         {branchMismatch ? (
+           <div className="flex min-w-0 items-start gap-2 text-warning">
+@@ -457,38 +543,6 @@ function SidebarThreadTooltip({
+             </div>
+           </div>
+         ) : null}
+-        {driverKind ? (
+-          <div className="flex min-w-0 items-center gap-2">
+-            <ProviderInstanceIcon
+-              driverKind={driverKind}
+-              displayName={
+-                providerEntry?.displayName ?? thread.runtime?.providerName ?? modelInstanceId
+-              }
+-              accentColor={providerEntry?.accentColor}
+-              acpRegistryAgentId={providerEntry?.acpRegistryAgentId}
+-              acpRegistryIconUrl={providerEntry?.acpRegistryIconUrl}
+-              showBadge={showInstanceBadge && providerEntry?.accentColor !== undefined}
+-              badgeContent="none"
+-              badgeClassName="h-2 min-w-2 px-0"
+-              iconClassName="size-3 shrink-0 opacity-60"
+-            />
+-            <div className="min-w-0 truncate text-foreground/75">
+-              {showInstanceBadge && providerEntry
+-                ? `${modelLabel} · ${providerEntry.displayName}`
+-                : modelLabel}
+-            </div>
+-          </div>
+-        ) : null}
+-        {previousProviderNames.length > 0 ? (
+-          <div className="flex min-w-0 items-center gap-2">
+-            <ArrowRightLeftIcon className="size-3 shrink-0 stroke-muted-foreground" />
+-            <div className="min-w-0 truncate text-foreground/75">
+-              <T>
+-                Handed off from <Var>{previousProviderNames.join(", ")}</Var>
+-              </T>
+-            </div>
+-          </div>
+-        ) : null}
+         {terminalStatus ? (
+           <div className="flex min-w-0 items-center gap-2">
+             <TerminalIcon
+@@ -1298,19 +1352,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+   const detailsTooltip = (
+     <SidebarThreadTooltip
+       thread={checkoutThread}
+-      project={props.project}
+-      projectIconFallbacks={projectIconFallbacks}
+       projectDisplayName={props.projectDisplayName}
+-      environmentLabel={props.environmentLabel}
+-      environmentMachine={props.environmentMachine}
+       providerEntry={providerEntry}
+-      providerEntryByInstanceId={props.providerEntryByInstanceId}
+       showInstanceBadge={showInstanceBadge}
+-      modelInstanceId={modelInstanceId}
+       modelLabel={modelLabel}
+       branchMismatch={branchMismatch}
+       terminalStatus={terminalStatus}
+       terminalProcessCount={terminalProcessCount}
++      onSelectThread={(child) => onThreadActivate(scopeThreadRef(child.environmentId, child.id))}
+     />
+   );
+ 
+@@ -1802,20 +1851,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+   )}`;
+   const subagentsBadge = isCaptain ? (
+     captainCountsLabel !== null && captainBadgeCount > 0 ? (
+-      <SharedTooltipTrigger
+-        render={
+-          <span
+-            role="img"
+-            aria-label={captainCountsLabel}
+-            className="inline-flex shrink-0 items-center gap-1 text-secondary-label text-xs tabular-nums"
+-          />
+-        }
+-        side="top"
+-        label={captainCountsLabel}
++      <button
++        type="button"
++        aria-label={captainCountsLabel}
++        onClick={(event) => event.stopPropagation()}
++        onDoubleClick={(event) => event.stopPropagation()}
++        className="relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-secondary-label text-xs tabular-nums outline-none after:absolute after:-inset-x-1.5 after:-inset-y-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
++        {...pressOpensTooltipProps}
+       >
+         <BotIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+         {captainBadgeCount}
+-      </SharedTooltipTrigger>
++      </button>
+     ) : null
+   ) : runningSubagents > 0 ? (
+     <SharedTooltipTrigger
+@@ -2720,19 +2766,14 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
+         card={
+           <SidebarThreadTooltip
+             thread={checkoutThread}
+-            project={props.project}
+-            projectIconFallbacks={projectIconFallbacks}
+             projectDisplayName={props.projectDisplayName}
+-            environmentLabel={props.environmentLabel}
+-            environmentMachine={props.environmentMachine}
+             providerEntry={providerEntry}
+-            providerEntryByInstanceId={props.providerEntryByInstanceId}
+             showInstanceBadge={showInstanceBadge}
+-            modelInstanceId={modelInstanceId}
+             modelLabel={modelLabel}
+             branchMismatch={branchMismatch}
+             terminalStatus={terminalStatus}
+             terminalProcessCount={runningTerminalIds.length}
++            onSelectThread={props.onSelect}
+           />
+         }
+         render={
+diff --git a/apps/web/src/components/ui/shared-tooltip.tsx b/apps/web/src/components/ui/shared-tooltip.tsx
+index c87631ba066..183f70e3b0d 100644
+--- a/apps/web/src/components/ui/shared-tooltip.tsx
++++ b/apps/web/src/components/ui/shared-tooltip.tsx
+@@ -137,6 +137,9 @@ function scrollsInside(popup: HTMLElement, target: EventTarget) {
+ }
+ 
+ const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
++const DismissSharedTooltipContext = createContext<() => void>(() => {});
++
++export const useDismissSharedTooltip = () => use(DismissSharedTooltipContext);
+ 
+ /**
+  * One tooltip for many triggers: a long message would otherwise mount a Base UI tooltip per
+@@ -413,8 +416,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
+       {state ? (
+         <Tooltip
+           open={state.open}
+-          onOpenChange={(open) => {
++          onOpenChange={(open, { event }) => {
+             if (open) return;
++            if (pressOpensTooltip(event.target) && state.anchor.contains(event.target)) return;
+             if (state.selectable) api.dismiss(state.anchor);
+             else api.hide(state.anchor);
+           }}
+@@ -443,7 +447,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
+               api.hide(state.anchor);
+             }}
+           >
+-            {state.render()}
++            <DismissSharedTooltipContext value={() => api.dismiss(state.anchor)}>
++              {state.render()}
++            </DismissSharedTooltipContext>
+           </TooltipPopup>
+         </Tooltip>
+       ) : null}
+@@ -552,10 +558,26 @@ export function useSharedTooltip(
+       }
+     },
+     onBlur: (event) => api.blur(event.currentTarget, event.relatedTarget),
+-    onPointerDown: (event) => api.dismiss(event.currentTarget),
++    onPointerDown: (event) => {
++      const trigger = event.currentTarget;
++      if (enabled && pressOpensTooltip(event.target)) {
++        anchorRef.current = trigger;
++        api.show(trigger, content, true);
++        return;
++      }
++      api.dismiss(trigger);
++    },
+   };
+ }
+ 
++const PRESS_OPENS_TOOLTIP_ATTRIBUTE = "data-press-opens-tooltip";
++
++export const pressOpensTooltipProps = { [PRESS_OPENS_TOOLTIP_ATTRIBUTE]: "" };
++
++function pressOpensTooltip(target: EventTarget | null): target is Element {
++  return target instanceof Element && target.closest(`[${PRESS_OPENS_TOOLTIP_ATTRIBUTE}]`) !== null;
++}
++
+ type Handlers = Partial<Record<keyof SharedTooltipTriggerProps, (event: never) => void>>;
+ 
+ /** The trigger's own handlers run first, then the shared tooltip's. */
+diff --git a/apps/web/test/fakeEnvironment.ts b/apps/web/test/fakeEnvironment.ts
+index 09562449855..2e2773b599f 100644
+--- a/apps/web/test/fakeEnvironment.ts
++++ b/apps/web/test/fakeEnvironment.ts
+@@ -249,6 +249,7 @@ export interface FakeThread {
+   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
+   readonly woke?: true;
+   readonly snoozed?: true;
++  readonly runningSubagentCount?: number;
+   /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
+   readonly deleted?: true;
+   readonly id: ThreadId;
+@@ -318,6 +319,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
+       ? {}
+       : { pendingBackgroundTasks: thread.pendingBackgroundTasks }),
+     ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
++    ...(thread.runningSubagentCount === undefined
++      ? {}
++      : { runningSubagentCount: thread.runningSubagentCount }),
+     ...(thread.delegatedFrom === undefined ? {} : { delegatedFrom: thread.delegatedFrom }),
+     lineage: {
+       rootThreadId: parentOf(thread) ?? thread.id,
+diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
+index ae34cea5f69..e08b88c8685 100644
+--- a/packages/client-runtime/package.json
++++ b/packages/client-runtime/package.json
+@@ -257,6 +257,7 @@
+     "./state/captain-moves": "./src/state/captainMoves.ts",
+     "./state/captain-look": "./src/state/captainLook.ts",
+     "./state/captain-motion": "./src/state/captainMotion.ts",
++    "./state/captain-thread-order": "./src/state/captainThreadOrder.ts",
+     "./state/thread-groups": "./src/state/threadGroups.ts",
+     "./state/thread-list": "./src/state/threadList.ts",
+     "./state/thread-selection": "./src/state/threadSelection.ts",
+diff --git a/packages/client-runtime/src/state/captainThreadOrder.test.ts b/packages/client-runtime/src/state/captainThreadOrder.test.ts
+new file mode 100644
+index 00000000000..d44379eb1ea
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainThreadOrder.test.ts
+@@ -0,0 +1,36 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { captainThreadActiveAt, orderCaptainThreads } from "./captainThreadOrder.ts";
++
++type Input = Parameters<typeof orderCaptainThreads>[0][number];
++const thread = (id: string, fields: Partial<Input> = {}) =>
++  ({
++    id,
++    createdAt: "2026-01-01T00:00:00.000Z",
++    latestUserMessageAt: null,
++    latestRun: null,
++    runtime: null,
++    hasPendingApprovals: false,
++    hasPendingUserInput: false,
++    pendingSubagentRequest: null,
++    ...fields,
++  }) as Input & { readonly id: string };
++
++describe("orderCaptainThreads", () => {
++  it("puts threads that ask first, then the latest activity", () => {
++    const order = orderCaptainThreads([
++      thread("old"),
++      thread("recent", { latestUserMessageAt: "2026-01-03T00:00:00.000Z" }),
++      thread("asks", { hasPendingUserInput: true }),
++    ]);
++    expect(order.map((entry) => (entry as unknown as { id: string }).id)).toEqual([
++      "asks",
++      "recent",
++      "old",
++    ]);
++  });
++
++  it("dates a thread without runs or messages by its start", () => {
++    expect(captainThreadActiveAt(thread("new"))).toBe("2026-01-01T00:00:00.000Z");
++  });
++});
+diff --git a/packages/client-runtime/src/state/captainThreadOrder.ts b/packages/client-runtime/src/state/captainThreadOrder.ts
+new file mode 100644
+index 00000000000..0d67de14394
+--- /dev/null
++++ b/packages/client-runtime/src/state/captainThreadOrder.ts
+@@ -0,0 +1,31 @@
++import type { EnvironmentThreadShell } from "./models.ts";
++import { isThreadWorking } from "./threadInbox.ts";
++
++type OrderedThread = Pick<
++  EnvironmentThreadShell,
++  | "createdAt"
++  | "latestUserMessageAt"
++  | "latestRun"
++  | "hasPendingApprovals"
++  | "hasPendingUserInput"
++  | "pendingSubagentRequest"
++> &
++  Parameters<typeof isThreadWorking>[0];
++
++const needsUser = (thread: OrderedThread) =>
++  thread.hasPendingApprovals || thread.hasPendingUserInput || thread.pendingSubagentRequest != null;
++
++export const captainThreadActiveAt = (thread: OrderedThread): string =>
++  [thread.latestRun?.completedAt, thread.latestRun?.startedAt, thread.latestUserMessageAt]
++    .filter((at) => at != null)
++    .sort()
++    .at(-1) ?? thread.createdAt;
++
++const rank = (thread: OrderedThread) => (needsUser(thread) ? 0 : isThreadWorking(thread) ? 1 : 2);
++
++export const orderCaptainThreads = <T extends OrderedThread>(
++  threads: ReadonlyArray<T>,
++): ReadonlyArray<T> =>
++  [...threads].sort(
++    (a, b) => rank(a) - rank(b) || captainThreadActiveAt(b).localeCompare(captainThreadActiveAt(a)),
++  );
+diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
+index c1c33e42be7..4bcb833fb81 100644
+--- a/packages/client-runtime/src/state/threadShell.ts
++++ b/packages/client-runtime/src/state/threadShell.ts
+@@ -1292,6 +1292,26 @@ export function createEnvironmentThreadShellAtoms(input: {
+     }).pipe(Atom.withLabel(`captain-workers:${key}`));
+   });
+ 
++  const captainThreadsAtomFamily = Atom.family((key: string) => {
++    let previous = EMPTY_THREAD_SHELLS;
++    return Atom.make((get) => {
++      const next = (get(childrenByParentKeyAtom).get(key) ?? [])
++        .filter(({ thread }) => thread.lineage.sideChat !== true && thread.archivedAt === null)
++        .map(({ environmentId, thread }) =>
++          scopedThread(
++            get,
++            environmentId,
++            thread,
++            get(pendingSubagentRequestsAtom(environmentId)),
++            get(input.connectionPhaseAtom(environmentId)),
++          ),
++        );
++      if (sameData(previous, next)) return previous;
++      previous = next;
++      return next;
++    }).pipe(Atom.withLabel(`captain-threads:${key}`));
++  });
++
+   // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
+   // streaming updates keep the old array.
+   const sideChatsAtomFamily = Atom.family((key: string) => {
+@@ -1820,6 +1840,7 @@ export function createEnvironmentThreadShellAtoms(input: {
+     captainThreadInputsAtom: (ref: ScopedThreadRef) =>
+       captainThreadInputsAtomFamily(threadKey(ref)),
+     captainWorkersAtom: (ref: ScopedThreadRef) => captainWorkersAtomFamily(threadKey(ref)),
++    captainThreadsAtom: (ref: ScopedThreadRef) => captainThreadsAtomFamily(threadKey(ref)),
+     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
+       descendantSubagentsAtomFamily(threadKey(ref)),
+     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
