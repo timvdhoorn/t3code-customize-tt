@@ -6,7 +6,7 @@
 Nightly covered and what a port must watch. Port loop: [docs/porting.md](../../docs/porting.md).
 
 ## Coverage
-- Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20270102.7157 (`03895970524b`), the one in `covered-nightly.txt`.
+- Shared patches: `patches-port/` targets nightly 0.1.19-nightly.20270102.7171 (`4b9174cb5add`), the one in `covered-nightly.txt`.
 - `patches/` is upstream's; untouched.
 - Own patches: `patches-tt/` (30, gaps at `0001`, `0011`, `0013`, `0016`-`0019`, `0022`, `0024`, `0026`, `0028`, `0032`-`0038`, `0040`, `0043`, `0044`)
   and `patches-ios/` (17, gaps at `0004`, `0008`, `0011`-`0013`, `0015`, `0017`); a port applies 2 shared + 30 + 17 = 49 commits.

@@ -2,6 +2,7 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2027-01-02 change | Patches ported to nightly 7171 | porting/current-port.md | patches-tt/0010, 0050
 - 2027-01-02 fix | Captains were off on the MacBook Pro: 7124 renamed `captainModeEnabled` to `captainsEnabled` and the old value is not read, so set the new key on each machine | porting/port-gotchas.md | settings.json
 - 2027-01-02 change | Captains keep the order Tim gave them, also when they need attention or come back from Settled | porting/current-port.md | patches-tt/0051
 - 2027-01-02 change | Closed Automations show how many there are; focus ring of the heading no longer cut off (Tim) | porting/current-port.md | patches-tt/0048
