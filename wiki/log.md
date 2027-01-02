@@ -2,6 +2,13 @@
 
 One line per change, newest first. Format: [RULES.md](RULES.md#formats).
 
+- 2027-01-02 fix | The checks rerun a whole test file alone when one of its tests timed out, also a story step over its real-time limit | porting/current-port.md | t3code-customize
+- 2027-01-02 change | Captain figures 32 px on web and 48 pt on iOS; flat list and page in theme Up, web and iOS, macOS window glass stays (Tim) | porting/current-port.md | patches-tt/0046, patches-ios/0022, 0023
+- 2027-01-02 change | Agent steps are text that rolls to the next step, like Grok Build, web and iOS (Tim) | porting/current-port.md | patches-tt/0055, patches-ios/0026
+- 2027-01-02 change | A captain's hover card lists its threads and opens them; default branch never shown (Tim) | porting/current-port.md | patches-tt/0054
+- 2027-01-02 change | Captain dots alternate with the face, snoozed captains keep a figure, closer status lines, Lucide on iOS (Tim) | porting/current-port.md | patches-tt/0046, 0053, patches-ios/0023, 0025
+- 2027-01-02 change | iOS: XVF typeface, Up theme as default, flat composer in the bubble color, desktop corners, no Threads heading buttons (Tim) | machines/testflight.md | patches-ios/0002, 0022, 0023
+- 2027-01-02 change | Busy rows show icon and time without the word; captain's own dots while working; account label opaque (Tim) | porting/current-port.md | patches-tt/0052, 0046, 0010
 - 2027-01-02 change | Patches ported to nightly 7171 | porting/current-port.md | patches-tt/0010, 0050
 - 2027-01-02 fix | Captains were off on the MacBook Pro: 7124 renamed `captainModeEnabled` to `captainsEnabled` and the old value is not read, so set the new key on each machine | porting/port-gotchas.md | settings.json
 - 2027-01-02 change | Captains keep the order Tim gave them, also when they need attention or come back from Settled | porting/current-port.md | patches-tt/0051
