@@ -16,18 +16,19 @@ Subject: [PATCH 05/30] feat(web): label child agents as agent or subagent
  .../src/components/chat/V2LifecycleRow.tsx    |  28 ++-
  .../legacy-mock-soup-allowlist.json           |   2 +
  packages/client-runtime/src/state/models.ts   |  21 +-
- .../src/state/subagentDisplay.kind.test.ts    |  57 +++++
- .../src/state/subagentDisplay.kind.ts         |  54 ++++
- .../src/state/subagentDisplay.ts              |  36 +--
+ .../src/state/subagentDisplay.kind.test.ts    |  49 ++++
+ .../src/state/subagentDisplay.kind.ts         |  61 +++++
+ .../src/state/subagentDisplay.ts              |  27 +-
  .../src/state/threadExecution.kind.test.ts    |  95 +++++++
  .../src/state/threadExecution.ts              | 112 +++++----
  .../src/state/threadShell.kind.test.ts        |  53 ++++
  .../src/state/threadShell.test.ts             |   2 +-
  .../client-runtime/src/state/threadShell.ts   |  94 ++++---
+ .../client-runtime/src/work-log/threadFeed.ts |  11 +-
  packages/contracts/src/orchestrationV2.ts     |   1 +
  ...chestrationV2PendingBackgroundWork.test.ts |   2 +-
  .../orchestrationV2PendingBackgroundWork.ts   |   3 +-
- 23 files changed, 958 insertions(+), 142 deletions(-)
+ 24 files changed, 954 insertions(+), 147 deletions(-)
  create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.kind.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadRelationshipsControl.logic.ts
  create mode 100644 apps/web/src/components/chat/V2LifecycleRow.kind.test.tsx
@@ -37,10 +38,10 @@ Subject: [PATCH 05/30] feat(web): label child agents as agent or subagent
  create mode 100644 packages/client-runtime/src/state/threadShell.kind.test.ts
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index b50b53b8b88..5c8ca88fb31 100644
+index 50fccdb5dae..aa501a7b34b 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -3063,6 +3063,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3161,6 +3161,18 @@ export default function ChatView(props: ChatViewProps) {
            ...(originLink.kind === "workflow"
              ? { relation: { label: gt`Step of the workflow run`, actionLabel: gt`Open run` } }
              : {}),
@@ -60,7 +61,7 @@ index b50b53b8b88..5c8ca88fb31 100644
          };
    const activeThreadHasCompactableConversation = hasCompactableConversation({
 diff --git a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
-index a297fd80cbc..38cd8bb3386 100644
+index 3080745b9ce..9cb1c849822 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.browser.test.tsx
 @@ -783,16 +783,16 @@ describe("MessagesTimeline work rows", () => {
@@ -84,7 +85,7 @@ index a297fd80cbc..38cd8bb3386 100644
      });
  
      await screen.rerender(timeline(fork));
-@@ -3871,3 +3871,25 @@ it("fills a secret request field that holds only whitespace from a composer past
+@@ -3896,3 +3896,25 @@ it("fills a secret request field that holds only whitespace from a composer past
    expect(filled).toBe(true);
    expect(input.value).toBe("sk-test-dummy-value");
  });
@@ -111,10 +112,10 @@ index a297fd80cbc..38cd8bb3386 100644
 +  });
 +});
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
-index 7eb297b584b..f0f0720b117 100644
+index 7f88f46a0d7..9315dc016c8 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
-@@ -354,6 +354,7 @@ interface MessagesTimelineProps {
+@@ -357,6 +357,7 @@ interface MessagesTimelineProps {
      /** What this thread is to it, when not its subagent or side chat: `Step of`, say. */
      readonly relation?: { readonly label: string; readonly actionLabel: string };
      readonly open?: () => void;
@@ -122,7 +123,7 @@ index 7eb297b584b..f0f0720b117 100644
    } | null;
    workflowOpening?: WorkflowOpening | null;
    onForkFromRun?: (input: {
-@@ -1705,9 +1706,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -1711,9 +1712,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
                  ? gt({
                      context: "divider label; the parent thread title follows as a link",
                    })`Context from`
@@ -136,7 +137,7 @@ index 7eb297b584b..f0f0720b117 100644
              detail={
                parentThreadLink.environmentLabel === undefined
 diff --git a/apps/web/src/components/chat/SubagentTooltipContent.tsx b/apps/web/src/components/chat/SubagentTooltipContent.tsx
-index 93531b2bc2b..27eb7fd06bc 100644
+index 8aaf50fa8a4..bf331ddf432 100644
 --- a/apps/web/src/components/chat/SubagentTooltipContent.tsx
 +++ b/apps/web/src/components/chat/SubagentTooltipContent.tsx
 @@ -9,9 +9,16 @@ import type { ServerProvider } from "@t3tools/contracts/server";
@@ -157,7 +158,7 @@ index 93531b2bc2b..27eb7fd06bc 100644
  import { getTraitsSpeedDisplay, TraitsSpeedIcon } from "./TraitsSpeed";
  import { useGT, useMessages } from "gt-react";
  import type { ReactNode } from "react";
-@@ -52,6 +59,7 @@ export function SubagentTooltipContent(props: {
+@@ -54,6 +61,7 @@ export function SubagentTooltipContent(props: {
  }) {
    const gt = useGT();
    const messages = useMessages();
@@ -165,7 +166,7 @@ index 93531b2bc2b..27eb7fd06bc 100644
    const childSelection =
      props.modelSelection ??
      (props.origin === "app_owned" ? props.childThread?.modelSelection : undefined);
-@@ -84,10 +92,16 @@ export function SubagentTooltipContent(props: {
+@@ -86,10 +94,16 @@ export function SubagentTooltipContent(props: {
      childModel === modelSlug && childSelection?.instanceId === props.providerInstanceId
        ? childSelection
        : undefined;
@@ -186,18 +187,18 @@ index 93531b2bc2b..27eb7fd06bc 100644
    const speed = provider
      ? providerModel?.capabilities?.optionDescriptors
          ?.map((descriptor) => {
-@@ -199,6 +213,11 @@ export function SubagentTooltipContent(props: {
-                         : props.status === "interrupted"
-                           ? gt({ context: "subagent status" })`interrupted`
-                           : (props.status as string).replaceAll("_", " ")}
-+          {kindLabel ? (
-+            <span className="font-normal normal-case text-muted-foreground">
-+              · {subagentKindText(kindLabel, messages)}
-+            </span>
-+          ) : null}
-         </span>
-         {props.elapsed}
-       </div>
+@@ -202,6 +216,11 @@ export function SubagentTooltipContent(props: {
+                           : props.status === "interrupted"
+                             ? gt({ context: "subagent status" })`interrupted`
+                             : (props.status as string).replaceAll("_", " ")}
++            {kindLabel ? (
++              <span className="font-normal normal-case text-muted-foreground">
++                · {subagentKindText(kindLabel, messages)}
++              </span>
++            ) : null}
+           </span>
+           {props.elapsed}
+         </div>
 diff --git a/apps/web/src/components/chat/ThreadActivityBanners.tsx b/apps/web/src/components/chat/ThreadActivityBanners.tsx
 index 92b7d8ebb96..93020210a8c 100644
 --- a/apps/web/src/components/chat/ThreadActivityBanners.tsx
@@ -773,7 +774,7 @@ index 00000000000..18ce045122b
 +  });
 +});
 diff --git a/apps/web/src/components/chat/V2LifecycleRow.tsx b/apps/web/src/components/chat/V2LifecycleRow.tsx
-index fac53da50f8..bb2d00b2f26 100644
+index 5075a977497..b427a13f6aa 100644
 --- a/apps/web/src/components/chat/V2LifecycleRow.tsx
 +++ b/apps/web/src/components/chat/V2LifecycleRow.tsx
 @@ -36,6 +36,9 @@ import {
@@ -786,7 +787,7 @@ index fac53da50f8..bb2d00b2f26 100644
  } from "@t3tools/client-runtime/state/subagent-display";
  import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
  import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
-@@ -431,7 +434,6 @@ export function SubagentNotificationLink(props: {
+@@ -437,7 +440,6 @@ export function SubagentNotificationLink(props: {
    ) => void;
    readonly fallback: ReactNode;
  }) {
@@ -794,7 +795,7 @@ index fac53da50f8..bb2d00b2f26 100644
    const m = useMessages();
    // Follow-up tasks share a child conversation; this notice reports a particular task result.
    const agent = useAtomValue(
-@@ -467,7 +469,9 @@ export function SubagentNotificationLink(props: {
+@@ -477,7 +479,9 @@ export function SubagentNotificationLink(props: {
        origin={agent.origin}
        status={agent.status}
        driver={agent.driver}
@@ -805,7 +806,7 @@ index fac53da50f8..bb2d00b2f26 100644
        result={agent.result}
        progress={agent.progress}
        startedAt={agent.startedAt}
-@@ -503,7 +507,7 @@ export function SubagentTurnItemLink({
+@@ -513,7 +517,7 @@ export function SubagentTurnItemLink({
      onOpen?: () => void;
    };
  }) {
@@ -814,7 +815,7 @@ index fac53da50f8..bb2d00b2f26 100644
    return (
      <SubagentTimelineLink
        parentRef={parentRef}
-@@ -512,7 +516,11 @@ export function SubagentTurnItemLink({
+@@ -522,7 +526,11 @@ export function SubagentTurnItemLink({
        origin={item.origin}
        status={item.status}
        driver={item.driver}
@@ -827,8 +828,8 @@ index fac53da50f8..bb2d00b2f26 100644
        result={item.result}
        progress={item.progress}
        startedAt={item.startedAt}
-@@ -585,6 +593,11 @@ function SubagentTimelineLink(props: {
-   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
+@@ -596,6 +604,11 @@ function SubagentTimelineLink(props: {
+   const request = !props.event && threadId ? timeline?.subagentRequests?.get(threadId) : undefined;
    const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
    const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
 +  const kindLabel = subagentKindLabel(props.origin);
@@ -839,16 +840,16 @@ index fac53da50f8..bb2d00b2f26 100644
    const result = (agent?.result ?? props.result)?.trim();
    const progress = (agent?.progress ?? props.progress)?.trim();
    const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
-@@ -680,7 +693,7 @@ function SubagentTimelineLink(props: {
+@@ -692,7 +705,7 @@ function SubagentTimelineLink(props: {
  
    const row = {
      "data-v2-item-type": "subagent",
--    "aria-description": statusLabel,
-+    "aria-description": kindStatusLabel,
+-    "aria-description": hideActivity ? undefined : statusLabel,
++    "aria-description": hideActivity ? (kindText ?? undefined) : kindStatusLabel,
      icon: (
        <EnvironmentSubagentAvatar
          environmentId={props.parentRef.environmentId}
-@@ -703,6 +716,9 @@ function SubagentTimelineLink(props: {
+@@ -715,6 +728,9 @@ function SubagentTimelineLink(props: {
              {gt`on ${{ environment: remote.label }}`}
            </span>
          ) : null}
@@ -858,7 +859,7 @@ index fac53da50f8..bb2d00b2f26 100644
          {attention ? (
            <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
          ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
-@@ -732,7 +748,7 @@ function SubagentTimelineLink(props: {
+@@ -744,7 +760,7 @@ function SubagentTimelineLink(props: {
        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
          {props.event ? (
            <>
@@ -884,7 +885,7 @@ index 2692cbb628a..bba95240c51 100644
    "apps/web/src/components/chat/useComposerAttachmentIntake.browser.test.tsx",
    "apps/web/src/components/chat/useComposerContextImport.browser.test.tsx",
 diff --git a/packages/client-runtime/src/state/models.ts b/packages/client-runtime/src/state/models.ts
-index b76d60ea150..540207dc8ee 100644
+index 54babe4ce19..b616cdf0d68 100644
 --- a/packages/client-runtime/src/state/models.ts
 +++ b/packages/client-runtime/src/state/models.ts
 @@ -3,6 +3,14 @@ import {
@@ -916,7 +917,7 @@ index b76d60ea150..540207dc8ee 100644
  import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
  import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
  import * as DateTime from "effect/DateTime";
-@@ -230,6 +231,7 @@ export interface EnvironmentThreadShell {
+@@ -236,6 +237,7 @@ export interface EnvironmentThreadShell {
    readonly movedFrom?: OrchestrationV2ThreadShell["movedFrom"];
    /** The workflow run this thread is an agent step of, if it is one. */
    readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
@@ -924,7 +925,7 @@ index b76d60ea150..540207dc8ee 100644
    readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
    readonly latestRun: ThreadRunSummary | null;
    readonly runtime: ThreadRuntimeSummary | null;
-@@ -423,6 +425,11 @@ export function presentThreadShell(
+@@ -430,6 +432,11 @@ export function presentThreadShell(
      handoff: thread.handoff ?? null,
      movedFrom: thread.movedFrom,
      workflowRun: thread.workflowRun ?? null,
@@ -938,10 +939,10 @@ index b76d60ea150..540207dc8ee 100644
      runtime,
 diff --git a/packages/client-runtime/src/state/subagentDisplay.kind.test.ts b/packages/client-runtime/src/state/subagentDisplay.kind.test.ts
 new file mode 100644
-index 00000000000..ddc152c5861
+index 00000000000..8da532401c3
 --- /dev/null
 +++ b/packages/client-runtime/src/state/subagentDisplay.kind.test.ts
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,49 @@
 +import { describe, expect, it } from "vite-plus/test";
 +import {
 +  childAgentCountLabel,
@@ -982,29 +983,21 @@ index 00000000000..ddc152c5861
 +});
 +
 +describe("subagentGroupSummary kind", () => {
-+  it("counts the group by origin", () => {
-+    expect(
-+      subagentGroupSummary([
-+        { status: "completed", origin: "app_owned" },
-+        { status: "completed", origin: "app_owned" },
-+      ]).label,
-+    ).toBe("Ran 2 agents");
-+    expect(
-+      subagentGroupSummary([
-+        { status: "running", origin: "app_owned" },
-+        { status: "completed", origin: "provider_native" },
-+        { status: "completed", origin: "provider_native" },
-+      ]).label,
-+    ).toBe("Kicked off 1 agent and 2 subagents");
-+    expect(subagentGroupSummary([{ status: "completed" }]).label).toBe("Ran 1 subagent");
++  it("counts agents and subagents apart, each child once", () => {
++    const done = { status: "completed" } as const;
++    expect(subagentGroupSummary([done, done, done], 2, undefined, 2).label).toBe("Ran 2 agents");
++    expect(subagentGroupSummary([{ status: "running" }, done], 3, undefined, 1).label).toBe(
++      "Kicked off 1 agent and 2 subagents",
++    );
++    expect(subagentGroupSummary([done], 1).label).toBe("Ran 1 subagent");
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/subagentDisplay.kind.ts b/packages/client-runtime/src/state/subagentDisplay.kind.ts
 new file mode 100644
-index 00000000000..1bcf5a36cec
+index 00000000000..f2ff3b13618
 --- /dev/null
 +++ b/packages/client-runtime/src/state/subagentDisplay.kind.ts
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,61 @@
 +import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 +import { mSource, msg, part, plural } from "gt-i18n";
 +import type { M } from "gt-i18n";
@@ -1032,7 +1025,14 @@ index 00000000000..1bcf5a36cec
 +  resolve: M = mSource,
 +): string {
 +  const agents = origins.filter((origin) => origin === "app_owned").length;
-+  const subagents = origins.length - agents;
++  return childAgentTotalsLabel(agents, origins.length - agents, resolve);
++}
++
++export function childAgentTotalsLabel(
++  agents: number,
++  subagents: number,
++  resolve: M = mSource,
++): string {
 +  if (agents === 0) {
 +    return resolve(
 +      msg`${plural(
@@ -1060,64 +1060,54 @@ index 00000000000..1bcf5a36cec
 +  );
 +}
 diff --git a/packages/client-runtime/src/state/subagentDisplay.ts b/packages/client-runtime/src/state/subagentDisplay.ts
-index 9c31e0b3c21..5137fd99bb4 100644
+index 01835754b13..6c26dd62fe8 100644
 --- a/packages/client-runtime/src/state/subagentDisplay.ts
 +++ b/packages/client-runtime/src/state/subagentDisplay.ts
-@@ -10,11 +10,17 @@ import { fileDisplayName } from "@t3tools/shared/path";
+@@ -10,37 +10,24 @@ import { fileDisplayName } from "@t3tools/shared/path";
  import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
  import { resolveModelShortName } from "../providerClients.ts";
  import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 -import { mSource, msg, plural, part } from "gt-i18n";
 +import { mSource, msg } from "gt-i18n";
  import type { M } from "gt-i18n";
-+import { childAgentCountLabel, type SubagentOrigin } from "./subagentDisplay.kind.ts";
++import { childAgentTotalsLabel } from "./subagentDisplay.kind.ts";
 +
 +export * from "./subagentDisplay.kind.ts";
  
  export function subagentGroupSummary(
--  members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
-+  members: ReadonlyArray<{
-+    readonly status: OrchestrationV2TurnItemStatus;
-+    readonly origin?: SubagentOrigin;
-+  }>,
+   members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
+   count: number,
    resolve: M = mSource,
++  agents = 0,
  ) {
    const active = members.some(
-@@ -23,22 +29,20 @@ export function subagentGroupSummary(
+     ({ status }) => status === "pending" || status === "running" || status === "waiting",
+   );
++  const children = childAgentTotalsLabel(agents, count - agents, resolve);
    return {
-     label: active
-       ? resolve(
+-    label: active
+-      ? resolve(
 -          msg`${plural(
--            { count: members.length },
+-            { count },
 -            {
--              one: part`Kicked off ${{ count: members.length }} subagent`,
--              other: part`Kicked off ${{ count: members.length }} subagents`,
+-              one: part`Kicked off ${{ count }} subagent`,
+-              other: part`Kicked off ${{ count }} subagents`,
 -            },
 -          )}`,
-+          msg`Kicked off ${{
-+            children: childAgentCountLabel(
-+              members.map(({ origin }) => origin),
-+              resolve,
-+            ),
-+          }}`,
-         )
-       : resolve(
+-        )
+-      : resolve(
 -          msg`${plural(
--            { count: members.length },
+-            { count },
 -            {
--              one: part`Ran ${{ count: members.length }} subagent`,
--              other: part`Ran ${{ count: members.length }} subagents`,
+-              one: part`Ran ${{ count }} subagent`,
+-              other: part`Ran ${{ count }} subagents`,
 -            },
 -          )}`,
-+          msg`Ran ${{
-+            children: childAgentCountLabel(
-+              members.map(({ origin }) => origin),
-+              resolve,
-+            ),
-+          }}`,
-         ),
+-        ),
++    label: active ? resolve(msg`Kicked off ${{ children }}`) : resolve(msg`Ran ${{ children }}`),
      active,
      failed: members.some(({ status }) => status === "failed"),
+   };
 diff --git a/packages/client-runtime/src/state/threadExecution.kind.test.ts b/packages/client-runtime/src/state/threadExecution.kind.test.ts
 new file mode 100644
 index 00000000000..c5bc78f1320
@@ -1483,10 +1473,10 @@ index 00000000000..cde6a743eea
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadShell.test.ts b/packages/client-runtime/src/state/threadShell.test.ts
-index 36b2edb6af2..3c2b8a9baae 100644
+index f6d559df81b..af081997243 100644
 --- a/packages/client-runtime/src/state/threadShell.test.ts
 +++ b/packages/client-runtime/src/state/threadShell.test.ts
-@@ -839,7 +839,7 @@ describe("v2 thread shell lists", () => {
+@@ -1058,7 +1058,7 @@ describe("v2 thread shell lists", () => {
      expect(isThreadWorking(registry.get(parent)!)).toBe(false);
      const asking = registry.get(inputs);
      expect(asking.map((thread) => thread.id)).toEqual([grandchild.id]);
@@ -1496,10 +1486,10 @@ index 36b2edb6af2..3c2b8a9baae 100644
      // Its own background agent can ask after the helper's run ended.
      const ended = {
 diff --git a/packages/client-runtime/src/state/threadShell.ts b/packages/client-runtime/src/state/threadShell.ts
-index a7451c8be45..9044c427687 100644
+index 14490ec0d69..c1c33e42be7 100644
 --- a/packages/client-runtime/src/state/threadShell.ts
 +++ b/packages/client-runtime/src/state/threadShell.ts
-@@ -34,6 +34,7 @@ import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
+@@ -37,6 +37,7 @@ import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
  import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
  import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
  import type { EnvironmentShellState } from "./shell.ts";
@@ -1507,7 +1497,7 @@ index a7451c8be45..9044c427687 100644
  import {
    arrayElementsEqual,
    parseProjectRefCollectionKey,
-@@ -304,15 +305,30 @@ const sameRequests = (
+@@ -346,15 +347,30 @@ const sameRequests = (
  };
  
  export function childThreadInputsTitle(
@@ -1542,7 +1532,7 @@ index a7451c8be45..9044c427687 100644
      return resolve(
        msg`${select(
          { kind },
-@@ -320,51 +336,59 @@ export function childThreadInputsTitle(
+@@ -362,51 +378,59 @@ export function childThreadInputsTitle(
            sideChat: part`${select(
              { need },
              {
@@ -1633,11 +1623,33 @@ index a7451c8be45..9044c427687 100644
        },
      )}`,
    );
+diff --git a/packages/client-runtime/src/work-log/threadFeed.ts b/packages/client-runtime/src/work-log/threadFeed.ts
+index 058c956196a..38294915b20 100644
+--- a/packages/client-runtime/src/work-log/threadFeed.ts
++++ b/packages/client-runtime/src/work-log/threadFeed.ts
+@@ -2537,7 +2537,16 @@ function mobileAgentRows(
+           groupId,
+           count: routine.length - 2,
+           expanded: showAll,
+-          summary: subagentGroupSummary(items, total, resolve).label,
++          summary: subagentGroupSummary(
++            items,
++            total,
++            resolve,
++            countSubagentTurnItems(
++              items.filter((item) => item.type === "subagent" && item.origin === "app_owned"),
++              "total",
++              display.workflowAgents,
++            ),
++          ).label,
+         }
+       : undefined;
+   const last = toggle && agents.findLast((activity) => visible.has(activity));
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index b1dcc2086fe..f66e44b98ab 100644
+index 7714482881f..9c883cf60f9 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
-@@ -1439,6 +1439,7 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
+@@ -1504,6 +1504,7 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
        /** The owning provider thread's instance, populated in derived pending work. */
        providerInstanceId: Schema.optional(ProviderInstanceId),
        childThreadId: Schema.optional(ThreadId),
@@ -1659,7 +1671,7 @@ index e40ea918e0b..41b2e64fb1c 100644
        childThreadId: null,
        remoteChild,
 diff --git a/packages/shared/src/orchestrationV2PendingBackgroundWork.ts b/packages/shared/src/orchestrationV2PendingBackgroundWork.ts
-index 90dcee8ec50..2d2d635867c 100644
+index 3f620c4cb3d..9523bbaeb4d 100644
 --- a/packages/shared/src/orchestrationV2PendingBackgroundWork.ts
 +++ b/packages/shared/src/orchestrationV2PendingBackgroundWork.ts
 @@ -170,7 +170,7 @@ type PendingBackgroundWorkTurnItem = {
